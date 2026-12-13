@@ -1,0 +1,24 @@
+{
+  "base_runner_image": "repoforge-base:v1",
+  "docker_platform": "linux/amd64",
+  "container_python_bin": "/opt/eval/bin/python3",
+  "base_env_profile": "minimal",
+  "wheelhouse_dir": "",
+  "uv_cache_dir": "",
+  "llm_base_url": "https://api.openai.com/v1",
+  "llm_api_mode": "chat",
+  "llm_bypass_proxy": false,
+  "model_cheap": "gpt-4.1-mini",
+  "model_strong": "gpt-4.1",
+  "model_flash": "gpt-4.1-nano",
+  "flash_thinking_budget": 0,
+  "agent_driver": "auto",
+  "role_models": {
+    "packager": "",
+    "verifier_func": "",
+    "verifier_reg": "",
+    "precheck": "",
+    "domain_stems": "",
+    "lazy_probe": ""
+  }
+}

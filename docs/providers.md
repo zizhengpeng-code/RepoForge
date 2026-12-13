@@ -1,0 +1,75 @@
+# LLM Provider Configuration Guide
+
+RepoForge works with **any OpenAI-compatible (`/v1/chat/completions` or `/v1/responses`) API** and uses a single `OPENAI_API_KEY` across all 4 stages by default.
+
+Generate a `.env` file with:
+
+```bash
+repoforge init --provider openai      # or: openrouter | deepseek | qwen | ollama | custom
+repoforge doctor
+```
+
+---
+
+## Provider Presets
+
+### OpenAI
+```dotenv
+OPENAI_API_KEY=sk-...
+REPOFORGE_LLM_BASE_URL=https://api.openai.com/v1
+REPOFORGE_LLM_API_MODE=chat
+REPOFORGE_MODEL_STRONG=gpt-4.1
+REPOFORGE_MODEL_CHEAP=gpt-4.1-mini
+REPOFORGE_MODEL_FLASH=gpt-4.1-nano
+```
+
+### OpenRouter (Claude / GPT / Gemini / DeepSeek via one key)
+```dotenv
+OPENAI_API_KEY=sk-or-...
+REPOFORGE_LLM_BASE_URL=https://openrouter.ai/api/v1
+REPOFORGE_LLM_API_MODE=chat
+REPOFORGE_MODEL_STRONG=anthropic/claude-sonnet-4
+REPOFORGE_MODEL_CHEAP=openai/gpt-4.1-mini
+REPOFORGE_MODEL_FLASH=google/gemini-2.5-flash
+```
+
+### DeepSeek
+```dotenv
+OPENAI_API_KEY=sk-...
+REPOFORGE_LLM_BASE_URL=https://api.deepseek.com/v1
+REPOFORGE_LLM_API_MODE=chat
+REPOFORGE_MODEL_STRONG=deepseek-reasoner
+REPOFORGE_MODEL_CHEAP=deepseek-chat
+REPOFORGE_MODEL_FLASH=deepseek-chat
+```
+
+### Qwen / DashScope
+```dotenv
+OPENAI_API_KEY=sk-...
+REPOFORGE_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+REPOFORGE_LLM_API_MODE=chat
+REPOFORGE_MODEL_STRONG=qwen3-coder-plus
+REPOFORGE_MODEL_CHEAP=qwen-plus
+REPOFORGE_MODEL_FLASH=qwen-turbo
+```
+
+### Local vLLM / Ollama
+```dotenv
+OPENAI_API_KEY=local
+REPOFORGE_LLM_BASE_URL=http://localhost:11434/v1
+REPOFORGE_LLM_API_MODE=chat
+REPOFORGE_MODEL_STRONG=qwen2.5-coder:32b
+REPOFORGE_MODEL_CHEAP=qwen2.5-coder:14b
+REPOFORGE_MODEL_FLASH=qwen2.5-coder:7b
+```
+
+---
+
+## Per-Role Cost Control (Optional)
+
+You can split keys or override models for individual logical roles via environment variables or `runtime.json`:
+
+- `REPOFORGE_STRONG_API_KEY`, `REPOFORGE_CHEAP_API_KEY`, `REPOFORGE_FLASH_API_KEY`
+- `REPOFORGE_MODEL_PACKAGER`, `REPOFORGE_MODEL_VERIFIER_FUNC`, `REPOFORGE_MODEL_VERIFIER_REG`, `REPOFORGE_MODEL_PRECHECK`, `REPOFORGE_MODEL_DOMAIN_STEMS`
+- For gateways using the OpenAI `/v1/responses` protocol instead of `/v1/chat/completions`, set `REPOFORGE_LLM_API_MODE=responses`.
+- Behind a corporate proxy? Keep `REPOFORGE_LLM_BYPASS_PROXY=false` (default). For direct LAN gateways, set `REPOFORGE_LLM_BYPASS_PROXY=true`.

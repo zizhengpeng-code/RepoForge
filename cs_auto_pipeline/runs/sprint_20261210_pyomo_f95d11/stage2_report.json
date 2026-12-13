@@ -1,0 +1,381 @@
+{
+  "stage": "stage2_package_and_calibrate",
+  "phase": "comput",
+  "experience_profile": {
+    "name": "code_sense",
+    "description": "Code Sense benchmark profile: heterogeneous multi-module deep traps, Abl-1 on-duty memo (stripped from Verifier), Verifier/Solver split input, Dual-Channel Patch-AST v3 + behavioral column deduplication, K=16 selector with distinct_trap_sigs>=3 & max_single_ratio<=0.50 hard gate, cheap-first 1+1 screening.",
+    "candidate_plugins": [
+      "deep_single_pr",
+      "anti_symmetry",
+      "weakness_hunter"
+    ],
+    "prompt_plugins": [
+      "abl1_onduty_memo",
+      "surface_decouple_diagnostic"
+    ],
+    "selector_plugin": "cs_k16_per_trap_cap",
+    "eval_plugin": "cheap_first_1plus1",
+    "params": {
+      "k": 16,
+      "alpha": 0.15,
+      "min_pair": 3,
+      "per_trap_cap": 3,
+      "strict_per_trap_cap": true,
+      "min_distinct_trap_sigs": 3,
+      "max_single_trap_sig_ratio": 0.5,
+      "trap_diversity_hard_gate": true,
+      "max_turns": 55,
+      "min_distinct_basenames": 3,
+      "surface_decouple_hard_gate": false
+    }
+  },
+  "generated_at": "2026-12-10T07:54:26Z",
+  "attempted_count": 1,
+  "frozen_count": 1,
+  "rejected_count": 0,
+  "tasks": [
+    {
+      "task_id": "CS-AUTO-01-pyomo-f95d11",
+      "candidate_id": "pyomo__pyomo__f95d1195a5",
+      "repo": "pyomo/pyomo",
+      "commit_sha": "f95d1195a57847f8caf6b89a2012edee4db241a1",
+      "base_sha": "d8f1ba267ac447c3d4ec76a8517996f551d59baf",
+      "subject": "Bugfixes for `core.lp_dual` transformation",
+      "status": "FROZEN_PASS",
+      "reject_reason": null,
+      "task_dir": "/Users/mac/.openmausbot/workspaces/17be301b-b6aa-41ab-b18b-319370d0cf25/cs_auto_pipeline/runs/sprint_20261210_pyomo_f95d11/tasks/CS-AUTO-01-pyomo-f95d11",
+      "runner_image": "cs-auto-task-cs-auto-01-pyomo-f95d11:v0",
+      "n_blind_uts": 16,
+      "n_pair_uts": 9,
+      "calibration_3x": {
+        "nop_1": {
+          "rc": 1,
+          "passed": 2,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_001",
+            "test_pair_007",
+            "test_pair_008",
+            "test_pair_009",
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_single_001",
+            "test_single_003",
+            "test_single_006",
+            "test_single_007",
+            "test_single_014"
+          ]
+        },
+        "nop_2": {
+          "rc": 1,
+          "passed": 2,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_001",
+            "test_pair_007",
+            "test_pair_008",
+            "test_pair_009",
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_single_001",
+            "test_single_003",
+            "test_single_006",
+            "test_single_007",
+            "test_single_014"
+          ]
+        },
+        "nop_3": {
+          "rc": 1,
+          "passed": 2,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_001",
+            "test_pair_007",
+            "test_pair_008",
+            "test_pair_009",
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_single_001",
+            "test_single_003",
+            "test_single_006",
+            "test_single_007",
+            "test_single_014"
+          ]
+        },
+        "golden_1": {
+          "rc": 0,
+          "passed": 16,
+          "total": 16,
+          "failed_tests": []
+        },
+        "golden_2": {
+          "rc": 0,
+          "passed": 16,
+          "total": 16,
+          "failed_tests": []
+        },
+        "golden_3": {
+          "rc": 0,
+          "passed": 16,
+          "total": 16,
+          "failed_tests": []
+        },
+        "surface_partial": {
+          "rc": 1,
+          "passed": 7,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_009",
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_reg_010",
+            "test_single_006",
+            "test_single_014"
+          ]
+        },
+        "revert_file_0": {
+          "rc": 1,
+          "passed": 8,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_001",
+            "test_pair_007",
+            "test_pair_008",
+            "test_pair_009",
+            "test_single_001",
+            "test_single_003",
+            "test_single_006",
+            "test_single_007"
+          ]
+        },
+        "revert_file_1": {
+          "rc": 1,
+          "passed": 10,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_single_014"
+          ]
+        },
+        "revert_file_2": {
+          "rc": 1,
+          "passed": 8,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_009",
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_reg_010",
+            "test_single_006"
+          ]
+        },
+        "hunk_f1h1": {
+          "rc": 1,
+          "passed": 2,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_001",
+            "test_pair_007",
+            "test_pair_008",
+            "test_pair_009",
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_reg_001",
+            "test_reg_010",
+            "test_single_001",
+            "test_single_003",
+            "test_single_006"
+          ]
+        },
+        "hunk_f1h2": {
+          "rc": 1,
+          "passed": 12,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_007",
+            "test_pair_008",
+            "test_pair_009",
+            "test_single_007"
+          ]
+        },
+        "hunk_f1h3": {
+          "rc": 0,
+          "passed": 16,
+          "total": 16,
+          "failed_tests": []
+        },
+        "hunk_f1h4": {
+          "rc": 1,
+          "passed": 12,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_001",
+            "test_single_001",
+            "test_single_003",
+            "test_single_006"
+          ]
+        },
+        "hunk_f2h1": {
+          "rc": 1,
+          "passed": 10,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_single_014"
+          ]
+        },
+        "hunk_f3h1": {
+          "rc": 1,
+          "passed": 8,
+          "total": 16,
+          "failed_tests": [
+            "test_pair_009",
+            "test_pair_011",
+            "test_pair_012",
+            "test_pair_013",
+            "test_pair_014",
+            "test_pair_016",
+            "test_reg_010",
+            "test_single_006"
+          ]
+        }
+      },
+      "multi_file_caught_by_blind_ut": [
+        "pyomo/core/plugins/transform/lp_dual.py",
+        "pyomo/repn/parameterized.py",
+        "pyomo/repn/plugins/parameterized_standard_form.py"
+      ],
+      "surface_partial_caught": true,
+      "elapsed_sec": 489.98,
+      "ablation_tag": "step0b_concrete_user_symptoms_minimal_baseline",
+      "blind_public_context_paths": [
+        "pyomo/core/plugins/transform/lp_dual.py",
+        "pyomo/core/base/objective.py",
+        "pyomo/core/base/component.py",
+        "pyomo/repn/plugins/standard_form.py",
+        "pyomo/core/base/initializer.py",
+        "pyomo/core/base/var.py",
+        "pyomo/core/expr/numeric_expr.py",
+        "pyomo/core/base/set.py",
+        "pyomo/repn/parameterized.py",
+        "pyomo/common/config.py",
+        "pyomo/core/base/expression.py",
+        "pyomo/core/base/constraint.py",
+        "pyomo/core/kernel/parameter.py",
+        "pyomo/core/base/indexed_component.py",
+        "pyomo/core/base/PyomoModel.py",
+        "pyomo/core/base/global_set.py",
+        "pyomo/core/plugins/transform/standard_form.py",
+        "pyomo/repn/plugins/parameterized_standard_form.py",
+        "pyomo/core/base/block.py",
+        "pyomo/repn/util.py"
+      ],
+      "synth_status": {
+        "single": "generated_astra(11823B)",
+        "pair": "generated_astra(12394B)",
+        "reg": "generated_flash(n=10,33.98s)(5073B)"
+      },
+      "blind_runtime_traced_paths": [
+        "pyomo/common/timing.py",
+        "pyomo/core/base/objective.py",
+        "pyomo/core/base/initializer.py",
+        "pyomo/core/expr/numeric_expr.py",
+        "pyomo/core/base/expression.py",
+        "pyomo/core/base/indexed_component.py",
+        "pyomo/core/base/global_set.py",
+        "pyomo/core/base/component.py",
+        "pyomo/common/log.py",
+        "pyomo/core/base/disable_methods.py",
+        "pyomo/core/base/block.py",
+        "pyomo/core/plugins/transform/lp_dual.py",
+        "pyomo/core/base/var.py",
+        "pyomo/common/collections/component_map.py",
+        "pyomo/core/expr/relational_expr.py",
+        "pyomo/core/base/constraint.py",
+        "pyomo/core/base/set.py",
+        "pyomo/common/enums.py",
+        "pyomo/core/pyomoobject.py",
+        "pyomo/core/expr/ndarray.py",
+        "pyomo/common/dependencies.py",
+        "pyomo/common/collections/component_set.py",
+        "pyomo/core/base/PyomoModel.py",
+        "pyomo/common/collections/bunch.py"
+      ],
+      "n_verifier_issue_requirements": 0,
+      "distinct_trap_sigs": 10,
+      "max_trap_sig_ratio": 0.2143,
+      "trap_sig_distribution": [
+        3,
+        2,
+        2,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "trap_diversity_check": {
+        "hard_gate": true,
+        "min_distinct_trap_sigs": 3,
+        "max_single_trap_sig_ratio": 0.5,
+        "distinct_trap_sigs": 10,
+        "max_trap_sig_count": 3,
+        "max_trap_sig_ratio": 0.2143,
+        "distribution": [
+          3,
+          2,
+          2,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "passed": true,
+        "reason": "OK"
+      },
+      "reg_active_columns": 2,
+      "n_reg_uts": 2,
+      "merged_golden_collision_pruned": [],
+      "hunks_caught_by_blind_ut": [
+        "hunk_f1h1",
+        "hunk_f1h2",
+        "hunk_f1h4",
+        "hunk_f2h1",
+        "hunk_f3h1"
+      ],
+      "hunks_total": 6,
+      "manifest_path": "/Users/mac/.openmausbot/workspaces/17be301b-b6aa-41ab-b18b-319370d0cf25/cs_auto_pipeline/runs/sprint_20261210_pyomo_f95d11/tasks/CS-AUTO-01-pyomo-f95d11/version_manifest.json"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+runs/forge_*
+runs/live_*
+runs/gen_*
+runs/demo_*
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+strict_backup_1208/
+.env
+*.key

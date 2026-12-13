@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "repoforge"
+version = "2.1.0"
+description = "Turn any Python repository into verified Docker coding tasks, blind test verifiers, and RLVR/DPO training data."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+keywords = [
+    "coding-agent",
+    "swe-bench",
+    "rlvr",
+    "dpo",
+    "unit-testing",
+    "docker",
+    "benchmark",
+    "llm-evaluation",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/zizhengpeng-code/RepoForge"
+Repository = "https://github.com/zizhengpeng-code/RepoForge"
+Issues = "https://github.com/zizhengpeng-code/RepoForge/issues"
+
+[project.scripts]
+repoforge = "repoforge.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["repoforge*", "cs_auto_pipeline*", "external_deps*"]
+
+[tool.setuptools.package-data]
+cs_auto_pipeline = ["profiles/*.json", "runtime.example.json", "Dockerfile.base"]

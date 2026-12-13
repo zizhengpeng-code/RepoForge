@@ -1,0 +1,27 @@
+# Universal zero-pollution base runner image for RepoForge.
+# Contains ONLY pipeline essentials: Python 3.11 venv at /opt/eval, git, uv, pytest, pytest-socket, coverage.
+# Zero globally forced pytest11 plugins (avoids pytest-asyncio / pytest-lazy-fixtures / pytest-emoji conflicts).
+#
+# Build:
+#   docker build -t repoforge-base:v1 .
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git ca-certificates gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m venv /opt/eval \
+    && /opt/eval/bin/pip install --no-cache-dir --upgrade pip wheel setuptools \
+    && /opt/eval/bin/pip install --no-cache-dir uv pytest pytest-socket coverage \
+    && ln -sf /opt/eval/bin/uv /usr/local/bin/uv
+
+RUN useradd -m -s /bin/bash runner \
+    && mkdir -p /workspace \
+    && chown -R runner:runner /workspace
+
+ENV PATH="/opt/eval/bin:${PATH}"
+USER runner
+WORKDIR /workspace

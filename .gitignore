@@ -1,0 +1,30 @@
+# Local secrets & runtime overrides (NEVER commit)
+.env
+.env.local
+runtime.json
+cs_auto_pipeline/runtime.json
+
+# Python bytecode & packaging artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local pipeline outputs (keep tiny test fixtures in cs_auto_pipeline/runs/)
+/runs/
+cs_auto_pipeline/runs/forge_*
+cs_auto_pipeline/runs/live_*
+cs_auto_pipeline/runs/gen_*
+cs_auto_pipeline/runs/demo_*
+
+# Editors & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

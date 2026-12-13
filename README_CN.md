@@ -1,0 +1,199 @@
+<div align="center">
+
+# RepoForge
+
+**一条命令，把任意 Python 代码仓自动锻造成「可复现 Docker 编程任务 + 反作弊盲测套件 + RLVR / DPO 难负例数据」。**
+
+[![CI](https://github.com/zizhengpeng-code/RepoForge/actions/workflows/ci.yml/badge.svg)](https://github.com/zizhengpeng-code/RepoForge/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Docker Isolated](https://img.shields.io/badge/docker-断网沙箱隔离-2496ED?logo=docker&logoColor=white)](Dockerfile)
+[![Host Deps: Zero](https://img.shields.io/badge/宿主机依赖-零第三方包-059669)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+[English](README.md) · **简体中文** · [系统架构详解](docs/architecture.md) · [外置外挂与档位指南](docs/profiles_and_plugins.md) · [大模型供应商配置](docs/providers.md) · [实用场景示例](examples/README.md)
+
+</div>
+
+---
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="RepoForge 流水线架构与外置外挂全景图" width="100%" />
+</p>
+
+## 为什么做 RepoForge？
+
+无论你是在做 **Coding Agent 后训练（RLVR / GRPO / DPO）**，还是想搭建 **防污染的真实代码评测集**，大概率都会撞上这三堵墙：
+
+1. **手工造 Docker 题太慢、环境冲突修到崩溃**：一个仓从挑 PR、配依赖、修 `pytest` 插件冲突到跑通隔离评测，人工往往要折腾好几天。
+2. **LLM 直接生成的单测要么误杀、要么被模型钻空子（Reward Hacking）**：脆性断言会把正确补丁判错（假阳性），弱断言又会让“只修表面现象”的补丁拿到 100% 通过率（假阴性）。
+3. **传统 AST 变异体选测太烧算力**：每道题跑 30～100 个变异体容器，还没开始训/测模型，机器先卡死。
+
+**RepoForge 把整条工程流水线彻底产品化、插件化——既能一键跑通全链路，也能只拆你需要的单块能力直接用：**
+
+| 关键环节 | 传统手工 / 朴素 LLM 方案 | RepoForge 工程方案 |
+| :--- | :--- | :--- |
+| **任意仓 → Docker 环境** | 手写 Dockerfile，常被 `dev` 组与全局 `pytest` 插件污染 | 零污染 `minimal` 底座 + 仅装核心与 `test` 组依赖 + 外挂宿主机 `uv` / Wheelhouse 缓存 |
+| **盲测筛选速度** | 跑 34～100 个 AST 变异体（60～180 秒/题） | **`BranchCov-Reset`** C 级分支覆盖单次追踪（**实测 ~9 秒**，修改函数 3 倍权重，零变异体） |
+| **私仓 / 无 Issue 仓库** | 没有 GitHub Issue 直接报废 | 开启 `commit_issue_fallback` 外挂即可严格脱敏兜底，并自动打 `issue_source` 溯源标 |
+| **隔离 Agent 评测** | 裸机直跑不安全，或绑定某一家私有 CLI | `--network none --cap-drop ALL` 断网沙箱 + 双协议本地代理 + 内置零依赖 Agent（**实测 92.2% 提示缓存命中**） |
+| **防 Reward Hacking** | 静态测试集有漏洞永远发现不了 | **Stage 4 双向协同飞轮**自动删误杀测试、补写逃逸缺口测试（`poetry #7088` 实测准确率 **0% → 100%**） |
+
+---
+
+## 30 秒极速上手
+
+### 1. 安装 CLI 并构建通用基础镜像（宿主机零第三方依赖）
+
+```bash
+git clone https://github.com/zizhengpeng-code/RepoForge.git
+cd RepoForge
+pip install -e . --no-build-isolation
+docker build -t repoforge-base:v1 .
+```
+
+### 2. 接入任意大模型（OpenAI / DeepSeek / OpenRouter / 通义千问 / 本地 Ollama / vLLM）
+
+```bash
+repoforge init --provider deepseek   # 可选: openai | openrouter | deepseek | qwen | ollama | custom
+# 打开生成的 .env 填入你的 API Key（一个 Key 即可贯穿全链路，也支持按角色分模型）
+repoforge doctor
+```
+
+### 3. 按你的目标，一条命令直接跑
+
+```bash
+# 场景 A：RLVR / GRPO 训练数据工厂（跳过慢速模型评测，高吞吐产可验证 Docker 任务）
+repoforge mine python-poetry/poetry --profile data_factory_tiered --skip-eval --max-tasks 4
+
+# 场景 B：自建防污染编程基准（并发打包 + 3x 零误杀冻结 + 难度分桶 + 隔离模型评测）
+repoforge mine pallets/click --profile general_tiered --max-tasks 4 --workers 2
+
+# 场景 C：抓 Agent 的 Reward Hacking + 自动强化盲测 + 导出 DPO 难负例与避坑经验库
+repoforge evolve --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> \
+  --max-rounds 2 --split train_build --auto-augment --regrade
+```
+
+> **手头暂时没装 Docker？** 直接运行 `repoforge verify`，几秒内就能零网络跑完 5 重工程门禁（字节码编译 + AST 安全扫描 + CLI 冒烟 + 配置校验 + 47+ 项单元与跨阶段集成测试）。
+
+---
+
+## 外置可插拔外挂全景（External Plug-ins）
+
+RepoForge 刻意把**“不可妥协的安全/验证内核”**与**“可随业务替换的策略能力”**彻底解耦。你可以随时用 `repoforge profiles` 查看全部已注册外挂，并通过命令行热插拔。
+
+### 一、流水线 4 大外置策略槽位（`--enable-plugin` / `--disable-plugin` 一键开关）
+
+| 外挂槽位 | 挂载阶段 | 内置外置外挂清单 | 解决什么实际问题 |
+| :--- | :--- | :--- | :--- |
+| **Slot 1 · `candidate`**<br>候选挖掘外挂 | Stage 1A / 1A.5 | `deep_single_pr`<br>`anti_symmetry` / `anti_symmetry_v2_gate`<br>`weakness_hunter`<br>`issue_diff_precheck` / `issue_diff_precheck_gate` | 挖掘跨文件/多 hunk 真实修复提交、识别非对称陷阱，并在**构建 Docker 之前**低成本拦截 Issue 与 PR 错配的脏样本。 |
+| **Slot 2 · `prompt_repro`**<br>题面与复现外挂 | Stage 2 | `commit_issue_fallback`<br>`dynamic_blind_stems`<br>`abl1_onduty_memo`<br>`surface_decouple_gate`<br>`surface_lazy_hard_gate` | 让无 Issue 的开源直推仓/企业私仓也能用（严格脱敏 commit 文案）；从 `base_sha` 动态提领域词干；拦截“只改入口特判”的浅修捷径。 |
+| **Slot 3 · `selector`**<br>盲测面板选测外挂 | Stage 2 & 4 | `branchcov_reset_k16` *（默认）*<br>`branchcov_reset_k8`<br>`cs_k16_per_trap_cap` / `trap_diversity_gate` | 用 `coverage.py` C 级分支弧单次追踪 + 饱和重置贪心选出精简 `K` 测（改动函数 3 倍权重，~9s）；也可随时切回 Patch-AST v3 变异体面板。 |
+| **Slot 4 · `eval`**<br>评测与分桶外挂 | Stage 3 | `tiered_1plus1` *（默认）*<br>`rlvr_skip_screen`<br>`cheap_first_1plus1` / `formal_5x5_diversity` | 把通过 3x 零误杀的任务按难度分桶沉淀到 `buckets/`（`hard / medium / rlvr_train / easy`），不再一刀切浪费；数据工厂档位可直接跳过模型筛。 |
+
+```bash
+# 示例：在严格基准档位上临时外挂“无 Issue 兜底”和“快速 K=8 选测”
+repoforge mine beartype/beartype \
+  --profile code_sense \
+  --enable-plugin commit_issue_fallback \
+  --enable-plugin branchcov_reset_k8
+```
+
+### 二、4 类运行时外置基础设施外挂（零改代码即插即用）
+
+| 运行时外挂 | 挂载方式 | 你可以外挂什么 |
+| :--- | :--- | :--- |
+| **1. 模型供应商与角色路由外挂** | `.env` 或 `runtime.json`（`role_models`） | 接入 OpenAI、DeepSeek、OpenRouter、通义千问、vLLM、Ollama 或任意自建 `/chat/completions`、`/responses` 网关；可按逻辑角色（出题 / 造测 / 预检 / 解题）分别配强弱模型控成本。 |
+| **2. Coding Agent 驱动外挂** | `REPOFORGE_AGENT_DRIVER` 或 `--driver` | 默认 `auto`（容器内无外部 CLI 时自动挂载零依赖内置 Python Agent，自带文件写保护、长上下文滑动压缩和 **92% 提示缓存**）；也可直接外挂 `claude_cli`、`codex_cli` 或用 `custom_cmd` 接入你自己的 Agent。 |
+| **3. 外部依赖加速缓存外挂** | `REPOFORGE_WHEELHOUSE_DIR` 与 `REPOFORGE_UV_CACHE_DIR` | 把宿主机 Wheelhouse 轮子仓和 BuildKit `uv` 缓存直接只读/缓存挂载进构建过程，不污染镜像且大幅提速；配合 `--base-env-profile minimal \| web_async \| scientific` 灵活切换。 |
+| **4. 跨任务经验库外挂** | `repoforge eval --experience-bank experience_bank.jsonl` | 把 Stage 4 蒸馏出的无泄题通用避坑清单盲注入到 `held_out_eval` 测试集的 Solver 中，一行命令即可做干净的 A/B 迁移增益实验。 |
+
+---
+
+## 真实产出长什么样？（实测案例）
+
+在 `python-poetry/poetry`（PR `#11022` / Issue `#7088`）的真实 Docker 端到端实测中：
+- Stage 2 在 **9.08 秒** 内完成 `BranchCov-Reset` 分支弧采集与 3x 零误杀冻结，产出 16 条盲测；
+- Stage 3 中某待测模型在隔离容器内跑完 35 轮（**Prompt Cache 命中率 92.2%**），在 16 条初始盲测上拿到了 **16/16（100%）**；
+- **Stage 4 飞轮自动识破了这个 Reward Hacking**：离线官方 Oracle 测出该补丁破坏了非可编辑依赖行为，飞轮自动补写出下面的 L3 回归测试 `test_coevo_r1_1_ignore_develop_for_non_editable_sources`，在容器内补采 **36/36 真实分支弧**，一轮就把验证器准确率从 **0% 拉到 100%**：
+
+```python
+def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
+    from poetry.core.packages.package import Package
+    from poetry.puzzle.transaction import Transaction
+
+    for source_type, source_url in (
+        (None, None),
+        ("file", "/path/to/package.whl"),
+        ("url", "https://example.org/package.whl"),
+    ):
+        for old_develop, new_develop in ((False, True), (True, False)):
+            installed = Package("package", "1.0.0", source_type=source_type, source_url=source_url)
+            installed.develop = old_develop
+            desired = installed.clone()
+            desired.develop = new_develop
+            operations = Transaction([installed], [desired], [installed]).calculate_operations()
+            assert len(operations) == 1 and operations[0].skipped
+```
+
+同时自动吐出可直接喂给 RLVR / DPO / GRPO 的偏好对（`hard_negatives.jsonl`）与跨任务避坑清单（`experience_bank.jsonl`）：
+
+```json
+{
+  "pair_id": "hn_CS-AUTO-02-poetry-d447da_r1_qwen_sub_sub2api_run1",
+  "negative_type": "previously_escaped_newly_caught",
+  "failed_layer": "L3",
+  "failed_tests": ["test_coevo_r1_1_ignore_develop_for_non_editable_sources"],
+  "chosen_source": "golden_patch"
+}
+```
+
+---
+
+## 三套开箱即用档位
+
+| 档位名称 | 适用场景 | 选测引擎 | 评测与分桶策略 | 无 Issue 仓支持 |
+| :--- | :--- | :--- | :--- | :---: |
+| **`general_tiered`** *（默认推荐）* | 跨仓日常批量挖题、基准建设与训练数据兼顾 | `branchcov_reset_k16`（零变异） | 难度分级分桶 + 强弱初筛 | 开启 |
+| **`data_factory_tiered`** | 高吞吐 RLVR / GRPO 训练任务与验证器工厂 | `branchcov_reset_k8`（极速） | 跳过 Stage 3 模型筛，直接分桶落库 | 开启 |
+| **`code_sense`** | 严格顶榜基准（只采独立 GitHub Issue） | `cs_k16_per_trap_cap`（Patch-AST v3） | 严格淘汰 + 强弱差值校验 | 默认关闭 |
+
+---
+
+## 只想拆其中一块来用？（独立配方）
+
+全部可直接复制运行，见 [`examples/`](examples/README.md)：
+
+- [`examples/01_rlvr_data_factory.sh`](examples/01_rlvr_data_factory.sh) — 把任意公开/私有 Python 仓批量变成 RLVR 确定性任务库
+- [`examples/02_fresh_benchmark.sh`](examples/02_fresh_benchmark.sh) — 从最新开源 PR 并发挖掘防污染代码基准
+- [`examples/03_evolve_verifier.sh`](examples/03_evolve_verifier.sh) — 单独跑 Stage 4 飞轮，抓 Reward Hacking 并导出 DPO 难负例
+- [`examples/04_branchcov_selector.py`](examples/04_branchcov_selector.py) — 把 `BranchCov-Reset` 当作纯 Python 库直接集成到你自己的测试筛选脚本里
+
+---
+
+## 常用 CLI 命令速查
+
+| 命令 | 说明 |
+| :--- | :--- |
+| `repoforge doctor` | 3 秒体检 Python、Git、Docker、基础镜像、API Key 与 GitHub Token |
+| `repoforge init --provider <名>` | 一键生成 `.env` 配置模板（支持 `--build-image` 顺手构建镜像） |
+| `repoforge profiles` | 列出全部档位及 4 大外挂槽位里的所有外挂 |
+| `repoforge mine <仓库...>` | 对 GitHub 仓、Git URL 或本地仓库路径一键跑全链路 |
+| `repoforge eval --run-dir <目录>` | 在断网容器内评测任意模型/Agent（支持 `--experience-bank` 盲注入） |
+| `repoforge evolve --task-dir <目录>` | 在 `train_build` 划分上跑 Stage 4 双向协同飞轮 |
+| `repoforge verify` | 零网络运行 5 重质量门禁（编译、AST 扫描、CLI 冒烟、配置校验、全量测试） |
+
+---
+
+## 安全隔离与防泄题硬红线
+
+- **物理断网沙箱**：所有验证与评测容器强制 `--network none --cap-drop ALL --security-opt no-new-privileges`，Stage 3 仅通过宿主机双协议代理访问指定 LLM，容器内永远拿不到 API Key。
+- **训练/评测防泄漏墙**：Stage 4 对 `held_out_eval` 划分硬抛 `PermissionError`，绝不允许用官方测试集泄露测试集信息。
+- **工作区写保护**：内置 Agent 工具层硬拦截对 `reproduce_issue.py` 和既有测试目录的修改。
+
+---
+
+## 参与贡献 & 开源协议
+
+欢迎提 PR 贡献新的外挂插件、模型供应商预设或多语言适配器！详见 [CONTRIBUTING.md](CONTRIBUTING.md)，提交前请运行 `repoforge verify`。
+
+本项目基于 [MIT License](LICENSE) 开源。

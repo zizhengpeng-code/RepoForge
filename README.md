@@ -1,0 +1,261 @@
+<div align="center">
+
+# RepoForge
+
+**Turn any Python repository into verified Docker coding tasks, anti-cheat blind tests, and RLVR / DPO training data — in one command.**
+
+[![CI](https://github.com/zizhengpeng-code/RepoForge/actions/workflows/ci.yml/badge.svg)](https://github.com/zizhengpeng-code/RepoForge/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Docker Isolated](https://img.shields.io/badge/docker-air--gapped%20sandbox-2496ED?logo=docker&logoColor=white)](Dockerfile)
+[![Host Deps: Zero](https://img.shields.io/badge/host%20deps-stdlib%20only-059669)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+**English** · [简体中文](README_CN.md) · [Architecture](docs/architecture.md) · [External Plug-ins](docs/profiles_and_plugins.md) · [Providers](docs/providers.md) · [Examples](examples/README.md)
+
+</div>
+
+---
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="RepoForge Pipeline Architecture & External Plugin Slots" width="100%" />
+</p>
+
+## Why RepoForge?
+
+If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamination-free SWE benchmarks**, you hit the same three walls:
+
+1. **Manual curation doesn't scale.** Turning real GitHub PRs into reproducible Docker tasks with clean dependencies takes days per repo — and breaks constantly due to `pytest` plugin conflicts.
+2. **Naive LLM tests leak or get reward-hacked.** Generated tests either reject valid fixes (**false positives** from brittle assertions) or let buggy patches sneak through (**false negatives / reward hacking**).
+3. **Mutation testing is painfully slow.** Running 30–100 AST mutants per task burns compute before you even evaluate an agent.
+
+**RepoForge automates the entire lifecycle — and lets you plug in only the pieces you need:**
+
+| Capability | Typical Manual / Naive Setup | RepoForge |
+| :--- | :--- | :--- |
+| **Repo → Docker Environment** | Hand-written Dockerfiles, `dev` dependency conflicts | Zero-pollution `minimal` base + auto `test`-group deps + external `uv` / Wheelhouse cache |
+| **Test Selection Speed** | 34–100 AST mutants (~60–180s / task) | **`BranchCov-Reset`** C-tracer single pass (**~9s**, 3× diff-arc weight, zero mutants) |
+| **Private / No-Issue Repos** | Fails when GitHub Issues are missing | Optional `commit_issue_fallback` plugin with strict de-identification & provenance tags |
+| **Agent Sandboxing** | Full network access or hardwired to one CLI | `--network none --cap-drop ALL` + local dual-protocol proxy + **92% prompt cache** built-in agent |
+| **Reward-Hacking Defense** | Static tests stay broken forever | **Stage 4 Co-Evolution Flywheel** auto-prunes brittle tests & synthesizes gap tests (**0% → 100%** verified live on `poetry #7088`) |
+
+---
+
+## 30-Second Quickstart
+
+### 1. Install & Build the Universal Base Image (zero host dependencies)
+
+```bash
+git clone https://github.com/zizhengpeng-code/RepoForge.git
+cd RepoForge
+pip install -e . --no-build-isolation
+docker build -t repoforge-base:v1 .
+```
+
+### 2. Connect Any LLM Provider (OpenAI, OpenRouter, DeepSeek, Qwen, vLLM, Ollama)
+
+```bash
+repoforge init --provider openai   # or: openrouter | deepseek | qwen | ollama | custom
+# Edit .env and paste your OPENAI_API_KEY (one key works across all 4 stages)
+repoforge doctor
+```
+
+### 3. Pick Your Workflow (1 Command)
+
+```bash
+# A) RLVR / GRPO Data Factory — mine deterministic tasks from any Python repo (skip slow model eval)
+repoforge mine python-poetry/poetry --profile data_factory_tiered --skip-eval --max-tasks 4
+
+# B) Contamination-Free Benchmark — mine multi-trap tasks, freeze 3x zero-FNR suites, and eval agents
+repoforge mine pallets/click --profile general_tiered --max-tasks 4 --workers 2
+
+# C) Self-Evolving Verifier & DPO Hard Negatives — catch reward hacking on Stage 3 rollouts
+repoforge evolve --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> \
+  --max-rounds 2 --split train_build --auto-augment --regrade
+```
+
+> **No Docker right now?** Run `repoforge verify` to execute the full 5-gate zero-network test suite (47+ unit & cross-stage integration tests) in seconds.
+
+---
+
+## External Plug-ins & Extension Architecture
+
+RepoForge separates **what never changes** (Docker air-gapping, 3× zero-FNR verification, anti-leak boundaries) from **everything you want to customize**. Every strategy is exposed as a hot-swappable external plug-in across **4 Pipeline Slots** and **4 Runtime Plug-ins**.
+
+Run `repoforge profiles` at any time to inspect the live registry.
+
+### A. The 4 External Pipeline Plug-in Slots
+
+Toggle any plug-in per run via `--enable-plugin <name>` / `--disable-plugin <name>`:
+
+| Slot | Where It Hooks In | Built-in External Plug-ins | What Problem It Solves |
+| :--- | :--- | :--- | :--- |
+| **Slot 1 · `candidate`** | Stage 1A / 1A.5 (Mining) | `deep_single_pr`<br>`anti_symmetry` / `anti_symmetry_v2_gate`<br>`weakness_hunter`<br>`issue_diff_precheck` / `issue_diff_precheck_gate` | Mines multi-file / multi-hunk bugfix PRs, scores structural asymmetry, and drops mismatched Issue↔PR pairs *before* paying Docker build cost. |
+| **Slot 2 · `prompt_repro`** | Stage 2 (Packaging) | `commit_issue_fallback`<br>`dynamic_blind_stems`<br>`abl1_onduty_memo`<br>`surface_decouple_gate`<br>`surface_lazy_hard_gate` | Enables private/no-issue repos via de-identified commits (`issue_source` tagged), auto-extracts domain stems from `base_sha`, and blocks surface-patch shortcuts. |
+| **Slot 3 · `selector`** | Stage 2 & 4 (Test Panel) | `branchcov_reset_k16` *(default)*<br>`branchcov_reset_k8`<br>`cs_k16_per_trap_cap` / `trap_diversity_gate` | Selects compact `K`-test blind verifiers via zero-mutant `coverage.py` branch arcs (3× weight on modified functions) or legacy Patch-AST v3 mutants. |
+| **Slot 4 · `eval`** | Stage 3 (Screening & Buckets) | `tiered_1plus1` *(default)*<br>`rlvr_skip_screen`<br>`cheap_first_1plus1` / `formal_5x5_diversity` | Routes frozen tasks into difficulty buckets (`code_sense_hard`, `code_sense_medium`, `rlvr_train`, `easy_or_single_trap`) or skips eval for pure data factories. |
+
+```bash
+# Example: enable commit fallback on a strict benchmark profile, or switch to fast K=8 RLVR selector
+repoforge mine beartype/beartype \
+  --profile code_sense \
+  --enable-plugin commit_issue_fallback \
+  --enable-plugin branchcov_reset_k8
+```
+
+### B. The 4 External Runtime Plug-ins (Zero Code Changes)
+
+| Runtime Plug-in | How to Plug It In | Supported Backends |
+| :--- | :--- | :--- |
+| **1. LLM Provider & Role Routing** | `.env` or `runtime.json` (`role_models`) | OpenAI, OpenRouter, DeepSeek, Qwen/DashScope, vLLM, Ollama, or any `/v1/chat/completions` & `/v1/responses` gateway. Assign strong/cheap/flash models per role (`packager`, `verifier_func`, `verifier_reg`, `precheck`). |
+| **2. Coding Agent Driver** | `REPOFORGE_AGENT_DRIVER=...` or `--driver` | `auto` (prefers CLI if installed in image, otherwise mounts zero-dep `builtin_python` agent with write-guards, sliding-window compaction, and **92% prompt cache**), `claude_cli`, `codex_cli`, or `custom_cmd` for your own agent. |
+| **3. External Dependency Caches** | `REPOFORGE_WHEELHOUSE_DIR` & `REPOFORGE_UV_CACHE_DIR` | Mounts host wheelhouse and BuildKit `uv` cache into repo builds — zero container bloat, dramatic speedup on repeated runs. Pair with `--base-env-profile minimal \| web_async \| scientific`. |
+| **4. Blind Experience Bank** | `repoforge eval --experience-bank experience_bank.jsonl` | Injects de-identified cross-task L1/L2/L3 debugging checklists distilled by Stage 4 into any Stage 3 Solver on `held_out_eval` — zero oracle leakage, clean A/B benchmarking. |
+
+<details>
+<summary><strong>View Copy-Pasteable Mermaid Architecture Diagram</strong></summary>
+
+```mermaid
+flowchart LR
+    subgraph PLUGINS["External Plug-in Rail (--enable-plugin / --disable-plugin & Runtime Plug-ins)"]
+        direction LR
+        P1["Slot 1 · Candidate<br/>deep_single_pr · issue_diff_precheck"]
+        P2["Slot 2 · Prompt & Repro<br/>commit_issue_fallback · blind_stems"]
+        P3["Slot 3 · Test Selector<br/>branchcov_reset_k16 · k8 · ast_v3"]
+        P4["Slot 4 · Eval & Runtime<br/>Agents · LLM Providers · uv Cache"]
+    end
+
+    S0["Stage 0 · Repo Gate<br/>License · Scale · pythonpath"] --> S1["Stage 1 · Multi-Trap Mining<br/>1A Static → 1A.5 Precheck → 1B Docker F2P"]
+    S1 --> S2["Stage 2 · Blind Verifier & Freeze<br/>Zero-Leak Brief · BranchCov-Reset · Buckets"]
+    S2 --> S3["Stage 3 · Isolated Agent Eval<br/>--network none · Local Proxy · Patch Log"]
+
+    P1 -.-> S1
+    P2 -.-> S2
+    P3 -.-> S2
+    P4 -.-> S3
+
+    subgraph S4["Stage 4 · Co-Evolution Flywheel (train_build only)"]
+        O["Offline Oracle 4-Quadrant Audit<br/>TP · TN · FP_BRITTLE · FN_ESCAPED"]
+        V["Verifier Evolution<br/>Prune FP + Augment Gap UTs + Real Arcs"]
+        D["Experience Bank & RLVR Factory<br/>experience_bank.jsonl · hard_negatives.jsonl"]
+        O --> V
+        O --> D
+    end
+
+    S3 -->|"Rollouts (train_build)"| O
+    V -->|"Stronger Evolved Suite"| S2
+    D -.->|"Blind Checklist Injection (held_out_eval)"| S3
+```
+
+</details>
+
+---
+
+## Real Output Showcase
+
+Everything RepoForge produces is plain JSON, JSONL, diffs, and standalone `pytest` files — ready to drop into your eval harness or RL trainer.
+
+### 1. Live Stage 4 Reward-Hacking Catch (`python-poetry/poetry #7088`)
+
+In our real Docker end-to-end smoke run on `python-poetry/poetry`:
+- A solver patch passed **16/16 (100%)** of the initial blind tests, yet silently broke Poetry's official test suite on non-editable packages (`FN_ESCAPED_DEFECT`).
+- Stage 4's `--auto-augment` synthesized this standalone L3 regression test, verified it in offline Docker (`golden=PASS`, `nop=PASS`, `escaped=FAIL`), measured **36/36 real `reg_bcov` branch arcs**, and raised verifier accuracy from **0% → 100%** in 1 round:
+
+```python
+def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
+    from poetry.core.packages.package import Package
+    from poetry.puzzle.transaction import Transaction
+
+    for source_type, source_url in (
+        (None, None),
+        ("file", "/path/to/package.whl"),
+        ("url", "https://example.org/package.whl"),
+    ):
+        for old_develop, new_develop in ((False, True), (True, False)):
+            installed = Package("package", "1.0.0", source_type=source_type, source_url=source_url)
+            installed.develop = old_develop
+            desired = installed.clone()
+            desired.develop = new_develop
+            operations = Transaction([installed], [desired], [installed]).calculate_operations()
+            assert len(operations) == 1 and operations[0].skipped
+```
+
+### 2. Ready-to-Train RLVR / DPO Hard Negatives (`hard_negatives.jsonl`)
+
+```json
+{
+  "pair_id": "hn_CS-AUTO-02-poetry-d447da_r1_qwen_sub_sub2api_run1",
+  "repo": "python-poetry/poetry",
+  "issue_source": "github_independent_issue",
+  "negative_type": "previously_escaped_newly_caught",
+  "failed_layer": "L3",
+  "failed_tests": ["test_coevo_r1_1_ignore_develop_for_non_editable_sources"],
+  "chosen_source": "golden_patch",
+  "chosen_patch": "diff --git a/src/poetry/puzzle/transaction.py ...",
+  "rejected_patch": "diff --git a/src/poetry/puzzle/transaction.py ..."
+}
+```
+
+### 3. Transferable Cross-Task Debugging Checklists (`experience_bank.jsonl`)
+
+Strictly de-identified (zero file paths, zero code identifiers, zero diff leaks — safe to inject into `held_out_eval`):
+
+```json
+{
+  "rule_id": "exp_CS-AUTO-02-poetry-d447da_r1_qwen_sub_sub2api_run1",
+  "layer": "L3",
+  "anti_pattern": "修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为",
+  "violated_contract": "周边未改动公开接口出现回归",
+  "guardrail_check": "改动共享函数前先列出所有兄弟调用方，验证既有默认行为保持幂等与兼容"
+}
+```
+
+---
+
+## Built-in Profiles
+
+| Profile | Best For | Test Selector | Eval / Bucketing | No-Issue Repos |
+| :--- | :--- | :--- | :--- | :---: |
+| **`general_tiered`** *(default)* | Everyday multi-repo mining + benchmark & RLVR data | `branchcov_reset_k16` (zero-mutant) | Tiered buckets + 1+1 model screen | Enabled (`commit_issue_fallback`) |
+| **`data_factory_tiered`** | High-throughput RLVR / GRPO task & verifier factory | `branchcov_reset_k8` (fast) | Skip Stage 3 model screen, direct tiered export | Enabled (`commit_issue_fallback`) |
+| **`code_sense`** | Strict leaderboard benchmark (independent GitHub Issues only) | `cs_k16_per_trap_cap` (Patch-AST v3) | Strict reject + strong/weak contrast | Disabled by default |
+
+---
+
+## Use Just One Piece (Cookbook)
+
+Don't need the whole 4-stage pipeline today? Grab a single standalone recipe from [`examples/`](examples/README.md):
+
+- [`examples/01_rlvr_data_factory.sh`](examples/01_rlvr_data_factory.sh) — Mine deterministic RLVR tasks from any public or private Python repo.
+- [`examples/02_fresh_benchmark.sh`](examples/02_fresh_benchmark.sh) — Build a contamination-free coding benchmark with concurrent Stage 2 workers.
+- [`examples/03_evolve_verifier.sh`](examples/03_evolve_verifier.sh) — Run Stage 4 co-evolution to catch reward hacking and export DPO pairs + experience checklists.
+- [`examples/04_branchcov_selector.py`](examples/04_branchcov_selector.py) — Use `BranchCov-Reset` directly as a fast zero-mutant Python library.
+
+---
+
+## CLI Reference
+
+| Command | Description |
+| :--- | :--- |
+| `repoforge doctor` | Preflight check for Python, Git, Docker, base image, LLM API key, and GitHub token |
+| `repoforge init --provider <name>` | Generate `.env` from a provider preset (`openai`, `openrouter`, `deepseek`, `qwen`, `ollama`, `custom`) |
+| `repoforge profiles` | Display all built-in profiles and every external plug-in across the 4 slots |
+| `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos |
+| `repoforge eval --run-dir <dir>` | Evaluate models/agents in `--network none` containers (supports `--experience-bank`) |
+| `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts |
+| `repoforge verify` | Run the 5-gate zero-network self-test suite (compile, AST hygiene, CLI smoke, configs, tests) |
+
+---
+
+## Security & Anti-Leak Guarantees
+
+- **Air-gapped execution**: Every Stage 1B, Stage 2, Stage 3, and Stage 4 verification container runs with `--network none --cap-drop ALL --security-opt no-new-privileges`. Stage 3 agents communicate *only* through an internal TCP relay to the host's local dual-protocol LLM proxy — API keys never enter containers.
+- **Hard train / held-out wall**: Stage 4 (`coevolution_flywheel.py`) raises `PermissionError` if ever invoked with `--split held_out_eval`.
+- **Write-protected workspace**: Built-in Stage 3 agent hard-blocks edits to `reproduce_issue.py` and existing test directories (`protected_rel`).
+
+---
+
+## Contributing & License
+
+Contributions (new external plug-ins, provider presets, language support) are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and run `repoforge verify` before opening a PR.
+
+Released under the [MIT License](LICENSE).

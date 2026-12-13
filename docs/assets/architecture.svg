@@ -1,0 +1,253 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 770" width="1320" height="770" role="img" aria-label="RepoForge Pipeline Architecture and External Plugin Slots">
+  <defs>
+    <style>
+      .font-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .title { font-size: 22px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 13px; font-weight: 500; fill: #475569; }
+      .band-label { font-size: 11px; font-weight: 700; letter-spacing: 0.7px; }
+      .card-title { font-size: 14px; font-weight: 700; fill: #FFFFFF; }
+      .slot-title { font-size: 13px; font-weight: 700; fill: #0F172A; }
+      .body { font-size: 12px; fill: #334155; }
+      .body-bold { font-size: 12px; font-weight: 600; fill: #0F172A; }
+      .mono-sm { font-size: 11px; font-weight: 600; }
+      .badge-txt { font-size: 11px; font-weight: 600; }
+      .arrow-lbl { font-size: 10.5px; font-weight: 600; }
+    </style>
+
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+
+    <marker id="arrowSlate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowViolet" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+    <marker id="arrowTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#0D9488"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arrowRose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#E11D48"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas (Light card so it looks crisp on BOTH GitHub Light & Dark themes) -->
+  <rect x="6" y="6" width="1308" height="758" rx="18" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- ==================== HEADER ==================== -->
+  <text x="40" y="42" class="font-sans title">RepoForge Pipeline Architecture</text>
+  <text x="40" y="63" class="font-sans subtitle">Turn any Python repository into verified Docker tasks, zero-leak blind tests, and self-evolving RLVR / DPO data</text>
+
+  <!-- Top-Right Feature Pills -->
+  <g class="font-sans">
+    <rect x="822" y="26" width="148" height="26" rx="13" fill="#EEF2FF" stroke="#C7D2FE"/>
+    <text x="896" y="43" text-anchor="middle" class="badge-txt" fill="#4338CA">4 External Plugin Slots</text>
+
+    <rect x="980" y="26" width="148" height="26" rx="13" fill="#ECFDF5" stroke="#A7F3D0"/>
+    <text x="1054" y="43" text-anchor="middle" class="badge-txt" fill="#047857">Zero-Leak Blind Verifier</text>
+
+    <rect x="1138" y="26" width="142" height="26" rx="13" fill="#FFF7ED" stroke="#FED7AA"/>
+    <text x="1209" y="43" text-anchor="middle" class="badge-txt" fill="#C2410C">Offline Docker Sandbox</text>
+  </g>
+
+  <!-- ==================== BAND 1: EXTERNAL PLUGIN RAIL ==================== -->
+  <rect x="30" y="84" width="1260" height="148" rx="14" fill="#EFF6FF" fill-opacity="0.55" stroke="#93C5FD" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="48" y="105" class="font-sans band-label" fill="#1D4ED8">EXTERNAL PLUG-IN RAIL  ·  TOGGLE VIA --enable-plugin / --disable-plugin  &amp;  RUNTIME PLUG-INS</text>
+
+  <!-- Slot 1 -->
+  <g filter="url(#cardShadow)">
+    <rect x="44" y="116" width="292" height="104" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2"/>
+    <rect x="44" y="116" width="6" height="104" rx="3" fill="#2563EB"/>
+    <text x="62" y="136" class="font-sans slot-title">Slot 1 · Candidate Mining</text>
+    <text x="62" y="156" class="font-mono mono-sm" fill="#1D4ED8">deep_single_pr · cluster_mining</text>
+    <text x="62" y="174" class="font-mono mono-sm" fill="#1D4ED8">anti_symmetry_v2 · weakness_hunter</text>
+    <text x="62" y="192" class="font-mono mono-sm" fill="#1D4ED8">issue_diff_precheck_gate</text>
+    <text x="62" y="210" class="font-sans body" fill="#64748B">Filters noisy PRs before Docker build</text>
+  </g>
+
+  <!-- Slot 2 -->
+  <g filter="url(#cardShadow)">
+    <rect x="356" y="116" width="292" height="104" rx="10" fill="#FFFFFF" stroke="#DDD6FE" stroke-width="1.2"/>
+    <rect x="356" y="116" width="6" height="104" rx="3" fill="#7C3AED"/>
+    <text x="374" y="136" class="font-sans slot-title">Slot 2 · Prompt &amp; Repro</text>
+    <text x="374" y="156" class="font-mono mono-sm" fill="#6D28D9">commit_issue_fallback (no-issue repos)</text>
+    <text x="374" y="174" class="font-mono mono-sm" fill="#6D28D9">dynamic_blind_stems · abl1_onduty_memo</text>
+    <text x="374" y="192" class="font-mono mono-sm" fill="#6D28D9">surface_decouple · surface_lazy_probe</text>
+    <text x="374" y="210" class="font-sans body" fill="#64748B">Strict de-identification &amp; anti-cheat lint</text>
+  </g>
+
+  <!-- Slot 3 -->
+  <g filter="url(#cardShadow)">
+    <rect x="668" y="116" width="292" height="104" rx="10" fill="#FFFFFF" stroke="#99F6E4" stroke-width="1.2"/>
+    <rect x="668" y="116" width="6" height="104" rx="3" fill="#0D9488"/>
+    <text x="686" y="136" class="font-sans slot-title">Slot 3 · Test Selector</text>
+    <text x="686" y="156" class="font-mono mono-sm" fill="#0F766E">branchcov_reset_k16 (default · 3x diff)</text>
+    <text x="686" y="174" class="font-mono mono-sm" fill="#0F766E">branchcov_reset_k8 (RLVR fast factory)</text>
+    <text x="686" y="192" class="font-mono mono-sm" fill="#0F766E">cs_k16_per_trap_cap (Patch-AST v3)</text>
+    <text x="686" y="210" class="font-sans body" fill="#64748B">Zero-mutant branch arc selection (~9s)</text>
+  </g>
+
+  <!-- Slot 4 + Runtime Plug-ins -->
+  <g filter="url(#cardShadow)">
+    <rect x="980" y="116" width="296" height="104" rx="10" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.2"/>
+    <rect x="980" y="116" width="6" height="104" rx="3" fill="#D97706"/>
+    <text x="998" y="136" class="font-sans slot-title">Slot 4 · Eval &amp; Runtime Plug-ins</text>
+    <text x="998" y="156" class="font-mono mono-sm" fill="#B45309">tiered_1plus1 · rlvr_skip_screen</text>
+    <text x="998" y="174" class="font-mono mono-sm" fill="#B45309">Drivers: builtin · claude · codex · custom</text>
+    <text x="998" y="192" class="font-mono mono-sm" fill="#B45309">LLM: OpenAI / DeepSeek / Qwen / vLLM</text>
+    <text x="998" y="210" class="font-sans body" fill="#64748B">Mounts Wheelhouse / uv cache externally</text>
+  </g>
+
+  <!-- Non-crossing dashed connectors from External Plugin Rail to Stages -->
+  <path d="M 300 220 L 300 248 L 410 248 L 410 274" fill="none" stroke="#2563EB" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrowBlue)"/>
+  <path d="M 615 220 L 615 248 L 725 248 L 725 274" fill="none" stroke="#7C3AED" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrowViolet)"/>
+  <path d="M 845 220 L 845 274" fill="none" stroke="#0D9488" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrowTeal)"/>
+  <path d="M 1138 220 L 1138 274" fill="none" stroke="#D97706" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrowAmber)"/>
+
+  <!-- ==================== BAND 2: 4-STAGE CORE PIPELINE ==================== -->
+  <!-- Stage 0 -->
+  <g filter="url(#cardShadow)">
+    <rect x="40" y="278" width="248" height="202" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.4"/>
+    <path d="M 40 290 Q 40 278 52 278 L 276 278 Q 288 278 288 290 L 288 314 L 40 314 Z" fill="#334155"/>
+    <text x="56" y="301" class="font-sans card-title">Stage 0 · Repo Gate</text>
+    <text x="56" y="338" class="font-sans body-bold">Input: Any Python Repo</text>
+    <text x="56" y="357" class="font-sans body">• GitHub, GitLab, or local git</text>
+    <text x="56" y="376" class="font-sans body">• License &amp; repo scale checks</text>
+    <text x="56" y="395" class="font-sans body">• Auto-detect pyproject/pytest</text>
+    <text x="64" y="412" class="font-mono mono-sm" fill="#475569">pythonpath &amp; testpaths</text>
+    <rect x="56" y="436" width="122" height="24" rx="6" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <text x="117" y="452" text-anchor="middle" class="font-sans badge-txt" fill="#334155">Zero LLM Cost</text>
+  </g>
+
+  <!-- Arrow 0 -> 1 -->
+  <path d="M 288 379 L 322 379" fill="none" stroke="#475569" stroke-width="2.2" marker-end="url(#arrowSlate)"/>
+
+  <!-- Stage 1 -->
+  <g filter="url(#cardShadow)">
+    <rect x="328" y="278" width="294" height="202" rx="12" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+    <path d="M 328 290 Q 328 278 340 278 L 610 278 Q 622 278 622 290 L 622 314 L 328 314 Z" fill="#2563EB"/>
+    <text x="344" y="301" class="font-sans card-title">Stage 1 · Multi-Trap Mining</text>
+    <text x="344" y="338" class="font-sans body-bold">1A  Static Mining + SHA Dedup</text>
+    <text x="344" y="356" class="font-sans body">• Multi-file / multi-hunk bugfix commits</text>
+    <text x="344" y="377" class="font-sans body-bold">1A.5  Read-Only Precheck</text>
+    <text x="344" y="395" class="font-sans body">• Blocks mismatched Issue↔PR early</text>
+    <text x="344" y="416" class="font-sans body-bold">1B  Offline Docker F2P &amp; Ablation</text>
+    <text x="344" y="434" class="font-sans body">• Minimal env + uv/wheelhouse cache</text>
+    <rect x="344" y="446" width="186" height="22" rx="6" fill="#EFF6FF" stroke="#BFDBFE"/>
+    <text x="437" y="461" text-anchor="middle" class="font-sans badge-txt" fill="#1D4ED8">Proves Real Multi-Trap Fixes</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M 622 379 L 656 379" fill="none" stroke="#475569" stroke-width="2.2" marker-end="url(#arrowSlate)"/>
+
+  <!-- Stage 2 -->
+  <g filter="url(#cardShadow)">
+    <rect x="662" y="278" width="294" height="202" rx="12" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+    <path d="M 662 290 Q 662 278 674 278 L 944 278 Q 956 278 956 290 L 956 314 L 662 314 Z" fill="#0D9488"/>
+    <text x="678" y="301" class="font-sans card-title">Stage 2 · Blind Verifier &amp; Freeze</text>
+    <text x="678" y="338" class="font-sans body-bold">Zero-Leak Problem Packaging</text>
+    <text x="678" y="356" class="font-sans body">• De-identified brief + reproduce_issue.py</text>
+    <text x="678" y="377" class="font-sans body-bold">Blind Comp-UT + BranchCov-Reset</text>
+    <text x="678" y="395" class="font-sans body">• L1/L2/L3 UTs · 3x diff-arc weighting</text>
+    <text x="678" y="416" class="font-sans body-bold">3x Zero-FNR Freeze &amp; Bucketing</text>
+    <text x="678" y="434" class="font-sans body">• Concurrent workers + tiered buckets/</text>
+    <rect x="678" y="446" width="212" height="22" rx="6" fill="#F0FDFA" stroke="#99F6E4"/>
+    <text x="784" y="461" text-anchor="middle" class="font-sans badge-txt" fill="#0F766E">Benchmark &amp; RLVR-Ready Tasks</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M 956 379 L 990 379" fill="none" stroke="#475569" stroke-width="2.2" marker-end="url(#arrowSlate)"/>
+
+  <!-- Stage 3 -->
+  <g filter="url(#cardShadow)">
+    <rect x="996" y="278" width="284" height="202" rx="12" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+    <path d="M 996 290 Q 996 278 1008 278 L 1268 278 Q 1280 278 1280 290 L 1280 314 L 996 314 Z" fill="#D97706"/>
+    <text x="1012" y="301" class="font-sans card-title">Stage 3 · Isolated Agent Eval</text>
+    <text x="1012" y="338" class="font-sans body-bold">Air-Gapped Docker Sandbox</text>
+    <text x="1012" y="356" class="font-sans body">• --network none · --cap-drop ALL</text>
+    <text x="1012" y="377" class="font-sans body-bold">Dual-Protocol Local LLM Proxy</text>
+    <text x="1012" y="395" class="font-sans body">• Built-in Agent (92% prompt cache)</text>
+    <text x="1012" y="416" class="font-sans body-bold">Write-Protected Grading</text>
+    <text x="1012" y="434" class="font-sans body">• Protected tests + answer.patch logs</text>
+    <rect x="1012" y="446" width="198" height="22" rx="6" fill="#FFFBEB" stroke="#FDE68A"/>
+    <text x="1111" y="461" text-anchor="middle" class="font-sans badge-txt" fill="#B45309">Any OpenAI / Anthropic Model</text>
+  </g>
+
+  <!-- ==================== BAND 3: STAGE 4 CO-EVOLUTION FLYWHEEL ==================== -->
+  <rect x="30" y="534" width="1260" height="206" rx="14" fill="#ECFDF5" fill-opacity="0.65" stroke="#6EE7B7" stroke-width="1.5"/>
+  <text x="50" y="556" class="font-sans band-label" fill="#047857">STAGE 4 · VERIFIER–SOLVER CO-EVOLUTION FLYWHEEL</text>
+  <rect x="812" y="542" width="342" height="20" rx="10" fill="#FFFFFF" stroke="#6EE7B7"/>
+  <text x="983" y="556" text-anchor="middle" class="font-sans arrow-lbl" fill="#047857">train_build ONLY · Hard Anti-Leak Wall for held_out_eval</text>
+
+  <!-- Non-crossing connectors between Band 2 (y=480) and Band 3 (y=570) -->
+  <!-- 1) Verifier Evolution (Box 1 top x=425) -> Stage 2 bottom (x=740) -->
+  <path d="M 425 570 L 425 506 L 740 506 L 740 484" fill="none" stroke="#059669" stroke-width="2.1" marker-end="url(#arrowEmerald)"/>
+  <rect x="466" y="495" width="234" height="20" rx="10" fill="#ECFDF5" stroke="#6EE7B7"/>
+  <text x="583" y="509" text-anchor="middle" class="font-sans arrow-lbl" fill="#047857">Stronger Evolved Verifier Suite</text>
+
+  <!-- 2) Stage 3 bottom (x=1052) -> Oracle Audit (Box 2 top x=790) -->
+  <path d="M 1052 480 L 1052 506 L 790 506 L 790 566" fill="none" stroke="#E11D48" stroke-width="2.1" marker-end="url(#arrowRose)"/>
+  <rect x="826" y="495" width="194" height="20" rx="10" fill="#FFF1F2" stroke="#FECDD3"/>
+  <text x="923" y="509" text-anchor="middle" class="font-sans arrow-lbl" fill="#BE123C">Stage 3 Rollouts (train_build)</text>
+
+  <!-- 3) Experience Bank (Box 3 top x=1178) -> Stage 3 bottom (x=1178) -->
+  <path d="M 1178 570 L 1178 484" fill="none" stroke="#059669" stroke-width="2.1" stroke-dasharray="5 3" marker-end="url(#arrowEmerald)"/>
+  <rect x="1096" y="495" width="164" height="20" rx="10" fill="#ECFDF5" stroke="#6EE7B7"/>
+  <text x="1178" y="509" text-anchor="middle" class="font-sans arrow-lbl" fill="#047857">Blind Experience Injection</text>
+
+  <!-- Box 1: Verifier Self-Evolution (Left) -->
+  <g filter="url(#cardShadow)">
+    <rect x="50" y="570" width="390" height="152" rx="11" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.3"/>
+    <text x="68" y="594" class="font-sans slot-title" fill="#047857">1. Verifier Self-Evolution (Prune + Augment)</text>
+    <text x="68" y="616" class="font-sans body">• <tspan font-weight="600" fill="#0F172A">Prune</tspan>: drop brittle tests that falsely fail valid fixes</text>
+    <text x="68" y="635" class="font-sans body">• <tspan font-weight="600" fill="#0F172A">Augment</tspan>: synthesize L2/L3 gap tests for escaped bugs</text>
+    <text x="68" y="654" class="font-sans body">• Collect real branch arcs + <tspan class="font-mono" fill="#0F766E">rollout_fail:*</tspan> columns</text>
+    <text x="68" y="673" class="font-sans body">• Re-run BranchCov-Reset + non-regression rollback</text>
+    <rect x="68" y="688" width="322" height="22" rx="6" fill="#ECFDF5" stroke="#A7F3D0"/>
+    <text x="229" y="703" text-anchor="middle" class="font-sans badge-txt" fill="#047857">Live Verified: 0% → 100% Escape Catch (Poetry #7088)</text>
+  </g>
+
+  <!-- Arrow Box 2 -> Box 1 (Leftward) -->
+  <path d="M 476 646 L 444 646" fill="none" stroke="#059669" stroke-width="2.1" marker-end="url(#arrowEmerald)"/>
+
+  <!-- Box 2: 4-Quadrant Oracle Audit (Center) -->
+  <g filter="url(#cardShadow)">
+    <rect x="476" y="570" width="376" height="152" rx="11" fill="#FFFFFF" stroke="#FDA4AF" stroke-width="1.3"/>
+    <text x="494" y="594" class="font-sans slot-title" fill="#BE123C">2. Offline Oracle 4-Quadrant Audit</text>
+    <text x="494" y="616" class="font-sans body">Grades Stage 3 patches against repo's official F2P tests:</text>
+    <text x="494" y="638" class="font-mono mono-sm" fill="#047857">TP_CORRECT</text>
+    <text x="585" y="638" class="font-sans body">Blind PASS + Oracle PASS</text>
+    <text x="494" y="656" class="font-mono mono-sm" fill="#0F766E">TN_CAUGHT</text>
+    <text x="585" y="656" class="font-sans body">Blind FAIL + Oracle FAIL</text>
+    <text x="494" y="674" class="font-mono mono-sm" fill="#B45309">FP_BRITTLE</text>
+    <text x="585" y="674" class="font-sans body">Blind FAIL + Oracle PASS → Prune</text>
+    <text x="494" y="692" class="font-mono mono-sm" fill="#BE123C">FN_ESCAPED</text>
+    <text x="585" y="692" class="font-sans body">Blind PASS + Oracle FAIL → Augment</text>
+  </g>
+
+  <!-- Arrow Box 2 -> Box 3 (Rightward) -->
+  <path d="M 852 646 L 884 646" fill="none" stroke="#059669" stroke-width="2.1" marker-end="url(#arrowEmerald)"/>
+
+  <!-- Box 3: Solver Experience & RLVR Data Factory (Right) -->
+  <g filter="url(#cardShadow)">
+    <rect x="888" y="570" width="382" height="152" rx="11" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.3"/>
+    <text x="906" y="594" class="font-sans slot-title" fill="#047857">3. Experience Bank &amp; RLVR / DPO Factory</text>
+    <text x="906" y="617" class="font-mono mono-sm" fill="#0F766E">experience_bank.jsonl</text>
+    <text x="906" y="635" class="font-sans body">• De-identified L1/L2/L3 engineering checklists</text>
+    <text x="906" y="652" class="font-sans body">• Safe to inject on held_out_eval (zero leak)</text>
+    <text x="906" y="675" class="font-mono mono-sm" fill="#0F766E">hard_negatives.jsonl</text>
+    <text x="906" y="693" class="font-sans body">• On-policy preference pairs (chosen vs escaped/</text>
+    <text x="914" y="709" class="font-sans body">  L3-regressed patch) ready for RLVR / DPO / GRPO</text>
+  </g>
+</svg>

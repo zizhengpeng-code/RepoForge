@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""One-command 5-second repository quality gate (`verify_repo.py`).
+
+Run after ANY edit before shipping or committing:
+  1. Bytecode compile check across all Python modules + external harness.
+  2. AST static hygiene scanner:
+       - Blocks bare `.read_text()` / `.write_text()` without explicit `encoding=` (Windows GBK safety).
+       - Blocks unescaped `%` in `argparse` `help=` strings (`ValueError: incomplete format` safety).
+       - Blocks hardcoded `docker run` list literals missing `--platform`.
+       - Blocks leaked personal paths (`/Users/`, `C:\\Users\\`) or real `sk-...` API keys.
+  3. CLI `--help` smoke check across all 8 runnable entry points.
+  4. Profile & runtime config JSON schema check.
+  5. Full unit + cross-stage integration test suite.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import py_compile
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PIPELINE_DIR = Path(__file__).resolve().parent
+BUNDLE_DIR = PIPELINE_DIR.parent
+HARNESS_PATH = BUNDLE_DIR / "external_deps" / "run_eval_hardened.py"
+
+CLI_ENTRYPOINTS = [
+    BUNDLE_DIR / "repoforge" / "cli.py",
+    PIPELINE_DIR / "run_pipeline.py",
+    PIPELINE_DIR / "stage0_repo_gate.py",
+    PIPELINE_DIR / "stage1_mine_candidates.py",
+    PIPELINE_DIR / "stage2_package_and_calibrate.py",
+    PIPELINE_DIR / "stage3_screen_models.py",
+    PIPELINE_DIR / "stage3_builtin_agent.py",
+    PIPELINE_DIR / "coevolution_flywheel.py",
+    HARNESS_PATH,
+]
+
+TEST_MODULES = [
+    "test_strict_contract",
+    "test_generalization_upgrade",
+    "test_cross_stage_integration",
+    "test_repoforge_cli",
+]
+
+# Unescaped single `%` that is neither `%%` nor argparse `%(...)s` interpolation
+_UNESCAPED_PCT_RE = re.compile(r"(?<!%)%(?!%|(?:\([^)]+\)[a-zA-Z]))")
+_SECRET_OR_PATH_RE = re.compile(
+    r"(?:/Users/[A-Za-z0-9._-]+|C:\\Users\\[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{20,}|10\.0\.2\.203|192\.243\.112\.186)"
+)
+
+
+def _iter_source_py_files() -> list[Path]:
+    files = sorted(PIPELINE_DIR.glob("*.py"))
+    rf_dir = BUNDLE_DIR / "repoforge"
+    if rf_dir.is_dir():
+        files.extend(sorted(rf_dir.glob("*.py")))
+    ex_dir = BUNDLE_DIR / "examples"
+    if ex_dir.is_dir():
+        files.extend(sorted(ex_dir.glob("*.py")))
+    if HARNESS_PATH.is_file():
+        files.append(HARNESS_PATH)
+    return files
+
+
+def gate_py_compile() -> tuple[bool, str]:
+    files = _iter_source_py_files()
+    errs: list[str] = []
+    for fp in files:
+        try:
+            py_compile.compile(str(fp), doraise=True)
+        except Exception as exc:
+            errs.append(f"{fp.name}: {exc}")
+    if errs:
+        return False, "; ".join(errs)
+    return True, f"compiled {len(files)} files"
+
+
+def gate_ast_hygiene() -> tuple[bool, str]:
+    violations: list[str] = []
+    for fp in _iter_source_py_files():
+        if fp.name == "verify_repo.py":
+            continue
+        raw = fp.read_text(encoding="utf-8")
+        try:
+            tree = ast.parse(raw, filename=str(fp))
+        except SyntaxError as exc:
+            violations.append(f"{fp.name}:{exc.lineno}: SyntaxError {exc.msg}")
+            continue
+
+        for node in ast.walk(tree):
+            # 1. Require explicit encoding= on .read_text() / .write_text()
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in ("read_text", "write_text"):
+                    kw_names = {kw.arg for kw in node.keywords if kw.arg}
+                    if "encoding" not in kw_names:
+                        violations.append(f"{fp.name}:{node.lineno}: .{node.func.attr}() missing encoding='utf-8'")
+
+                # 2. Catch unescaped `%` in argparse add_argument(..., help="...")
+                if node.func.attr == "add_argument":
+                    for kw in node.keywords:
+                        if kw.arg == "help" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                            if _UNESCAPED_PCT_RE.search(kw.value.value):
+                                violations.append(
+                                    f"{fp.name}:{node.lineno}: unescaped '%' in argparse help={kw.value.value!r}"
+                                )
+
+            # 3. Catch hardcoded ["docker", "run", ...] lists missing "--platform" (skip docker_exec builder)
+            if isinstance(node, ast.List) and fp.name != "docker_exec.py" and len(node.elts) >= 2:
+                e0, e1 = node.elts[0], node.elts[1]
+                if (
+                    isinstance(e0, ast.Constant) and e0.value == "docker"
+                    and isinstance(e1, ast.Constant) and e1.value == "run"
+                ):
+                    str_lits = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+                    if "--platform" not in str_lits:
+                        violations.append(f"{fp.name}:{node.lineno}: hardcoded `docker run` list missing '--platform'")
+
+        # 4. Catch personal paths or real API keys in code literals (allow explicit negative tests in test_*.py & comments)
+        if not fp.name.startswith("test_"):
+            for lineno, ln in enumerate(raw.splitlines(), 1):
+                stripped = ln.strip()
+                if stripped.startswith("#") or stripped.startswith('"""') or stripped.startswith("'''"):
+                    continue
+                if "Zero machine-specific" in ln or "removed" in ln or "sk-[A-Za-z0-9" in ln:
+                    continue
+                m = _SECRET_OR_PATH_RE.search(ln)
+                if m:
+                    violations.append(f"{fp.name}:{lineno}: suspicious personal path/secret literal `{m.group(0)}`")
+
+    if violations:
+        return False, "\n  - ".join([f"{len(violations)} violation(s):"] + violations[:15])
+    return True, "0 encoding / argparse-% / docker-platform / secret violations"
+
+
+def gate_cli_help() -> tuple[bool, str]:
+    failed: list[str] = []
+    for script in CLI_ENTRYPOINTS:
+        proc = subprocess.run(
+            [sys.executable, str(script), "--help"],
+            cwd=str(PIPELINE_DIR),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if proc.returncode != 0:
+            failed.append(f"{script.name} (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[-180:]}")
+    if failed:
+        return False, "; ".join(failed)
+    return True, f"all {len(CLI_ENTRYPOINTS)} CLIs responded cleanly to --help"
+
+
+def gate_profiles_and_configs() -> tuple[bool, str]:
+    if str(PIPELINE_DIR) not in sys.path:
+        sys.path.insert(0, str(PIPELINE_DIR))
+    from experience_plugins import load_profile
+
+    checked = 0
+    for jf in sorted((PIPELINE_DIR / "profiles").glob("*.json")) + [PIPELINE_DIR / "runtime.example.json"]:
+        json.loads(jf.read_text(encoding="utf-8"))
+        checked += 1
+    for pname in ("code_sense", "general_tiered", "data_factory_tiered"):
+        load_profile(pname)
+    return True, f"validated {checked} JSON configs & 3 built-in profiles"
+
+
+def gate_unit_and_integration_tests() -> tuple[bool, str]:
+    proc = subprocess.run(
+        [sys.executable, "-m", "unittest", *TEST_MODULES, "-v"],
+        cwd=str(PIPELINE_DIR),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    m = re.search(r"Ran (\d+) tests? in ([0-9.]+)s", out)
+    summary = f"Ran {m.group(1)} tests in {m.group(2)}s" if m else f"rc={proc.returncode}"
+    if proc.returncode != 0:
+        tail = "\n".join(out.strip().splitlines()[-25:])
+        return False, f"{summary}\n{tail}"
+    return True, summary
+
+
+def main() -> int:
+    t0 = time.time()
+    gates = [
+        ("1. Bytecode Compile", gate_py_compile),
+        ("2. AST Static Hygiene", gate_ast_hygiene),
+        ("3. CLI --help Smoke", gate_cli_help),
+        ("4. Profiles & Configs", gate_profiles_and_configs),
+        ("5. Unit + Integration Suite", gate_unit_and_integration_tests),
+    ]
+    all_ok = True
+    for label, fn in gates:
+        gt0 = time.time()
+        ok, detail = fn()
+        dt = time.time() - gt0
+        status = "PASS" if ok else "FAIL"
+        print(f"[{status}] {label:<28} ({dt:.2f}s) -> {detail}")
+        if not ok:
+            all_ok = False
+    print(f"\n{'ALL GATES PASSED' if all_ok else 'VERIFICATION FAILED'} in {time.time() - t0:.2f}s")
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

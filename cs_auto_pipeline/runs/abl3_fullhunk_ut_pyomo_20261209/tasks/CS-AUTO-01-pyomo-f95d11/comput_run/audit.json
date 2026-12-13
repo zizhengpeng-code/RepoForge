@@ -1,0 +1,737 @@
+{
+  "test_single_001": {
+    "group": "single",
+    "source_index": 1,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_dual_rejects_nonnegative_integer_decision",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_002": {
+    "group": "single",
+    "source_index": 2,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_dual_rejects_binary_decision",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_003": {
+    "group": "single",
+    "source_index": 3,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_115365ff174ede7c",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_dual_rejects_discrete_variable_appearing_only_in_constraint",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_004": {
+    "group": "single",
+    "source_index": 4,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_0",
+      "func_cluster_file_2"
+    ],
+    "original": "test_parameterization_does_not_exempt_discrete_inner_decision",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_005": {
+    "group": "single",
+    "source_index": 5,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_9dd16098e15",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_115365ff174ede7c",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_1",
+      "func_cluster_file_2"
+    ],
+    "original": "test_discrete_outer_parameter_preserves_fixed_objective_coefficient",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_006": {
+    "group": "single",
+    "source_index": 6,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_24beceaa80682baf",
+      "func_2839dffb70ad0dfa",
+      "func_39de723637f108d1",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_0",
+      "func_cluster_file_2"
+    ],
+    "original": "test_discrete_outer_parameter_with_continuous_interval_inner",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_007": {
+    "group": "single",
+    "source_index": 7,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_24beceaa80682baf",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_nonnegative_continuous_interval_minimization_dual_direction",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_008": {
+    "group": "single",
+    "source_index": 8,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_24beceaa80682baf",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_nonnegative_continuous_interval_maximization_dual_direction",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_009": {
+    "group": "single",
+    "source_index": 9,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_115365ff174ede7c",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_continuous_interval_crossing_zero_has_dual_equality",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_010": {
+    "group": "single",
+    "source_index": 10,
+    "kills": [
+      "func_hunk_0d584b9ae49",
+      "func_1b5a055290b973d2",
+      "func_27cbfd98fef68d2d",
+      "func_2839dffb70ad0dfa",
+      "func_31f95dad073a357f",
+      "func_cluster_hunk_f1h2",
+      "func_cluster_file_0"
+    ],
+    "original": "test_dual_rejects_constant_objective_without_decisions",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_011": {
+    "group": "single",
+    "source_index": 11,
+    "kills": [
+      "func_hunk_0d584b9ae49",
+      "func_1b5a055290b973d2",
+      "func_27cbfd98fef68d2d",
+      "func_2839dffb70ad0dfa",
+      "func_31f95dad073a357f",
+      "func_cluster_hunk_f1h2",
+      "func_cluster_file_0"
+    ],
+    "original": "test_dual_rejects_all_fixed_primal",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_012": {
+    "group": "single",
+    "source_index": 12,
+    "kills": [
+      "func_hunk_0d584b9ae49",
+      "func_1b5a055290b973d2",
+      "func_27cbfd98fef68d2d",
+      "func_2839dffb70ad0dfa",
+      "func_31f95dad073a357f",
+      "func_cluster_hunk_f1h2",
+      "func_cluster_file_0"
+    ],
+    "original": "test_dual_rejects_primal_with_only_outer_parameters",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_013": {
+    "group": "single",
+    "source_index": 13,
+    "kills": [],
+    "original": "test_empty_standard_form_nonnegative_conversion",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_single_014": {
+    "group": "single",
+    "source_index": 14,
+    "kills": [],
+    "original": "test_all_fixed_standard_form_nonnegative_conversion",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_single_015": {
+    "group": "single",
+    "source_index": 15,
+    "kills": [
+      "func_hunk_9dd16098e15",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_file_1"
+    ],
+    "original": "test_fixed_outer_parameter_stays_symbolic_in_standard_form_cost",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_016": {
+    "group": "single",
+    "source_index": 16,
+    "kills": [
+      "func_hunk_9dd16098e15",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_file_1"
+    ],
+    "original": "test_fixed_outer_parameter_stays_symbolic_in_standard_form_matrix",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_017": {
+    "group": "single",
+    "source_index": 17,
+    "kills": [
+      "func_hunk_9dd16098e15",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_file_1"
+    ],
+    "original": "test_fixed_outer_parameter_stays_symbolic_in_objective_offset",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_018": {
+    "group": "single",
+    "source_index": 18,
+    "kills": [
+      "func_hunk_9dd16098e15",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_file_1"
+    ],
+    "original": "test_fixed_outer_parameter_stays_symbolic_in_constraint_offset",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_019": {
+    "group": "single",
+    "source_index": 19,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_9dd16098e15",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_115365ff174ede7c",
+      "func_2839dffb70ad0dfa",
+      "func_39de723637f108d1",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_1",
+      "func_cluster_file_2"
+    ],
+    "original": "test_fixed_outer_parameter_stays_symbolic_in_dual_objective",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_020": {
+    "group": "single",
+    "source_index": 20,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_9dd16098e15",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_115365ff174ede7c",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_1",
+      "func_cluster_file_2"
+    ],
+    "original": "test_fixed_outer_parameter_stays_symbolic_in_dual_constraint_body",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_021": {
+    "group": "single",
+    "source_index": 21,
+    "kills": [],
+    "original": "test_trivially_infeasible_standard_form_raises_infeasibility_error",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_single_022": {
+    "group": "single",
+    "source_index": 22,
+    "kills": [],
+    "original": "test_trivially_infeasible_parameterized_standard_form_raises_infeasibility_error",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_single_023": {
+    "group": "single",
+    "source_index": 23,
+    "kills": [
+      "func_hunk_9dd16098e15",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_file_1"
+    ],
+    "original": "test_fixed_parameter_only_inequality_is_not_discarded_as_numeric",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_single_024": {
+    "group": "single",
+    "source_index": 24,
+    "kills": [
+      "func_hunk_9dd16098e15",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_file_1"
+    ],
+    "original": "test_fixed_parameter_only_equality_is_not_discarded_as_numeric",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_001": {
+    "group": "pair",
+    "source_index": 1,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_discrete_primal_rejection_then_continuous_relaxation",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_002": {
+    "group": "pair",
+    "source_index": 2,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_2839dffb70ad0dfa",
+      "func_39de723637f108d1",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_0",
+      "func_cluster_file_2"
+    ],
+    "original": "test_discrete_inner_variable_is_not_hidden_by_outer_parameterization",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_003": {
+    "group": "pair",
+    "source_index": 3,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_2839dffb70ad0dfa",
+      "func_39de723637f108d1",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_0",
+      "func_cluster_file_2"
+    ],
+    "original": "test_discrete_outer_parameter_becomes_invalid_when_promoted_to_decision",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_004": {
+    "group": "pair",
+    "source_index": 4,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_0d584b9ae49",
+      "func_1b5a055290b973d2",
+      "func_27cbfd98fef68d2d",
+      "func_2839dffb70ad0dfa",
+      "func_31f95dad073a357f",
+      "func_cluster_hunk_f1h2",
+      "func_cluster_file_0"
+    ],
+    "original": "test_constant_objective_model_rejected_then_completed",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_005": {
+    "group": "pair",
+    "source_index": 5,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_0d584b9ae49",
+      "func_1b5a055290b973d2",
+      "func_27cbfd98fef68d2d",
+      "func_2839dffb70ad0dfa",
+      "func_31f95dad073a357f",
+      "func_cluster_hunk_f1h2",
+      "func_cluster_file_0"
+    ],
+    "original": "test_all_fixed_primal_rejected_then_unfixed",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_006": {
+    "group": "pair",
+    "source_index": 6,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_0",
+      "func_cluster_file_2"
+    ],
+    "original": "test_parameterizing_every_decision_rejected_then_restoring_inner_decision",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_007": {
+    "group": "pair",
+    "source_index": 7,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_24beceaa80682baf",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_unit_interval_minimization_has_valid_dual_direction",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_008": {
+    "group": "pair",
+    "source_index": 8,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_24beceaa80682baf",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_0",
+      "func_cluster_file_2"
+    ],
+    "original": "test_positive_continuous_interval_parameterized_dual_direction",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_009": {
+    "group": "pair",
+    "source_index": 9,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_906b19ac88e",
+      "func_115365ff174ede7c",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f1h4",
+      "func_cluster_file_0"
+    ],
+    "original": "test_interval_crossing_zero_requires_dual_equality",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_010": {
+    "group": "pair",
+    "source_index": 10,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_9dd16098e15",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_24beceaa80682baf",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_1",
+      "func_cluster_file_2"
+    ],
+    "original": "test_fixed_outer_objective_coefficient_remains_live",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_011": {
+    "group": "pair",
+    "source_index": 11,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_9dd16098e15",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_24beceaa80682baf",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_1",
+      "func_cluster_file_2"
+    ],
+    "original": "test_fixed_outer_matrix_coefficient_remains_live",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_012": {
+    "group": "pair",
+    "source_index": 12,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_9dd16098e15",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_2839dffb70ad0dfa",
+      "func_39de723637f108d1",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_1",
+      "func_cluster_file_2"
+    ],
+    "original": "test_fixed_outer_rhs_offset_remains_live_in_dual_objective",
+    "reason": "selected",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_013": {
+    "group": "pair",
+    "source_index": 13,
+    "kills": [],
+    "original": "test_infeasible_fixed_constraint_is_reported_then_repaired",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_pair_014": {
+    "group": "pair",
+    "source_index": 14,
+    "kills": [],
+    "original": "test_parameterized_compilation_reports_numeric_trivial_infeasibility",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_pair_015": {
+    "group": "pair",
+    "source_index": 15,
+    "kills": [
+      "func_hunk_9dd16098e15",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_file_1"
+    ],
+    "original": "test_fixed_parameter_only_row_preserves_symbolic_rhs",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_pair_016": {
+    "group": "pair",
+    "source_index": 16,
+    "kills": [],
+    "original": "test_empty_standard_form_supports_nonnegative_conversion",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_pair_017": {
+    "group": "pair",
+    "source_index": 17,
+    "kills": [],
+    "original": "test_all_fixed_parameterized_standard_form_supports_nonnegative_conversion",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_pair_018": {
+    "group": "pair",
+    "source_index": 18,
+    "kills": [
+      "func_hunk_d4f76cee455",
+      "func_hunk_9dd16098e15",
+      "func_hunk_b781b0bbc63",
+      "func_0d36c7f9d03ad23a",
+      "func_24beceaa80682baf",
+      "func_2839dffb70ad0dfa",
+      "func_cluster_hunk_f2h1",
+      "func_cluster_hunk_f3h1",
+      "func_cluster_file_1",
+      "func_cluster_file_2"
+    ],
+    "original": "test_fixed_discrete_outer_parameter_survives_named_expression_compilation",
+    "reason": "not selected by coverage/budget",
+    "nop": "FAIL",
+    "golden": "PASS"
+  },
+  "test_reg_001": {
+    "group": "reg",
+    "source_index": 1,
+    "kills": [
+      "reg_3e501cfdc1a8dc71"
+    ],
+    "original": "test_lp_dual_minimization_and_mapping_round_trips",
+    "reason": "selected",
+    "nop": "PASS",
+    "golden": "PASS"
+  },
+  "test_reg_002": {
+    "group": "reg",
+    "source_index": 2,
+    "kills": [
+      "reg_3e501cfdc1a8dc71"
+    ],
+    "original": "test_lp_dual_maximization_with_free_variable_and_equality",
+    "reason": "not selected by coverage/budget",
+    "nop": "PASS",
+    "golden": "PASS"
+  },
+  "test_reg_003": {
+    "group": "reg",
+    "source_index": 3,
+    "kills": [
+      "reg_3e501cfdc1a8dc71"
+    ],
+    "original": "test_lp_dual_rejects_in_place_and_multiple_objectives",
+    "reason": "not selected by coverage/budget",
+    "nop": "PASS",
+    "golden": "PASS"
+  },
+  "test_reg_004": {
+    "group": "reg",
+    "source_index": 4,
+    "kills": [],
+    "original": "test_standard_form_ranged_rows_and_objective_sense",
+    "reason": "no observed mutant kill",
+    "nop": "PASS",
+    "golden": "PASS"
+  },
+  "test_reg_005": {
+    "group": "reg",
+    "source_index": 5,
+    "kills": [
+      "reg_80e16370243c96ff",
+      "reg_13feb05be0be97ba"
+    ],
+    "original": "test_parameterized_compiler_unfixed_parameter_remains_symbolic",
+    "reason": "selected",
+    "nop": "PASS",
+    "golden": "PASS"
+  },
+  "test_reg_006": {
+    "group": "reg",
+    "source_index": 6,
+    "kills": [],
+    "original": "test_standard_form_fixed_nonparameter_and_inactive_constraints",
+    "reason": "no observed mutant kill",
+    "nop": "PASS",
+    "golden": "PASS"
+  },
+  "test_single_r_001": {
+    "group": "single",
+    "source_index": 1,
+    "kills": [],
+    "original": "test_single_021",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_single_r_002": {
+    "group": "single",
+    "source_index": 2,
+    "kills": [],
+    "original": "test_pair_013",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  },
+  "test_single_r_003": {
+    "group": "single",
+    "source_index": 3,
+    "kills": [],
+    "original": "test_pair_014",
+    "reason": "anchor mismatch",
+    "nop": "FAIL",
+    "golden": "FAIL"
+  }
+}
