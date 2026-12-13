@@ -47,7 +47,7 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 ```bash
 git clone https://github.com/zizhengpeng-code/RepoForge.git
 cd RepoForge
-pip install -e . --no-build-isolation
+pip install -e .
 docker build -t repoforge-base:v1 .
 ```
 

@@ -4,7 +4,7 @@ PYTHON ?= python3
 IMAGE  ?= repoforge-base:v1
 
 setup:
-	$(PYTHON) -m pip install -e . --no-build-isolation
+	$(PYTHON) -m pip install -e .
 	docker build -t $(IMAGE) .
 	@echo "Setup complete! Run 'repoforge init --provider openai' and 'repoforge doctor'."
 

@@ -7,7 +7,7 @@ Contributions of new plugins, provider presets, language adapters, and bug fixes
 ```bash
 git clone https://github.com/zizhengpeng-code/RepoForge.git
 cd RepoForge
-pip install -e . --no-build-isolation
+pip install -e .
 repoforge verify
 ```
 
