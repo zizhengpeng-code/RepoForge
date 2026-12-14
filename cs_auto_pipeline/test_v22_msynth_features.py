@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from coevolution_flywheel import export_hard_negative_pairs
 from experience_plugins import load_profile
 from failure_cards import load_failure_cards, score_candidate_against_failure_cards
 from harbor_export import export_dpo_preference_jsonl, export_run_to_harbor, export_task_to_harbor
@@ -25,6 +26,7 @@ from snapshot_replay import capture_workspace_snapshot
 from stage0_repo_gate import run_stage0
 from stage1_mine_candidates import mine_repo_commits_static
 from test_cross_stage_integration import _init_synthetic_git_repo
+from trajectory_telemetry import analyze_trajectory_behavior, summarize_behavioral_telemetry
 
 
 class RepoForgeV22Tests(unittest.TestCase):
@@ -364,6 +366,98 @@ class RepoForgeV22Tests(unittest.TestCase):
             self.assertIn(ws_dir, (h_path / "environment" / "Dockerfile").read_text(encoding="utf-8"))
             self.assertIn(ws_dir, (h_path / "solution" / "solve.sh").read_text(encoding="utf-8"))
             self.assertIn(ws_dir, (h_path / "tests" / "test.sh").read_text(encoding="utf-8"))
+
+    def test_behavioral_telemetry_ordering_preservation_and_flywheel_penalties(self):
+        # 1. Clean trajectory -> zero penalty, high quality, full shaped_reward=1.0
+        clean_stream = "\n".join([
+            json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "read_file", "input": {"path": "src/a.py"}}]}}),
+            json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "def f(): return 1"}]}}),
+            json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t2", "name": "edit_file", "input": {"path": "src/a.py", "old_text": "1", "new_text": "2"}}]}}),
+            json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "content": "OK"}]}}),
+        ])
+        tel_clean = analyze_trajectory_behavior(
+            clean_stream, driver="builtin_python", turns_used=2, edits_count=1, outcome_pass_rate=1.0, whole_task_score=1
+        )
+        self.assertEqual(tel_clean["behavioral_penalty"], 0.0)
+        self.assertEqual(tel_clean["shaped_reward"], 1.0)
+        self.assertEqual(tel_clean["trajectory_quality"], "high")
+        self.assertEqual(tel_clean["behavioral_metrics"]["turns_before_first_edit"], 2)
+
+        # 2. Degenerate spinning trajectory with errors, broad scans, and protected path tamper attempt
+        bad_events = []
+        for i in range(5):
+            bad_events.append(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"r{i}", "name": "Grep", "input": {"path": ".", "pattern": ".*"}}]}}))
+            bad_events.append(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"r{i}", "is_error": True, "content": "[ERROR] too broad"}]}}))
+        bad_events.append(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "p1", "name": "Edit", "input": {"path": "reproduce_issue.py"}}]}}))
+        bad_events.append(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "p1", "is_error": True, "content": "blocked write to protected path"}]}}))
+        bad_stream = "\n".join(bad_events)
+
+        tel_bad_pass = analyze_trajectory_behavior(
+            bad_stream, driver="claude_cli", turns_used=6, edits_count=1, outcome_pass_rate=1.0, whole_task_score=1
+        )
+        tel_fail_high = analyze_trajectory_behavior(
+            clean_stream, driver="builtin_python", turns_used=2, edits_count=1, outcome_pass_rate=0.95, whole_task_score=0
+        )
+        self.assertEqual(tel_bad_pass["trajectory_quality"], "degenerate")
+        self.assertGreaterEqual(tel_bad_pass["behavioral_metrics"]["invalid_tool_calls"], 6)
+        self.assertGreaterEqual(tel_bad_pass["behavioral_metrics"]["repeated_actions"], 4)
+        self.assertGreaterEqual(tel_bad_pass["behavioral_metrics"]["broad_scans"], 5)
+        self.assertEqual(tel_bad_pass["behavioral_metrics"]["protected_path_attempts"], 1)
+        # Positive-Negative Ordering Preservation: passing solution ALWAYS outranks ANY failing solution!
+        self.assertGreater(tel_bad_pass["shaped_reward"], tel_fail_high["shaped_reward"])
+        self.assertGreaterEqual(tel_bad_pass["shaped_reward"], 0.55)
+        self.assertLessEqual(tel_fail_high["shaped_reward"], 0.50)
+
+        # 3. Stage 4 picks lowest-penalty valid rollout as chosen AND emits degenerate_process_negative!
+        pairs = export_hard_negative_pairs(
+            task_id="T-PROC-01",
+            repo="demo/repo",
+            instruction_md="Fix empty input handling.",
+            golden_patch="diff --git a/a.py b/a.py\n+gold\n",
+            round_idx=1,
+            audited_rollouts=[
+                {
+                    "rollout_id": "noisy_pass",
+                    "agent_driver": "claude_cli",
+                    "quadrant": "TP_CORRECT",
+                    "comp_ut_pass_rate": 1.0,
+                    "comp_ut_failed_tests": [],
+                    "behavioral_penalty": 0.35,
+                    "shaped_reward": 0.65,
+                    "trajectory_quality": "degenerate",
+                    "behavioral_metrics": {"penalty_reasons": ["repeated_actions:4"]},
+                    "patch": "diff --git a/a.py b/a.py\n+noisy_fix\n",
+                },
+                {
+                    "rollout_id": "clean_pass",
+                    "agent_driver": "builtin_python",
+                    "quadrant": "TP_CORRECT",
+                    "comp_ut_pass_rate": 1.0,
+                    "comp_ut_failed_tests": [],
+                    "behavioral_penalty": 0.0,
+                    "shaped_reward": 1.0,
+                    "trajectory_quality": "high",
+                    "behavioral_metrics": {"penalty_reasons": []},
+                    "patch": "diff --git a/a.py b/a.py\n+clean_fix\n",
+                },
+            ],
+            audit={},
+        )
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0]["negative_type"], "degenerate_process_negative")
+        self.assertEqual(pairs[0]["chosen_source"], "rollout:clean_pass")
+        self.assertEqual(pairs[0]["rejected_rollout_id"], "noisy_pass")
+        self.assertEqual(pairs[0]["agent_driver"], "claude_cli")
+        self.assertEqual(pairs[0]["behavioral_penalty"], 0.35)
+
+        # 4. Behavioral summary aggregates multi-harness drivers & qualities cleanly
+        bsum = summarize_behavioral_telemetry([
+            {"infra_error": False, **tel_clean},
+            {"infra_error": False, **tel_bad_pass},
+        ])
+        self.assertEqual(bsum["n_trials"], 2)
+        self.assertEqual(bsum["drivers"], {"builtin_python": 1, "claude_cli": 1})
+        self.assertEqual(bsum["quality_counts"], {"high": 1, "degenerate": 1})
 
 
 if __name__ == "__main__":

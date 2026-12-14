@@ -321,6 +321,8 @@ def cmd_eval(args: argparse.Namespace, passthrough: list[str]) -> int:
     ]
     if args.driver:
         cmd.extend(["--agent-driver", args.driver])
+    if args.drivers:
+        cmd.extend(["--drivers", *args.drivers])
     if args.experience_bank:
         cmd.extend(["--experience-bank", str(Path(args.experience_bank).resolve())])
     if args.include_bucketed:
@@ -471,6 +473,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--run-dir", required=True, help="Pipeline run directory containing stage2_report.json")
     p_eval.add_argument("--profile", default="general_tiered")
     p_eval.add_argument("--driver", default=None, choices=["auto", "builtin_python", "claude_cli", "codex_cli", "custom_cmd"])
+    p_eval.add_argument("--drivers", nargs="+", default=None, help="Multi-harness trajectory mixing (e.g. --drivers builtin_python claude_cli)")
     p_eval.add_argument("--experience-bank", default=None, help="Inject distilled cross-task rules from experience_bank.jsonl")
     p_eval.add_argument("--max-turns", type=int, default=55)
     p_eval.add_argument("--include-bucketed", action="store_true", help="Evaluate all tiered-bucketed tasks in addition to strict FROZEN_PASS")

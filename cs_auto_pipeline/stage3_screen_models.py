@@ -15,6 +15,7 @@ from pathlib import Path
 from coevolution_flywheel import format_experience_prompt_block, retrieve_experience_rules
 from docker_exec import format_container_pythonpath
 from schemas import validate_stage2_report, validate_task_manifest
+from trajectory_telemetry import analyze_trajectory_behavior, summarize_behavioral_telemetry
 from experience_plugins import (
     ExperienceProfile,
     build_stage3_agent_command,
@@ -124,9 +125,16 @@ def run_one_frozen_trial(
     run_index: int = 1,
     experience_bank: Path | None = None,
     experience_top_k: int = 5,
+    driver_override: str | None = None,
+    tag_driver_in_run_name: bool = False,
 ) -> dict:
     task_id = manifest["task_id"]
-    run_name = f"{short}_sub2api_run{run_index}"
+    eff_driver = resolve_stage3_agent_driver(manifest["runner_image"], driver_override or AGENT_DRIVER)
+    run_name = (
+        f"{short}_{eff_driver}_run{run_index}"
+        if tag_driver_in_run_name
+        else f"{short}_sub2api_run{run_index}"
+    )
     trial_dir = task_dir / "model_trials" / run_name
     if trial_dir.exists():
         shutil.rmtree(trial_dir)
@@ -173,7 +181,6 @@ def run_one_frozen_trial(
         if exp_block:
             exp_rules_used = [str(r.get("rule_id") or "") for r in retrieved if r.get("rule_id")]
 
-    eff_driver = resolve_stage3_agent_driver(manifest["runner_image"], AGENT_DRIVER)
     extra_mounts = []
     exp_container_path: str | None = None
     eff_instr_text = instr_text
@@ -285,11 +292,23 @@ def run_one_frozen_trial(
     xml_missing = xml_summary.get("failed_tests") == ["XML_MISSING"]
     reward = 1 if (not xml_missing and not violations and xml_summary["total"] > 0 and xml_summary["passed"] == xml_summary["total"]) else 0
     infra_error = (turns == 0 and rc != 0 and usage["input_tokens"] == 0) or xml_missing
+    pass_rate = round(xml_summary["passed"] / max(xml_summary["total"], 1), 4)
+    telemetry = analyze_trajectory_behavior(
+        stdout_txt,
+        driver=eff_driver,
+        turns_used=turns,
+        edits_count=len(changed_files),
+        outcome_pass_rate=pass_rate,
+        whole_task_score=reward,
+        max_turns=max_turns,
+        protected_rel=protected,
+    )
 
     res = {
         "task_id": task_id,
         "trial_name": run_name,
         "model_id": model_id,
+        "agent_driver": eff_driver,
         "max_turns": max_turns,
         "started_at": started_at,
         "finished_at": finished_at,
@@ -305,15 +324,20 @@ def run_one_frozen_trial(
         "whole_task_score": reward,
         "ut_passed": xml_summary["passed"],
         "ut_total": xml_summary["total"],
-        "ut_pass_rate": round(xml_summary["passed"] / max(xml_summary["total"], 1), 4),
+        "ut_pass_rate": pass_rate,
         "failed_tests": xml_summary["failed_tests"],
         "experience_rules_used": exp_rules_used,
+        "behavioral_metrics": telemetry["behavioral_metrics"],
+        "behavioral_penalty": telemetry["behavioral_penalty"],
+        "shaped_reward": telemetry["shaped_reward"],
+        "trajectory_quality": telemetry["trajectory_quality"],
     }
     write_json(trial_dir / "result.json", res)
     shutil.rmtree(work_root, ignore_errors=True)
     print(
         f"[STAGE3 DONE] {task_id}/{run_name}: {xml_summary['passed']}/{xml_summary['total']} "
         f"({res['ut_pass_rate']*100:.1f}%) turns={turns} edits={len(changed_files)} "
+        f"pen={telemetry['behavioral_penalty']:.2f} qual={telemetry['trajectory_quality']} "
         f"elapsed={elapsed}s infra_err={infra_error}",
         flush=True,
     )
@@ -330,6 +354,8 @@ def run_stage3(
     include_bucketed: bool = False,
     experience_bank: Path | None = None,
     experience_top_k: int = 5,
+    agent_driver: str | None = None,
+    drivers: list[str] | None = None,
 ) -> dict:
     prof = profile or load_profile("code_sense")
     bucket_mode = str(prof.params.get("bucket_mode", "strict_reject"))
@@ -433,10 +459,17 @@ def run_stage3(
     decisions = {}
     promoted_ids = []
 
+    eff_drivers = [d.strip() for d in (drivers or []) if d and d.strip()]
+    if not eff_drivers:
+        eff_drivers = [agent_driver.strip()] if (agent_driver and agent_driver.strip()) else [AGENT_DRIVER]
+    primary_driver = eff_drivers[0]
+    extra_drivers = eff_drivers[1:]
+    extra_harness_trials: list[dict] = []
+
     try:
         with H.IsolatedProxyNetwork(port) as iso_net:
             if mode == "astra_only":
-                print(f"[STAGE3-ASTRA] Running SOTA Astra ({MODEL_ASTRA}) on {len(frozen_tasks)} frozen task(s)...", flush=True)
+                print(f"[STAGE3-ASTRA] Running SOTA Astra ({MODEL_ASTRA}, driver={primary_driver}) on {len(frozen_tasks)} frozen task(s)...", flush=True)
                 with cf.ThreadPoolExecutor(max_workers=min(2, len(frozen_tasks))) as ex:
                     a_futs = {
                         tid: ex.submit(
@@ -447,6 +480,7 @@ def run_stage3(
                             net_name=iso_net.net_name, relay_ip=iso_net.relay_ip,
                             max_turns=max_turns, timeout_sec=timeout_sec,
                             experience_bank=experience_bank, experience_top_k=experience_top_k,
+                            driver_override=primary_driver,
                         )
                         for tid, (tdir, man) in manifests.items()
                     }
@@ -459,7 +493,7 @@ def run_stage3(
                     print(f"  [GATE3-ASTRA] {tid}: {dec['status']} -> {dec['reason']}", flush=True)
             else:
                 # Step 3A: Cheap-first 1-run in parallel across all Stage-2 eligible tasks
-                print(f"[STAGE3A:{prof.eval_plugin}] Running cheap-first ({MODEL_QWEN}) 1-run on {len(frozen_tasks)} task(s)...", flush=True)
+                print(f"[STAGE3A:{prof.eval_plugin}] Running cheap-first ({MODEL_QWEN}, driver={primary_driver}) 1-run on {len(frozen_tasks)} task(s)...", flush=True)
                 with cf.ThreadPoolExecutor(max_workers=min(3, len(frozen_tasks))) as ex:
                     q_futs = {
                         tid: ex.submit(
@@ -470,6 +504,7 @@ def run_stage3(
                             net_name=iso_net.net_name, relay_ip=iso_net.relay_ip,
                             max_turns=max_turns, timeout_sec=timeout_sec,
                             experience_bank=experience_bank, experience_top_k=experience_top_k,
+                            driver_override=primary_driver,
                         )
                         for tid, (tdir, man) in manifests.items()
                     }
@@ -486,7 +521,7 @@ def run_stage3(
                 # Step 3B: Strong model 1-run ONLY on promoted tasks (capped at max_astra)
                 run_astra_ids = promoted_ids[:max_astra]
                 if run_astra_ids:
-                    print(f"[STAGE3B:{prof.eval_plugin}] Running strong ({MODEL_ASTRA}) 1-run on {len(run_astra_ids)} promoted task(s)...", flush=True)
+                    print(f"[STAGE3B:{prof.eval_plugin}] Running strong ({MODEL_ASTRA}, driver={primary_driver}) 1-run on {len(run_astra_ids)} promoted task(s)...", flush=True)
                     with cf.ThreadPoolExecutor(max_workers=min(2, len(run_astra_ids))) as ex:
                         a_futs = {
                             tid: ex.submit(
@@ -497,6 +532,7 @@ def run_stage3(
                                 net_name=iso_net.net_name, relay_ip=iso_net.relay_ip,
                                 max_turns=max_turns, timeout_sec=timeout_sec,
                                 experience_bank=experience_bank, experience_top_k=experience_top_k,
+                                driver_override=primary_driver,
                             )
                             for tid in run_astra_ids
                         }
@@ -527,6 +563,32 @@ def run_stage3(
                             except Exception as fnr_exc:
                                 dec["suspected_fnr_audit_error"] = str(fnr_exc)[:200]
                         print(f"  [GATE3B] {tid}: {dec['status']} -> {dec['reason']}", flush=True)
+
+            # Optional Multi-Harness Mixed Trajectory Collection (Sec 6.2.4):
+            for drv_idx, alt_driver in enumerate(extra_drivers, 2):
+                alt_short = "astra" if mode == "astra_only" else "qwen_sub"
+                alt_model = MODEL_ASTRA if mode == "astra_only" else MODEL_QWEN
+                print(f"[STAGE3-MIX] Collecting multi-harness trajectories with driver={alt_driver} on {len(manifests)} task(s)...", flush=True)
+                with cf.ThreadPoolExecutor(max_workers=min(2, len(manifests))) as ex:
+                    m_futs = {
+                        tid: ex.submit(
+                            run_one_frozen_trial,
+                            H, tdir, man,
+                            short=alt_short, model_id=alt_model,
+                            proxy_port=port, all_secrets=all_secrets,
+                            net_name=iso_net.net_name, relay_ip=iso_net.relay_ip,
+                            max_turns=max_turns, timeout_sec=timeout_sec,
+                            run_index=drv_idx,
+                            experience_bank=experience_bank, experience_top_k=experience_top_k,
+                            driver_override=alt_driver,
+                            tag_driver_in_run_name=True,
+                        )
+                        for tid, (tdir, man) in manifests.items()
+                    }
+                    for tid, fut in m_futs.items():
+                        tr = fut.result()
+                        extra_harness_trials.append(tr)
+                        decisions[tid].setdefault("extra_harness_trials", []).append(tr)
     finally:
         srv.shutdown()
 
@@ -576,19 +638,21 @@ def run_stage3(
         b = str(item["final_bucket"])
         bucket_counts[b] = bucket_counts.get(b, 0) + 1
 
-    all_trials = [t for d in dec_list for t in (d.get("qwen"), d.get("astra")) if isinstance(t, dict)]
+    all_trials = [t for d in dec_list for t in (d.get("qwen"), d.get("astra")) if isinstance(t, dict)] + extra_harness_trials
     summary = {
         "stage": "stage3_screen_models",
         "generated_at": utc_now(),
         "mode": mode,
         "eval_plugin": prof.eval_plugin,
         "bucket_mode": bucket_mode,
+        "drivers_used": eff_drivers,
         "input_frozen_count": len(frozen_tasks),
         "qwen_promoted_count": len(promoted_ids),
         "stage3_survived_count": sum(1 for d in dec_list if d["status"] in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL")),
         "bucket_counts": bucket_counts,
         "bucket_index_path": str(bucket_index_path) if bucket_index_path else None,
         "diversity_metrics": compute_diversity_metrics(all_trials),
+        "behavioral_summary": summarize_behavioral_telemetry(all_trials),
         "decisions": dec_list,
     }
     write_json(run_dir / "stage3_report.json", summary)
@@ -608,6 +672,8 @@ def main():
     ap.add_argument("--include-bucketed", action="store_true", help="Also run Stage 3 trials on FROZEN_BUCKETED tasks")
     ap.add_argument("--experience-bank", default=None, help="Optional experience_bank.jsonl for blind Solver-side rule injection")
     ap.add_argument("--experience-top-k", type=int, default=5)
+    ap.add_argument("--agent-driver", default=None, choices=("auto", "builtin_python", "claude_cli", "codex_cli", "custom_cmd"))
+    ap.add_argument("--drivers", nargs="+", default=None, help="Multi-harness trajectory mixing drivers (e.g. --drivers builtin_python claude_cli)")
     a = ap.parse_args()
     prof = load_profile(a.profile, enable_plugins=a.enable_plugin, disable_plugins=a.disable_plugin)
     max_turns = a.max_turns or int(prof.params.get("max_turns", DEFAULT_MAX_TURNS))
@@ -621,6 +687,8 @@ def main():
         include_bucketed=a.include_bucketed,
         experience_bank=Path(a.experience_bank) if a.experience_bank else None,
         experience_top_k=a.experience_top_k,
+        agent_driver=a.agent_driver,
+        drivers=a.drivers,
     )
 
 

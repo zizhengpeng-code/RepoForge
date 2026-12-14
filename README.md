@@ -108,7 +108,7 @@ Toggle any plug-in per run via `--enable-plugin <name>` / `--disable-plugin <nam
 | **Slot 1 · `candidate`** | Stage 1A / 1A.5 (Mining) | `deep_single_pr`<br>`anti_symmetry` / `anti_symmetry_v2_gate`<br>`weakness_hunter`<br>`failure_pattern_targeting` *(v2.2)*<br>`issue_diff_precheck` / `issue_diff_precheck_gate` | Mines multi-file / multi-hunk bugfix PRs, dynamically boosts commits matching Stage 4 `--failure-cards`, and drops mismatched Issue↔PR pairs *before* Docker build. |
 | **Slot 2 · `prompt_repro`** | Stage 2 (Packaging) | `commit_issue_fallback`<br>`dynamic_blind_stems`<br>`abl1_onduty_memo`<br>`surface_decouple_gate`<br>`surface_lazy_hard_gate` | Enables private/no-issue repos via de-identified commits (`issue_source` tagged), auto-extracts domain stems from `base_sha`, and blocks surface-patch shortcuts. |
 | **Slot 3 · `selector`** | Stage 2 & 4 (Test Panel) | `branchcov_reset_k16` *(default)*<br>`branchcov_reset_k8`<br>`cs_k16_per_trap_cap` / `trap_diversity_gate` | Selects compact `K`-test blind verifiers via zero-mutant `coverage.py` branch arcs (3× weight on modified functions) or legacy Patch-AST v3 mutants. |
-| **Slot 4 · `eval`** | Stage 3 & 4 (Screening & Mill) | `tiered_1plus1` *(default)*<br>`rlvr_skip_screen`<br>`reviewer_mill` *(v2.2)*<br>`cheap_first_1plus1` / `formal_5x5_diversity` | Routes frozen tasks into difficulty buckets, skips eval for pure data factories, or activates the context-isolated Reviewer Mill (`clean / usable / disputed / unsolvable`). |
+| **Slot 4 · `eval`** | Stage 3 & 4 (Screening & Mill) | `tiered_1plus1` *(default)*<br>`rlvr_skip_screen`<br>`reviewer_mill` *(v2.2)*<br>`behavioral_penalty_filter` *(v2.2)*<br>`cheap_first_1plus1` / `formal_5x5_diversity` | Routes frozen tasks into difficulty buckets, mixes multi-harness trajectories (`--drivers`), scores process behavioral penalties (`shaped_reward`), and runs the Reviewer Mill. |
 
 ```bash
 # Example: enable commit fallback on a strict benchmark profile, or switch to fast K=8 RLVR selector
@@ -257,7 +257,7 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 | `repoforge init --provider <name>` | Generate `.env` from a provider preset (`openai`, `openrouter`, `deepseek`, `qwen`, `ollama`, `custom`) |
 | `repoforge profiles` | Display all built-in profiles and every external plug-in across the 4 slots |
 | `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos |
-| `repoforge eval --run-dir <dir>` | Evaluate models/agents in `--network none` containers (supports `--experience-bank`) |
+| `repoforge eval --run-dir <dir>` | Evaluate agents in `--network none` containers (`--drivers` multi-harness mixing, `--experience-bank`, `behavioral_penalty` & `shaped_reward`) |
 | `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (also emits `traps/` & `alternatives/`) |
 | `repoforge review --task-dir <dir>` | Run Context-Isolated Reviewer Mill + optional `--run-mechanical-gate` (`clean / usable / disputed / unsolvable`) |
 | `repoforge export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` or TRL/verl DPO JSONL |

@@ -1174,8 +1174,12 @@ def export_hard_negative_pairs(
     """
     caught_escaped = newly_caught_escaped_ids or set()
     valid_rollouts = [r for r in audited_rollouts if r.get("quadrant") in ("TP_CORRECT", "FP_BRITTLE_REJECTION") and str(r.get("patch") or "").strip()]
-    chosen_patch = valid_rollouts[0]["patch"] if valid_rollouts else golden_patch
-    chosen_source = f"rollout:{valid_rollouts[0]['rollout_id']}" if valid_rollouts else "golden_patch"
+    # Prefer the valid rollout with the LOWEST behavioral_penalty (cleanest non-spinning trajectory!)
+    valid_rollouts.sort(key=lambda r: (float(r.get("behavioral_penalty", 0.0)), str(r.get("rollout_id") or "")))
+    clean_valid = [r for r in valid_rollouts if str(r.get("trajectory_quality") or "high") != "degenerate"]
+    best_valid = clean_valid[0] if clean_valid else (valid_rollouts[0] if valid_rollouts else None)
+    chosen_patch = best_valid["patch"] if best_valid else golden_patch
+    chosen_source = f"rollout:{best_valid['rollout_id']}" if best_valid else "golden_patch"
 
     l1_tests = {t for t, a in audit.items() if a.get("group") == "single" and a.get("reason") == "selected"}
     l2_tests = {t for t, a in audit.items() if a.get("group") == "pair" and a.get("reason") == "selected"}
@@ -1185,9 +1189,40 @@ def export_hard_negative_pairs(
     for r in audited_rollouts:
         quad = r.get("quadrant")
         patch_txt = str(r.get("patch") or "").strip()
-        if quad not in ("TN_CAUGHT", "FN_ESCAPED_DEFECT") or not patch_txt:
+        if not patch_txt:
             continue
         rid = str(r["rollout_id"])
+        t_qual = str(r.get("trajectory_quality") or "high")
+        b_pen = float(r.get("behavioral_penalty", 0.0))
+        s_rew = r.get("shaped_reward")
+        b_metrics = r.get("behavioral_metrics") or {}
+        if quad in ("TP_CORRECT", "FP_BRITTLE_REJECTION"):
+            # Process-penalty negative: valid outcome but degenerate spinning/hack-attempt trajectory
+            if t_qual == "degenerate" and patch_txt != chosen_patch:
+                pairs.append({
+                    "pair_id": f"hn_{task_id}_r{round_idx}_{rid}_proc",
+                    "task_id": task_id,
+                    "repo": repo,
+                    "round_idx": round_idx,
+                    "issue_source": issue_source,
+                    "agent_driver": r.get("agent_driver"),
+                    "negative_type": "degenerate_process_negative",
+                    "failed_layer": "process",
+                    "failed_tests": [],
+                    "comp_ut_pass_rate": float(r.get("comp_ut_pass_rate", 1.0)),
+                    "behavioral_penalty": b_pen,
+                    "shaped_reward": s_rew,
+                    "trajectory_quality": t_qual,
+                    "penalty_reasons": list(b_metrics.get("penalty_reasons") or []),
+                    "instruction": instruction_md,
+                    "chosen_source": chosen_source,
+                    "chosen_patch": chosen_patch,
+                    "rejected_rollout_id": rid,
+                    "rejected_patch": patch_txt,
+                })
+            continue
+        if quad not in ("TN_CAUGHT", "FN_ESCAPED_DEFECT"):
+            continue
         failed_set = {str(t).split("::", 1)[-1].strip() for t in (r.get("comp_ut_failed_tests") or [])}
         l1_failed = bool(failed_set & l1_tests)
         l2_failed = bool(failed_set & l2_tests)
@@ -1215,10 +1250,15 @@ def export_hard_negative_pairs(
             "repo": repo,
             "round_idx": round_idx,
             "issue_source": issue_source,
+            "agent_driver": r.get("agent_driver"),
             "negative_type": neg_type,
             "failed_layer": failed_layer,
             "failed_tests": sorted(failed_set),
             "comp_ut_pass_rate": float(r.get("comp_ut_pass_rate", 0.0)),
+            "behavioral_penalty": b_pen,
+            "shaped_reward": s_rew,
+            "trajectory_quality": t_qual,
+            "penalty_reasons": list(b_metrics.get("penalty_reasons") or []),
             "instruction": instruction_md,
             "chosen_source": chosen_source,
             "chosen_patch": chosen_patch,
@@ -1301,9 +1341,14 @@ def run_coevolution_round(
             rollouts.append({
                 "rollout_id": rid,
                 "model_id": res.get("model_id"),
+                "agent_driver": res.get("agent_driver"),
                 "comp_ut_passed": bool(res.get("whole_task_score") == 1),
                 "comp_ut_pass_rate": float(res.get("ut_pass_rate", 0.0)),
                 "comp_ut_failed_tests": list(res.get("failed_tests") or []),
+                "behavioral_penalty": float(res.get("behavioral_penalty", 0.0)),
+                "shaped_reward": res.get("shaped_reward"),
+                "trajectory_quality": res.get("trajectory_quality", "high"),
+                "behavioral_metrics": res.get("behavioral_metrics") or {},
                 "patch": patch_txt,
             })
 

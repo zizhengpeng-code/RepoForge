@@ -104,7 +104,7 @@ RepoForge 刻意把**“不可妥协的安全/验证内核”**与**“可随业
 | **Slot 1 · `candidate`**<br>候选挖掘外挂 | Stage 1A / 1A.5 | `deep_single_pr`<br>`anti_symmetry` / `anti_symmetry_v2_gate`<br>`weakness_hunter`<br>`failure_pattern_targeting` *（v2.2）*<br>`issue_diff_precheck` / `issue_diff_precheck_gate` | 挖掘跨文件/多 hunk 真实修复提交、读取 Stage 4 `--failure-cards` 动态加权弱项提交，并在构建 Docker 前拦截 Issue-PR 错配。 |
 | **Slot 2 · `prompt_repro`**<br>题面与复现外挂 | Stage 2 | `commit_issue_fallback`<br>`dynamic_blind_stems`<br>`abl1_onduty_memo`<br>`surface_decouple_gate`<br>`surface_lazy_hard_gate` | 让无 Issue 的开源直推仓/企业私仓也能用（严格脱敏 commit 文案）；从 `base_sha` 动态提领域词干；拦截“只改入口特判”的浅修捷径。 |
 | **Slot 3 · `selector`**<br>盲测面板选测外挂 | Stage 2 & 4 | `branchcov_reset_k16` *（默认）*<br>`branchcov_reset_k8`<br>`cs_k16_per_trap_cap` / `trap_diversity_gate` | 用 `coverage.py` C 级分支弧单次追踪 + 饱和重置贪心选出精简 `K` 测（改动函数 3 倍权重，~9s）；也可随时切回 Patch-AST v3 变异体面板。 |
-| **Slot 4 · `eval`**<br>评测与审校外挂 | Stage 3 & 4 | `tiered_1plus1` *（默认）*<br>`rlvr_skip_screen`<br>`reviewer_mill` *（v2.2）*<br>`cheap_first_1plus1` / `formal_5x5_diversity` | 难度分桶沉淀到 `buckets/`、数据工厂跳过模型筛，或启用上下文隔离的 Reviewer 审校器（输出 `clean / usable / disputed / unsolvable` 四态）。 |
+| **Slot 4 · `eval`**<br>评测与审校外挂 | Stage 3 & 4 | `tiered_1plus1` *（默认）*<br>`rlvr_skip_screen`<br>`reviewer_mill` *（v2.2）*<br>`behavioral_penalty_filter` *（v2.2）*<br>`cheap_first_1plus1` / `formal_5x5_diversity` | 难度分桶沉淀、多 Harness 轨迹混合（`--drivers`）、过程行为惩罚与塑形奖励（`behavioral_penalty / shaped_reward`），以及 Reviewer 四态审校。 |
 
 ```bash
 # 示例：在严格基准档位上临时外挂“无 Issue 兜底”和“快速 K=8 选测”
@@ -195,7 +195,7 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 | `repoforge init --provider <名>` | 一键生成 `.env` 配置模板（支持 `--build-image` 顺手构建镜像） |
 | `repoforge profiles` | 列出全部档位及 4 大外挂槽位里的所有外挂 |
 | `repoforge mine <仓库...>` | 对 GitHub 仓、Git URL 或本地仓库路径一键跑全链路 |
-| `repoforge eval --run-dir <目录>` | 在断网容器内评测任意模型/Agent（支持 `--experience-bank` 盲注入） |
+| `repoforge eval --run-dir <目录>` | 在断网容器内评测任意模型/Agent（支持 `--drivers` 多 Harness 混合、`--experience-bank` 与过程行为惩罚统计） |
 | `repoforge evolve --task-dir <目录>` | 在 `train_build` 上跑 Stage 4 协同飞轮（同步生成 `traps/` 与 `alternatives/` 证明补丁） |
 | `repoforge review --task-dir <目录>` | 运行上下文隔离的 Reviewer Mill + 可选 `--run-mechanical-gate` 四态审校 |
 | `repoforge export --format harbor\|dpo-jsonl` | 一键导出标准 Harbor 任务目录（支持 `--randomize-workspace`）或 DPO JSONL |
