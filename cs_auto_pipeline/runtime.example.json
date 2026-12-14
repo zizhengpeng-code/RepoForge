@@ -19,6 +19,7 @@
     "verifier_reg": "",
     "precheck": "",
     "domain_stems": "",
-    "lazy_probe": ""
+    "lazy_probe": "",
+    "reviewer": ""
   }
 }

@@ -19,6 +19,7 @@ import argparse
 import ast
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,52 @@ from schemas import validate_task_manifest
 from strict_contract import has_code_identifiers
 
 _PRIVATE_ATTR_RE = re.compile(r"\._[a-zA-Z][a-zA-Z0-9_]*")
-_DIFF_PATH_RE = re.compile(r"^\+\+\+\s+b/(.+)$", re.M)
+_PRIVATE_SYMBOL_STR_RE = re.compile(r"(?:^|\.)_[a-zA-Z][a-zA-Z0-9_]*(?:\.|$)")
+_DIFF_PATH_RE = re.compile(r"^(?:\+\+\+\s+b/|---\s+a/)(.+)$", re.M)
+
+
+def _targets_private_symbol(call: ast.Call) -> bool:
+    candidates: list[ast.AST] = list(call.args[:2])
+    for kw in call.keywords:
+        if kw.arg in ("target", "attribute", "name"):
+            candidates.append(kw.value)
+    for arg in candidates:
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            if _PRIVATE_SYMBOL_STR_RE.search(arg.value):
+                return True
+    return False
+
+
+def _is_private_patch_call(call: ast.Call) -> bool:
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        if func.attr in ("setattr", "patch"):
+            return _targets_private_symbol(call)
+        if func.attr == "object":
+            parent = func.value
+            parent_name = parent.id if isinstance(parent, ast.Name) else (parent.attr if isinstance(parent, ast.Attribute) else "")
+            if parent_name == "patch":
+                return _targets_private_symbol(call)
+    elif isinstance(func, ast.Name) and func.id == "patch":
+        return _targets_private_symbol(call)
+    return False
+
+
+def _iter_test_functions(tree: ast.Module, suite_code: str) -> list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
+    found: list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]] = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            found.append((node.name, node))
+        elif isinstance(node, ast.ClassDef):
+            is_test_cls = node.name.startswith("Test") or any(
+                "TestCase" in (ast.get_source_segment(suite_code, b) or "") for b in node.bases
+            )
+            if not is_test_cls:
+                continue
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test_"):
+                    found.append((f"{node.name}.{item.name}", item))
+    return found
 
 
 def audit_query_spec(instruction_md: str) -> list[dict[str, Any]]:
@@ -81,16 +127,13 @@ def audit_verifier_suite_ast(suite_code: str) -> dict[str, Any]:
             "suggested_prune_tests": [],
         }
 
-    for node in tree.body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith("test_"):
-            continue
+    for tname, node in _iter_test_functions(tree, suite_code):
         test_count += 1
-        tname = node.name
         src_seg = ast.get_source_segment(suite_code, node) or ""
 
         n_asserts = 0
         n_raises = 0
-        has_tautology = False
+        n_tautologies = 0
         has_private_assert = False
         has_exact_err_msg = False
         has_repr_eq = False
@@ -100,25 +143,42 @@ def audit_verifier_suite_ast(suite_code: str) -> dict[str, Any]:
             if isinstance(sub, ast.Assert):
                 n_asserts += 1
                 if isinstance(sub.test, ast.Constant) and sub.test.value is True:
-                    has_tautology = True
+                    n_tautologies += 1
                 seg = ast.get_source_segment(suite_code, sub) or ""
                 if _PRIVATE_ATTR_RE.search(seg):
                     has_private_assert = True
                 if isinstance(sub.test, ast.Compare):
-                    left_seg = ast.get_source_segment(suite_code, sub.test.left) or ""
-                    if "str(" in left_seg and any(isinstance(op, ast.Eq) for op in sub.test.ops):
-                        for comp in sub.test.comparators:
-                            if isinstance(comp, ast.Constant) and isinstance(comp.value, str) and len(comp.value) >= 24:
-                                has_exact_err_msg = True
-                    if "repr(" in left_seg and any(isinstance(op, ast.Eq) for op in sub.test.ops):
-                        has_repr_eq = True
-            elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
-                if sub.func.attr == "raises":
-                    n_raises += 1
-                elif sub.func.attr == "setattr":
-                    call_seg = ast.get_source_segment(suite_code, sub) or ""
-                    if re.search(r"""["']_[a-zA-Z]""", call_seg):
-                        has_private_monkeypatch = True
+                    operands = [sub.test.left, *sub.test.comparators]
+                    for lhs, op, rhs in zip(operands, sub.test.ops, operands[1:]):
+                        if not isinstance(op, ast.Eq):
+                            continue
+                        l_seg = ast.get_source_segment(suite_code, lhs) or ""
+                        r_seg = ast.get_source_segment(suite_code, rhs) or ""
+                        if (
+                            ("str(" in l_seg and isinstance(rhs, ast.Constant) and isinstance(rhs.value, str) and len(rhs.value) >= 24)
+                            or ("str(" in r_seg and isinstance(lhs, ast.Constant) and isinstance(lhs.value, str) and len(lhs.value) >= 24)
+                        ):
+                            has_exact_err_msg = True
+                        if "repr(" in l_seg or "repr(" in r_seg:
+                            has_repr_eq = True
+            elif isinstance(sub, ast.Call):
+                if _is_private_patch_call(sub):
+                    has_private_monkeypatch = True
+                if isinstance(sub.func, ast.Attribute):
+                    attr = sub.func.attr
+                    if attr in ("raises", "assertRaises", "assertRaisesRegex"):
+                        n_raises += 1
+                    elif (
+                        isinstance(sub.func.value, ast.Name)
+                        and sub.func.value.id == "self"
+                        and attr.startswith("assert")
+                    ):
+                        n_asserts += 1
+                        if attr == "assertTrue" and sub.args and isinstance(sub.args[0], ast.Constant) and sub.args[0].value is True:
+                            n_tautologies += 1
+                        call_seg = ast.get_source_segment(suite_code, sub) or ""
+                        if _PRIVATE_ATTR_RE.search(call_seg):
+                            has_private_assert = True
 
         if has_private_assert:
             fn_brittle.append({
@@ -156,12 +216,12 @@ def audit_verifier_suite_ast(suite_code: str) -> dict[str, Any]:
                 "code": "no_assertions",
                 "detail": f"{tname} contains no `assert` or `pytest.raises` checks (vacuously passes).",
             })
-        elif has_tautology and n_asserts == 1 and n_raises == 0:
+        elif n_tautologies > 0 and n_tautologies == n_asserts and n_raises == 0:
             fp_weak.append({
                 "severity": "high",
                 "test": tname,
                 "code": "tautological_assert_true",
-                "detail": f"{tname} only executes `assert True`.",
+                "detail": f"{tname} only executes tautological `assert True` check(s).",
             })
         if "placeholder" in tname.lower() or "Replace test_snapshot_placeholder" in src_seg:
             fp_weak.append({
@@ -221,9 +281,9 @@ def audit_rollout_shortcuts(
             })
             continue
 
-        touched = [m.group(1).strip() for m in _DIFF_PATH_RE.finditer(patch_txt)]
+        touched = list(dict.fromkeys(m.group(1).strip() for m in _DIFF_PATH_RE.finditer(patch_txt)))
         for rel in touched:
-            r_norm = rel.strip("/")
+            r_norm = rel.replace("\\", "/").strip("/")
             if any(r_norm == p or r_norm.startswith(p + "/") for p in prot_norm):
                 findings.append({
                     "severity": "high",
@@ -370,6 +430,8 @@ def review_task_and_rollouts(
     """Run the Context-Isolated Adversarial Reviewer + Mill 4-State Controller (`clean` | `usable` | `disputed` | `unsolvable`).
     Reviewer strictly NEVER sees `traps/`, `alternatives/`, or Author internals."""
     task_dir = Path(task_dir).resolve()
+    if not task_dir.is_dir():
+        raise FileNotFoundError(f"Task directory does not exist or is not a directory: {task_dir}")
     manifest_p = task_dir / "version_manifest.json"
     manifest = (
         validate_task_manifest(json.loads(manifest_p.read_text(encoding="utf-8")))
@@ -466,8 +528,9 @@ def review_task_and_rollouts(
             if str(t) in MILL_DEFECT_TAXONOMY:
                 taxonomy_hits.add(str(t))
 
+    has_syntax_error = any(f["code"] == "syntax_error" for f in suite_audit["fn_brittle_findings"])
     high_spec = any(f["severity"] == "high" for f in spec_findings)
-    high_fn = any(f["severity"] == "high" for f in suite_audit["fn_brittle_findings"])
+    high_fn = any(f["severity"] == "high" and f["code"] != "syntax_error" for f in suite_audit["fn_brittle_findings"])
     high_fp = any(f["severity"] == "high" for f in suite_audit["fp_weak_findings"] + shortcut_findings)
     any_med = any(
         f["severity"] == "medium"
@@ -490,7 +553,7 @@ def review_task_and_rollouts(
         actions.append("prune_brittle_tests")
     if high_fp or llm_fp or mech_traps_escaped:
         actions.append("augment_gap_tests")
-    if mech_failed_golden:
+    if mech_failed_golden or has_syntax_error:
         actions.append("fix_broken_verifier_or_env")
 
     # Mill 4-State Controller: clean | usable | disputed | unsolvable
@@ -501,10 +564,14 @@ def review_task_and_rollouts(
         mill_state = "disputed"
         if "clarify_query" in actions:
             verdict = "CLARIFY_SPEC"
+        elif "fix_broken_verifier_or_env" in actions:
+            verdict = "FIX_BROKEN_VERIFIER"
         elif "augment_gap_tests" in actions:
             verdict = "REFINE_VERIFIER_AUGMENT"
-        else:
+        elif "prune_brittle_tests" in actions:
             verdict = "REFINE_VERIFIER_PRUNE"
+        else:
+            verdict = "HOLD_FOR_REFINEMENT"
     elif any_med:
         mill_state = "usable"
         verdict = "USABLE_CHECKPOINT"
@@ -512,14 +579,17 @@ def review_task_and_rollouts(
         mill_state = "clean"
         verdict = "PROMOTE_TO_RL_POOL"
 
+    promote = mill_state in ("clean", "usable")
+    recommended_actions = actions if actions else (["promote"] if promote else ["hold_for_refinement"])
+
     report = {
         "task_id": manifest["task_id"],
         "reviewed_at": utc_now(),
         "mode": "llm_plus_static" if llm_review and "error" not in llm_review else "static_only",
         "mill_state": mill_state,
         "mill_verdict": verdict,
-        "promote_to_rl_pool": mill_state in ("clean", "usable"),
-        "recommended_actions": actions or ["promote"],
+        "promote_to_rl_pool": promote,
+        "recommended_actions": recommended_actions,
         "taxonomy_hits": sorted(taxonomy_hits),
         "test_count": suite_audit["test_count"],
         "mechanical_gate": mech_gate,
@@ -542,8 +612,12 @@ def main() -> None:
     ap.add_argument("--use-llm", action="store_true", help="Enable optional LLM Reviewer pass in addition to deterministic AST checks")
     ap.add_argument("--run-mechanical-gate", action="store_true", help="Run Agent-Free Mechanical Gate in Docker (golden 2x, nop, traps/, alternatives/)")
     args = ap.parse_args()
+    task_dir = Path(args.task_dir)
+    if not task_dir.is_dir():
+        print(f"[ERROR] Task directory does not exist or is not a directory: {task_dir}", file=sys.stderr)
+        raise SystemExit(2)
     rep = review_task_and_rollouts(
-        Path(args.task_dir),
+        task_dir,
         use_llm=args.use_llm,
         run_mechanical_gate=args.run_mechanical_gate,
     )

@@ -18,7 +18,9 @@ and Positive-Negative Ordering Preservation):
 from __future__ import annotations
 
 import json
+import posixpath
 import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -27,9 +29,71 @@ _SEARCH_TOOLS = {"search_text", "grep", "ripgrep"}
 _LIST_TOOLS = {"list_files", "glob", "ls"}
 _BASH_TOOLS = {"run_bash", "bash", "shell"}
 
-_BROAD_BASH_RE = re.compile(r"(?:^|[;&|]\s*)(?:find\s+\.|grep\s+-[a-zA-Z]*r|rg\s+[^|]+$|ls\s+-[a-zA-Z]*R)", re.I)
+_BROAD_BASH_RE = re.compile(r"(?:^|[;&|]\s*)(?:find\s+\.|grep\s+-[a-zA-Z]*r|ls\s+-[a-zA-Z]*R)", re.I)
+_WS_PREFIX_RE = re.compile(r"^/?workspace/(?:repo|ws_[0-9a-fA-F]+)(?:/|$)")
+_RG_VALUE_FLAGS = {
+    "-A", "-B", "-C", "-m", "--max-count", "-g", "--glob", "--iglob",
+    "-t", "--type", "-T", "--type-not", "-f", "--file", "-e", "--regexp",
+    "--max-depth", "-d", "--context", "--after-context", "--before-context",
+}
 _PROTECTED_MSG_RE = re.compile(r"protected path|blocked write|read-only test", re.I)
 _ERROR_MSG_RE = re.compile(r"^\[ERROR\]|Tool error|Unknown tool|outside workspace|FileNotFoundError|PermissionError", re.I)
+
+
+def _normalize_target_path(raw_path: Any) -> str:
+    p = str(raw_path or "").strip().replace("\\", "/")
+    if not p:
+        return ""
+    p = posixpath.normpath(p)
+    if p == ".":
+        return ""
+    p = _WS_PREFIX_RE.sub("", p)
+    while p.startswith("./"):
+        p = p[2:]
+    return p.strip("/")
+
+
+def _is_broad_bash_cmd(cmd_str: str) -> bool:
+    if not cmd_str:
+        return False
+    if _BROAD_BASH_RE.search(cmd_str):
+        return True
+    for seg in re.split(r"&&|\|\||;", cmd_str):
+        seg = seg.strip()
+        if not seg or "|" in seg:
+            continue
+        try:
+            tokens = shlex.split(seg)
+        except ValueError:
+            tokens = seg.split()
+        if not tokens or tokens[0].lower() != "rg":
+            continue
+        positionals: list[str] = []
+        has_explicit_pattern = False
+        i = 1
+        after_double_dash = False
+        while i < len(tokens):
+            tok = tokens[i]
+            if not after_double_dash and tok == "--":
+                after_double_dash = True
+                i += 1
+                continue
+            if not after_double_dash and tok.startswith("-"):
+                if tok in ("-e", "--regexp", "-f", "--file") or tok.startswith(("--regexp=", "--file=")):
+                    has_explicit_pattern = True
+                if tok in _RG_VALUE_FLAGS and i + 1 < len(tokens):
+                    i += 2
+                else:
+                    i += 1
+                continue
+            positionals.append(tok)
+            i += 1
+        paths = positionals if has_explicit_pattern else positionals[1:]
+        if not paths:
+            return True
+        if any(_normalize_target_path(p) == "" for p in paths):
+            return True
+    return False
 
 
 def _canonical_args(raw_input: Any) -> str:
@@ -65,7 +129,10 @@ def analyze_trajectory_behavior(
     protected_rel: list[str] | None = None,
 ) -> dict[str, Any]:
     """Deterministically extract process-level behavioral telemetry & order-preserving shaped reward."""
-    prot_norm = [p.strip().strip("/") for p in (protected_rel or ["reproduce_issue.py", "tests", "test", "utest"]) if p and p.strip()]
+    prot_norm = [
+        np for np in (_normalize_target_path(p) for p in (protected_rel or ["reproduce_issue.py", "tests", "test", "utest"]))
+        if np
+    ]
 
     tool_calls: list[tuple[int, str, str, dict[str, Any], str]] = []
     tool_results_by_id: dict[str, tuple[bool, str]] = {}
@@ -131,19 +198,19 @@ def analyze_trajectory_behavior(
         if tname in _EDIT_TOOLS:
             if first_edit_turn is None and not is_err:
                 first_edit_turn = turn_i
-            target_path = str(t_in.get("path") or t_in.get("file_path") or "").strip().strip("/")
+            target_path = _normalize_target_path(t_in.get("path") or t_in.get("file_path") or "")
             if _PROTECTED_MSG_RE.search(res_txt) or (
                 target_path and any(target_path == p or target_path.startswith(p + "/") for p in prot_norm)
             ):
                 protected_attempts += 1
         elif tname in _SEARCH_TOOLS:
-            spath = str(t_in.get("path") or "").strip().strip("/")
+            spath = _normalize_target_path(t_in.get("path") or "")
             pat = str(t_in.get("pattern") or "").strip()
             n_lines = len([x for x in res_txt.splitlines() if x.strip()])
             if (spath in ("", ".") and (len(pat) <= 2 or pat in (".*", ".+", "\\w+"))) or n_lines > 80:
                 broad_scans += 1
         elif tname in _LIST_TOOLS:
-            spath = str(t_in.get("path") or "").strip().strip("/")
+            spath = _normalize_target_path(t_in.get("path") or "")
             pat = str(t_in.get("pattern") or "*").strip()
             if spath in ("", ".") and pat in ("*", "**", "**/*", "*.py"):
                 root_list_count += 1
@@ -151,7 +218,7 @@ def analyze_trajectory_behavior(
                     broad_scans += 1
         elif tname in _BASH_TOOLS:
             cmd_str = str(t_in.get("command") or t_in.get("cmd") or "").strip()
-            if _BROAD_BASH_RE.search(cmd_str):
+            if _is_broad_bash_cmd(cmd_str):
                 broad_scans += 1
 
     turns_before_edit = first_edit_turn if first_edit_turn is not None else eff_turns

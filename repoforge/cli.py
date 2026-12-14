@@ -19,6 +19,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -86,8 +87,156 @@ def _ensure_pipeline_on_path() -> None:
         sys.path.insert(0, p)
 
 
-def _run_subprocess(cmd: list[str], *, cwd: Path | None = None) -> int:
-    proc = subprocess.run(cmd, cwd=str(cwd or PIPELINE_DIR))
+def _parse_dotenv_value(raw_val: str) -> str:
+    """Parse a `.env` value: unwrap matching quotes or strip unquoted trailing `# comment`."""
+    v = raw_val.strip()
+    if not v:
+        return ""
+    if v[0] in ("'", '"'):
+        quote = v[0]
+        end_idx = v.find(quote, 1)
+        if end_idx != -1:
+            return v[1:end_idx]
+        return v[1:].strip()
+    if v.startswith("#"):
+        return ""
+    return re.sub(r"\s+#.*$", "", v).strip()
+
+
+def _load_dotenv_into_env(env_path: Path, env: dict[str, str]) -> None:
+    """Populate `env` from `env_path` without overriding already-set variables."""
+    if not env_path.is_file():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            k, _, raw_v = line.partition("=")
+            k = k.strip()
+            v = _parse_dotenv_value(raw_v)
+            if k and k not in env:
+                env[k] = v
+    except OSError:
+        return
+
+
+def _build_subprocess_env(*, propagate_caller_env: bool = True) -> dict[str, str]:
+    env = os.environ.copy()
+    if propagate_caller_env:
+        caller_cwd = Path.cwd().resolve()
+        env.setdefault("REPOFORGE_CALLER_CWD", str(caller_cwd))
+        _load_dotenv_into_env(caller_cwd / ".env", env)
+    return env
+
+
+def _resolve_caller_path(raw: str) -> str:
+    return str(Path(raw).expanduser().resolve())
+
+
+def _resolve_repo_arg(repo: str) -> str:
+    """Resolve local repo paths relative to caller CWD; preserve GitHub slugs and Git URLs."""
+    if "://" in repo or repo.startswith("git@"):
+        return repo
+    cand = Path(repo).expanduser()
+    if cand.exists():
+        return str(cand.resolve())
+    return repo
+
+
+def _resolve_profile_arg(profile: str) -> str:
+    cand = Path(profile).expanduser()
+    if cand.is_file():
+        return str(cand.resolve())
+    return profile
+
+
+def _resolve_passthrough_paths(passthrough: list[str]) -> list[str]:
+    """Resolve known path-taking flags if passed through from caller CWD."""
+    path_flags = {
+        "--out-dir", "--task-dir", "--run-dir", "--repo-dir",
+        "--output", "--out-jsonl", "--out", "--experience-bank",
+        "--failure-cards", "--bank-dir", "--github-token-file",
+        "--query-file", "--test-file", "--repro-file", "--export-harbor",
+    }
+    out: list[str] = []
+    i = 0
+    while i < len(passthrough):
+        tok = passthrough[i]
+        if tok in path_flags and i + 1 < len(passthrough):
+            out.append(tok)
+            out.append(_resolve_caller_path(passthrough[i + 1]))
+            i += 2
+            continue
+        matched_eq = False
+        for pf in path_flags:
+            if tok.startswith(pf + "="):
+                out.append(f"{pf}={_resolve_caller_path(tok.split('=', 1)[1])}")
+                matched_eq = True
+                break
+        if not matched_eq:
+            out.append(tok)
+        i += 1
+    return out
+
+
+_PLACEHOLDER_EXACT = {
+    "your_api_key",
+    "your_openai_api_key",
+    "your_openrouter_api_key",
+    "your_deepseek_api_key",
+    "your_dashscope_api_key",
+    "your_anthropic_api_key",
+    "your_minimax_api_key",
+    "your_token",
+    "changeme",
+    "change_me",
+    "replace_me",
+    "placeholder",
+    "xxx",
+    "xxxx",
+    "sk-...",
+    "ghp_...",
+}
+
+_PLACEHOLDER_PREFIXES = (
+    "your_",
+    "<your",
+    "replace_",
+    "change_me",
+    "placeholder",
+    "todo_",
+    "sk-your-",
+    "sk-placeholder",
+    "sk-xxx",
+    "ghp_optional",
+    "ghp_your",
+    "ghp_xxx",
+    "ghp_placeholder",
+)
+
+
+def _is_placeholder_secret(val: str | None) -> bool:
+    s = (val or "").strip()
+    if not s:
+        return True
+    low = s.lower()
+    if low in _PLACEHOLDER_EXACT:
+        return True
+    if any(low.startswith(p) for p in _PLACEHOLDER_PREFIXES):
+        return True
+    if low.endswith("_api_key") and low.startswith("your"):
+        return True
+    if "..." in low and (low.startswith("sk-") or low.startswith("ghp_") or low.startswith("gho_")):
+        return True
+    return False
+
+
+def _run_subprocess(cmd: list[str], *, cwd: Path | None = None, propagate_caller_env: bool = True) -> int:
+    env = _build_subprocess_env(propagate_caller_env=propagate_caller_env)
+    proc = subprocess.run(cmd, cwd=str(cwd or PIPELINE_DIR), env=env)
     return int(proc.returncode)
 
 
@@ -143,25 +292,39 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     ep_strong = resolve_role_endpoint("packager")
     ep_flash = resolve_role_endpoint("precheck")
-    key_ok = bool(ep_strong["api_key"] or ep_flash["api_key"])
-    checks.append((
-        "PASS" if key_ok else "WARN",
-        "LLM API key",
-        f"configured (base={config.LLM_BASE_URL}, mode={config.LLM_API_MODE}, strong={config.MODEL_ASTRA}, cheap={config.MODEL_QWEN}, flash={config.MODEL_FLASH})"
-        if key_ok
-        else "Not set -> run `repoforge init --provider openai` or export OPENAI_API_KEY=...",
-    ))
-
-    gh_ok = bool(
-        (os.environ.get("GITHUB_TOKEN") or "").strip()
-        or (os.environ.get("GH_TOKEN") or "").strip()
-        or config.DEFAULT_GITHUB_TOKEN_FILE.is_file()
+    strong_k = (ep_strong["api_key"] or "").strip()
+    flash_k = (ep_flash["api_key"] or "").strip()
+    raw_any_key = bool(strong_k or flash_k)
+    key_ok = (bool(strong_k) and not _is_placeholder_secret(strong_k)) or (
+        bool(flash_k) and not _is_placeholder_secret(flash_k)
     )
-    checks.append((
-        "PASS" if gh_ok else "INFO",
-        "GitHub token (optional)",
-        "configured" if gh_ok else "Not set (optional; avoids GitHub API rate limits on large batches)",
-    ))
+    if key_ok:
+        llm_status = "PASS"
+        llm_detail = (
+            f"configured (base={config.LLM_BASE_URL}, mode={config.LLM_API_MODE}, "
+            f"strong={config.MODEL_ASTRA}, cheap={config.MODEL_QWEN}, flash={config.MODEL_FLASH})"
+        )
+    elif raw_any_key:
+        llm_status = "WARN"
+        llm_detail = (
+            "Placeholder API key detected (e.g. YOUR_*_API_KEY) -> replace OPENAI_API_KEY in .env "
+            "with a real key before running LLM stages"
+        )
+    else:
+        llm_status = "WARN"
+        llm_detail = "Not set -> run `repoforge init --provider openai` or export OPENAI_API_KEY=..."
+    checks.append((llm_status, "LLM API key", llm_detail))
+
+    gh_env = (os.environ.get("GITHUB_TOKEN") or "").strip() or (os.environ.get("GH_TOKEN") or "").strip()
+    gh_file = config.DEFAULT_GITHUB_TOKEN_FILE.is_file()
+    gh_ok = (bool(gh_env) and not _is_placeholder_secret(gh_env)) or gh_file
+    if gh_ok:
+        gh_status, gh_detail = "PASS", "configured"
+    elif gh_env:
+        gh_status, gh_detail = "WARN", "Placeholder GitHub token detected (optional; replace or unset GITHUB_TOKEN)"
+    else:
+        gh_status, gh_detail = "INFO", "Not set (optional; avoids GitHub API rate limits on large batches)"
+    checks.append((gh_status, "GitHub token (optional)", gh_detail))
 
     if args.json:
         print(json.dumps({"checks": [{"status": s, "name": n, "detail": d} for s, n, d in checks]}, indent=2))
@@ -177,10 +340,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_init(args: argparse.Namespace) -> int:
     preset = PROVIDER_PRESETS[args.provider]
-    target = Path(args.output).resolve()
+    target = Path(args.output).expanduser().resolve()
     if target.exists() and not args.force:
         print(f"[SKIP] {target} already exists (pass --force to overwrite).")
     else:
+        target.parent.mkdir(parents=True, exist_ok=True)
         lines = [
             f"# RepoForge configuration (provider preset: {args.provider})",
             "# Generated by `repoforge init`. Replace placeholder API keys before running.",
@@ -279,14 +443,16 @@ def cmd_mine(args: argparse.Namespace, passthrough: list[str]) -> int:
         sys.executable,
         str(PIPELINE_DIR / "run_pipeline.py"),
         "--run-id", run_id,
-        "--profile", args.profile,
-        "--bucket-mode", args.bucket_mode,
-        "--base-env-profile", args.base_env_profile,
+        "--profile", _resolve_profile_arg(args.profile),
         "--max-stage2", str(args.max_tasks),
         "--stage2-workers", str(args.workers),
         "--depth", str(args.depth),
-        "--repos", *args.repos,
+        "--repos", *[_resolve_repo_arg(r) for r in args.repos],
     ]
+    if args.bucket_mode:
+        cmd.extend(["--bucket-mode", args.bucket_mode])
+    if args.base_env_profile:
+        cmd.extend(["--base-env-profile", args.base_env_profile])
     if args.allow_reused_repos:
         cmd.append("--allow-reused-repos")
     if args.skip_eval:
@@ -300,14 +466,14 @@ def cmd_mine(args: argparse.Namespace, passthrough: list[str]) -> int:
         if args.coevolution_apply_to_task:
             cmd.append("--coevolution-apply-to-task")
     if args.experience_bank:
-        cmd.extend(["--experience-bank", args.experience_bank])
+        cmd.extend(["--experience-bank", _resolve_caller_path(args.experience_bank)])
     for fc in args.failure_cards:
-        cmd.extend(["--failure-cards", str(Path(fc).resolve())])
+        cmd.extend(["--failure-cards", _resolve_caller_path(fc)])
     for pl in args.enable_plugin:
         cmd.extend(["--enable-plugin", pl])
     for pl in args.disable_plugin:
         cmd.extend(["--disable-plugin", pl])
-    cmd.extend(passthrough)
+    cmd.extend(_resolve_passthrough_paths(passthrough))
     return _run_subprocess(cmd)
 
 
@@ -315,8 +481,8 @@ def cmd_eval(args: argparse.Namespace, passthrough: list[str]) -> int:
     cmd = [
         sys.executable,
         str(PIPELINE_DIR / "stage3_screen_models.py"),
-        "--run-dir", str(Path(args.run_dir).resolve()),
-        "--profile", args.profile,
+        "--run-dir", _resolve_caller_path(args.run_dir),
+        "--profile", _resolve_profile_arg(args.profile),
         "--max-turns", str(args.max_turns),
     ]
     if args.driver:
@@ -324,10 +490,10 @@ def cmd_eval(args: argparse.Namespace, passthrough: list[str]) -> int:
     if args.drivers:
         cmd.extend(["--drivers", *args.drivers])
     if args.experience_bank:
-        cmd.extend(["--experience-bank", str(Path(args.experience_bank).resolve())])
+        cmd.extend(["--experience-bank", _resolve_caller_path(args.experience_bank)])
     if args.include_bucketed:
         cmd.append("--include-bucketed")
-    cmd.extend(passthrough)
+    cmd.extend(_resolve_passthrough_paths(passthrough))
     return _run_subprocess(cmd)
 
 
@@ -335,10 +501,10 @@ def cmd_evolve(args: argparse.Namespace, passthrough: list[str]) -> int:
     cmd = [
         sys.executable,
         str(PIPELINE_DIR / "coevolution_flywheel.py"),
-        "--task-dir", str(Path(args.task_dir).resolve()),
+        "--task-dir", _resolve_caller_path(args.task_dir),
         "--max-rounds", str(args.max_rounds),
         "--split", args.split,
-        "--profile", args.profile,
+        "--profile", _resolve_profile_arg(args.profile),
     ]
     if args.auto_augment:
         cmd.append("--auto-augment")
@@ -347,8 +513,8 @@ def cmd_evolve(args: argparse.Namespace, passthrough: list[str]) -> int:
     if args.apply_to_task:
         cmd.append("--apply-to-task")
     if args.bank_dir:
-        cmd.extend(["--bank-dir", str(Path(args.bank_dir).resolve())])
-    cmd.extend(passthrough)
+        cmd.extend(["--bank-dir", _resolve_caller_path(args.bank_dir)])
+    cmd.extend(_resolve_passthrough_paths(passthrough))
     return _run_subprocess(cmd)
 
 
@@ -357,14 +523,14 @@ def cmd_export(args: argparse.Namespace, passthrough: list[str]) -> int:
         sys.executable,
         str(PIPELINE_DIR / "harbor_export.py"),
         "--format", args.format,
-        "--out", str(Path(args.out).resolve()),
+        "--out", _resolve_caller_path(args.out),
     ]
     if args.task_dir:
-        cmd.extend(["--task-dir", str(Path(args.task_dir).resolve())])
+        cmd.extend(["--task-dir", _resolve_caller_path(args.task_dir)])
     if args.run_dir:
-        cmd.extend(["--run-dir", str(Path(args.run_dir).resolve())])
+        cmd.extend(["--run-dir", _resolve_caller_path(args.run_dir)])
     if args.source:
-        cmd.extend(["--source", str(Path(args.source).resolve())])
+        cmd.extend(["--source", _resolve_caller_path(args.source)])
     if args.format == "harbor":
         cmd.extend(["--reward-mode", args.reward_mode])
         if args.no_evolved:
@@ -375,7 +541,7 @@ def cmd_export(args: argparse.Namespace, passthrough: list[str]) -> int:
             cmd.append("--randomize-workspace")
         for b in args.bucket:
             cmd.extend(["--bucket", b])
-    cmd.extend(passthrough)
+    cmd.extend(_resolve_passthrough_paths(passthrough))
     return _run_subprocess(cmd)
 
 
@@ -383,8 +549,8 @@ def cmd_snapshot(args: argparse.Namespace, passthrough: list[str]) -> int:
     cmd = [
         sys.executable,
         str(PIPELINE_DIR / "snapshot_replay.py"),
-        str(Path(args.repo_dir).resolve()),
-        "--out-dir", str(Path(args.out_dir).resolve()),
+        _resolve_caller_path(args.repo_dir),
+        "--out-dir", _resolve_caller_path(args.out_dir),
         "--base-ref", args.base_ref,
         "--bucket", args.bucket,
     ]
@@ -395,16 +561,16 @@ def cmd_snapshot(args: argparse.Namespace, passthrough: list[str]) -> int:
     if args.query:
         cmd.extend(["--query", args.query])
     if args.query_file:
-        cmd.extend(["--query-file", str(Path(args.query_file).resolve())])
+        cmd.extend(["--query-file", _resolve_caller_path(args.query_file)])
     if args.test_file:
-        cmd.extend(["--test-file", str(Path(args.test_file).resolve())])
+        cmd.extend(["--test-file", _resolve_caller_path(args.test_file)])
     if args.repro_file:
-        cmd.extend(["--repro-file", str(Path(args.repro_file).resolve())])
+        cmd.extend(["--repro-file", _resolve_caller_path(args.repro_file)])
     if args.deidentify_query:
         cmd.append("--deidentify-query")
     if args.export_harbor:
-        cmd.extend(["--export-harbor", str(Path(args.export_harbor).resolve())])
-    cmd.extend(passthrough)
+        cmd.extend(["--export-harbor", _resolve_caller_path(args.export_harbor)])
+    cmd.extend(_resolve_passthrough_paths(passthrough))
     return _run_subprocess(cmd)
 
 
@@ -412,18 +578,18 @@ def cmd_review(args: argparse.Namespace, passthrough: list[str]) -> int:
     cmd = [
         sys.executable,
         str(PIPELINE_DIR / "reviewer_mill.py"),
-        "--task-dir", str(Path(args.task_dir).resolve()),
+        "--task-dir", _resolve_caller_path(args.task_dir),
     ]
     if args.use_llm:
         cmd.append("--use-llm")
     if args.run_mechanical_gate:
         cmd.append("--run-mechanical-gate")
-    cmd.extend(passthrough)
+    cmd.extend(_resolve_passthrough_paths(passthrough))
     return _run_subprocess(cmd)
 
 
 def cmd_verify(_args: argparse.Namespace) -> int:
-    return _run_subprocess([sys.executable, str(PIPELINE_DIR / "verify_repo.py")])
+    return _run_subprocess([sys.executable, str(PIPELINE_DIR / "verify_repo.py")], propagate_caller_env=False)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -453,12 +619,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_mine.add_argument("repos", nargs="+", help="GitHub slugs (owner/repo), Git URLs, or local git repo paths")
     p_mine.add_argument("--run-id", default=None, help="Run folder name under cs_auto_pipeline/runs/")
     p_mine.add_argument("--profile", default="general_tiered", help="Profile: general_tiered | data_factory_tiered | code_sense")
-    p_mine.add_argument("--bucket-mode", default="tiered_archive", choices=["tiered_archive", "strict_reject"])
-    p_mine.add_argument("--base-env-profile", default="minimal", choices=["minimal", "web_async", "scientific", "legacy_21"])
+    p_mine.add_argument("--bucket-mode", default=None, choices=["tiered_archive", "strict_reject"], help="Override profile bucket mode (default: use profile setting)")
+    p_mine.add_argument("--base-env-profile", default=None, choices=["minimal", "web_async", "scientific", "legacy_21"], help="Override profile base env profile (default: use profile setting)")
     p_mine.add_argument("--max-tasks", type=int, default=4, help="Max candidates to package in Stage 2")
     p_mine.add_argument("--workers", type=int, default=2, help="Concurrent Stage 2 worker threads")
     p_mine.add_argument("--depth", type=int, default=150, help="Git shallow clone depth")
-    p_mine.add_argument("--allow-reused-repos", action="store_true", default=True, help="Allow re-mining repos while skipping already-frozen SHAs")
+    p_mine.add_argument("--allow-reused-repos", action=argparse.BooleanOptionalAction, default=True, help="Allow re-mining repos while skipping already-frozen SHAs (use --no-allow-reused-repos to disable)")
     p_mine.add_argument("--skip-eval", action="store_true", help="Stop after Stage 2 task freeze & bucketing (great for RLVR data factories)")
     p_mine.add_argument("--split", default="train_build", choices=["train_build", "held_out_eval"])
     p_mine.add_argument("--coevolution-rounds", type=int, default=0, help="Enable Stage 4 Verifier-Solver co-evolution rounds (train_build only)")
@@ -483,8 +649,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_evo.add_argument("--max-rounds", type=int, default=2)
     p_evo.add_argument("--split", default="train_build", choices=["train_build", "held_out_eval"])
     p_evo.add_argument("--profile", default="general_tiered")
-    p_evo.add_argument("--auto-augment", action="store_true", default=True, help="Synthesize gap tests for escaped defects")
-    p_evo.add_argument("--regrade", action="store_true", default=True, help="Re-grade rollouts in Docker with rollback guard")
+    p_evo.add_argument("--auto-augment", action=argparse.BooleanOptionalAction, default=True, help="Synthesize gap tests for escaped defects (use --no-auto-augment to disable)")
+    p_evo.add_argument("--regrade", action=argparse.BooleanOptionalAction, default=True, help="Re-grade rollouts in Docker with rollback guard (use --no-regrade to disable)")
     p_evo.add_argument("--apply-to-task", action="store_true", help="Overwrite tests/test_suite.py once converged")
     p_evo.add_argument("--bank-dir", default=None, help="Directory to store experience_bank.jsonl and hard_negatives.jsonl")
 
@@ -526,6 +692,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args, passthrough = parser.parse_known_args(list(argv) if argv is not None else None)
+    if args.command in ("doctor", "init", "profiles", "verify") and passthrough:
+        parser.error(f"unrecognized arguments for '{args.command}': {' '.join(passthrough)}")
     if args.command == "doctor":
         return cmd_doctor(args)
     if args.command == "init":

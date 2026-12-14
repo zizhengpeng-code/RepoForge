@@ -1,5 +1,5 @@
 """RepoForge: Automated pipeline turning any Python repository into verified Docker
 coding tasks, blind test verifiers, and RLVR/DPO training data."""
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 __all__ = ["__version__"]

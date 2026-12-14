@@ -13,6 +13,7 @@ held-out code paths, diffs, or oracle assertions.
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,27 @@ _STOPWORDS = {
 }
 
 
+def _as_str_list(val: Any) -> list[str]:
+    if isinstance(val, str):
+        s = val.strip()
+        return [s] if s else []
+    if isinstance(val, (list, tuple, set)):
+        return [str(x).strip() for x in val if x is not None and str(x).strip()]
+    return []
+
+
+def _safe_weight(val: Any, default: float = 1.0) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        w = float(val)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(w):
+        return default
+    return max(0.25, min(w, 3.0))
+
+
 def load_failure_cards(paths: Path | str | list[Path | str] | None) -> list[dict[str, Any]]:
     """Load and normalize Failure-Pattern Cards from one or more JSON / JSONL files.
 
@@ -97,7 +119,10 @@ def load_failure_cards(paths: Path | str | list[Path | str] | None) -> list[dict
                 if isinstance(parsed, list):
                     records = [r for r in parsed if isinstance(r, dict)]
                 elif isinstance(parsed, dict):
-                    records = parsed.get("cards") if isinstance(parsed.get("cards"), list) else [parsed]
+                    if isinstance(parsed.get("cards"), list):
+                        records = [r for r in parsed["cards"] if isinstance(r, dict)]
+                    else:
+                        records = [parsed]
             except Exception:
                 continue
         else:
@@ -119,9 +144,10 @@ def load_failure_cards(paths: Path | str | list[Path | str] | None) -> list[dict
             seen_ids.add(cid)
 
             layer = str(rec.get("layer") or rec.get("failed_layer") or "L2").upper()
-            signals = [str(s).strip() for s in (rec.get("signals") or rec.get("contrast_signals") or []) if str(s).strip()]
+            raw_signals = rec.get("signals") if rec.get("signals") is not None else rec.get("contrast_signals")
+            signals = _as_str_list(raw_signals)
             neg_type = str(rec.get("negative_type") or "").strip()
-            if neg_type == "previously_escaped_newly_caught" and "surface_fix_passed_weak_checks_failed_oracle" not in signals:
+            if neg_type in ("previously_escaped_newly_caught", "escaped_reward_hack_negative") and "surface_fix_passed_weak_checks_failed_oracle" not in signals:
                 signals.append("surface_fix_passed_weak_checks_failed_oracle")
             if neg_type == "L1_passed_L3_regressed" and "sibling_interface_regression" not in signals:
                 signals.append("sibling_interface_regression")
@@ -136,24 +162,24 @@ def load_failure_cards(paths: Path | str | list[Path | str] | None) -> list[dict
                     signals.append("under_scoped_file_coverage")
 
             kw_set: set[str] = set()
-            for kw in rec.get("keywords") or []:
-                s = str(kw).strip().lower()
+            for kw in _as_str_list(rec.get("keywords")):
+                s = kw.lower()
                 if len(s) >= 3 and s not in _STOPWORDS:
                     kw_set.add(s)
-            for tag in rec.get("domain_tags") or []:
-                for tok in re.findall(r"[a-zA-Z][a-zA-Z0-9_-]{2,}", str(tag).lower()):
+            for tag in _as_str_list(rec.get("domain_tags")):
+                for tok in re.findall(r"[a-zA-Z][a-zA-Z0-9_-]{2,}", tag.lower()):
                     if tok not in _STOPWORDS and tok not in _SIGNAL_DETECTORS:
                         kw_set.add(tok)
 
             category = str(rec.get("category") or layer)
-            weight = float(rec.get("weight", 1.0))
+            weight = _safe_weight(rec.get("weight", 1.0))
             cards.append({
                 "card_id": cid,
                 "category": category,
                 "layer": layer,
                 "signals": sorted(set(signals)),
                 "keywords": sorted(kw_set),
-                "weight": max(0.25, min(weight, 3.0)),
+                "weight": weight,
             })
 
     return cards
@@ -190,7 +216,7 @@ def score_candidate_against_failure_cards(
 
     for card in cards:
         card_score = 0.0
-        w = float(card.get("weight", 1.0))
+        w = _safe_weight(card.get("weight", 1.0))
         for sig in card.get("signals") or []:
             det = _SIGNAL_DETECTORS.get(sig)
             if not det:

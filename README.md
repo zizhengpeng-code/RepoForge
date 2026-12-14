@@ -89,7 +89,7 @@ repoforge snapshot /path/to/local/repo --base-ref HEAD \
   --export-harbor ./harbor_tasks
 ```
 
-> **No Docker right now?** Run `repoforge verify` to execute the full 5-gate zero-network test suite (47+ unit & cross-stage integration tests) in seconds.
+> **No Docker right now?** Run `repoforge verify` to execute the full 5-gate zero-network test suite (55+ unit & cross-stage integration tests) in seconds.
 
 ---
 
@@ -134,31 +134,33 @@ repoforge mine beartype/beartype \
 flowchart LR
     subgraph PLUGINS["External Plug-in Rail (--enable-plugin / --disable-plugin & Runtime Plug-ins)"]
         direction LR
-        P1["Slot 1 · Candidate<br/>deep_single_pr · issue_diff_precheck"]
-        P2["Slot 2 · Prompt & Repro<br/>commit_issue_fallback · blind_stems"]
-        P3["Slot 3 · Test Selector<br/>branchcov_reset_k16 · k8 · ast_v3"]
-        P4["Slot 4 · Eval & Runtime<br/>Agents · LLM Providers · uv Cache"]
+        P1["Slot 1 · Candidate<br/>deep_single_pr · failure_pattern_targeting · issue_diff_precheck"]
+        P2["Slot 2 · Prompt & Repro<br/>commit_issue_fallback · dynamic_blind_stems"]
+        P3["Slot 3 · Test Selector<br/>branchcov_reset_k16 · k8 · cs_k16_per_trap_cap"]
+        P4["Slot 4 · Eval & Runtime<br/>reviewer_mill · behavioral_penalty_filter · Drivers · Caches"]
     end
 
+    SNAP["Local Snapshot<br/>repoforge snapshot"] --> S2
     S0["Stage 0 · Repo Gate<br/>License · Scale · pythonpath"] --> S1["Stage 1 · Multi-Trap Mining<br/>1A Static → 1A.5 Precheck → 1B Docker F2P"]
     S1 --> S2["Stage 2 · Blind Verifier & Freeze<br/>Zero-Leak Brief · BranchCov-Reset · Buckets"]
-    S2 --> S3["Stage 3 · Isolated Agent Eval<br/>--network none · Local Proxy · Patch Log"]
+    S2 --> S3["Stage 3 · Isolated Agent Eval<br/>--network none · --drivers · Telemetry"]
 
     P1 -.-> S1
     P2 -.-> S2
     P3 -.-> S2
     P4 -.-> S3
 
-    subgraph S4["Stage 4 · Co-Evolution Flywheel (train_build only)"]
-        O["Offline Oracle 4-Quadrant Audit<br/>TP · TN · FP_BRITTLE · FN_ESCAPED"]
-        V["Verifier Evolution<br/>Prune FP + Augment Gap UTs + Real Arcs"]
-        D["Experience Bank & RLVR Factory<br/>experience_bank.jsonl · hard_negatives.jsonl"]
+    subgraph S4["Stage 4 · Co-Evolution Mill & Closed Loop (train_build only)"]
+        O["Offline Oracle 4-Quadrant Audit<br/>TP · TN · FP_BRITTLE · FN_ESCAPED<br/>traps/ & alternatives/"]
+        V["Verifier Evolution & Reviewer Mill<br/>Prune FP · Augment FN · Mechanical Gate"]
+        D["Export & Feedback Artifacts<br/>Harbor Tasks · dpo.jsonl · experience_bank.jsonl"]
         O --> V
         O --> D
     end
 
     S3 -->|"Rollouts (train_build)"| O
     V -->|"Stronger Evolved Suite"| S2
+    D -.->|"--failure-cards Targeted Mining"| S1
     D -.->|"Blind Checklist Injection (held_out_eval)"| S3
 ```
 
@@ -199,7 +201,7 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 
 ```json
 {
-  "pair_id": "hn_CS-AUTO-02-poetry-d447da_r1_qwen_sub_sub2api_run1",
+  "pair_id": "hn_CS-AUTO-02-poetry-d447da_r1_solver_cheap_run1",
   "repo": "python-poetry/poetry",
   "issue_source": "github_independent_issue",
   "negative_type": "previously_escaped_newly_caught",
@@ -217,11 +219,11 @@ Strictly de-identified (zero file paths, zero code identifiers, zero diff leaks 
 
 ```json
 {
-  "rule_id": "exp_CS-AUTO-02-poetry-d447da_r1_qwen_sub_sub2api_run1",
+  "rule_id": "exp_CS-AUTO-02-poetry-d447da_r1_solver_cheap_run1",
   "layer": "L3",
-  "anti_pattern": "修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为",
-  "violated_contract": "周边未改动公开接口出现回归",
-  "guardrail_check": "改动共享函数前先列出所有兄弟调用方，验证既有默认行为保持幂等与兼容"
+  "anti_pattern": "Modifying shared utility or state-transition logic inadvertently breaks existing behavior of sibling APIs",
+  "violated_contract": "Regression introduced in untouched public sibling interfaces",
+  "guardrail_check": "Before editing a shared function, enumerate all sibling callers and verify default behavior remains idempotent and backward-compatible"
 }
 ```
 
@@ -254,13 +256,13 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 | Command | Description |
 | :--- | :--- |
 | `repoforge doctor` | Preflight check for Python, Git, Docker, base image, LLM API key, and GitHub token |
-| `repoforge init --provider <name>` | Generate `.env` from a provider preset (`openai`, `openrouter`, `deepseek`, `qwen`, `ollama`, `custom`) |
+| `repoforge init --provider <name>` | Generate `.env` from a provider preset (`openai`, `openrouter`, `deepseek`, `qwen`, `ollama`, `custom`; optional `--build-image`) |
 | `repoforge profiles` | Display all built-in profiles and every external plug-in across the 4 slots |
 | `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos |
 | `repoforge eval --run-dir <dir>` | Evaluate agents in `--network none` containers (`--drivers` multi-harness mixing, `--experience-bank`, `behavioral_penalty` & `shaped_reward`) |
 | `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (also emits `traps/` & `alternatives/`) |
 | `repoforge review --task-dir <dir>` | Run Context-Isolated Reviewer Mill + optional `--run-mechanical-gate` (`clean / usable / disputed / unsolvable`) |
-| `repoforge export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` or TRL/verl DPO JSONL |
+| `repoforge export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` (supports `--randomize-workspace`) or TRL/verl DPO JSONL |
 | `repoforge snapshot <local_repo>` | Package any local Git failure snapshot + fix diff into a replayable task (zero GitHub PR needed) |
 | `repoforge verify` | Run the 5-gate zero-network self-test suite (compile, AST hygiene, 12 CLI smoke, configs, 55+ tests) |
 

@@ -78,7 +78,7 @@ def independent(matrix: dict, ids, count: int) -> dict:
 def has_code_identifiers(text: str) -> bool:
     """Return True if text contains backticks, snake_case, camelCase, PascalCase code names, or file paths."""
     t = text.replace("reproduce_issue.py", "")
-    if re.search(r"`[^`]+`|\b\w+_\w+\b|[a-z][A-Z]|\b[A-Z]{2,}[A-Z][a-z]", t):
+    if re.search(r"`[^`]+`|\b\w+_\w+\b|[a-z][0-9]*[A-Z]|\b[A-Z]{2,}[A-Z][a-z]", t):
         return True
     if re.search(r"(?:[\w.-]+/)+[\w.-]+\.py\b|\b\w+\.\w+\(", t):
         return True
@@ -408,12 +408,13 @@ def deidentify_issue_text(text: str, max_chars: int = 360) -> str:
     s = re.sub(r"(?:[\w.-]+/)+[\w.-]+\.\w+\b", " ", s)
     # Strip dotted module/attribute access like pkg.sub.func() or a.b.c
     s = re.sub(r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b(?:\(\))?", " ", s)
-    # Strip snake_case, private _names, camelCase, PascalCase code symbols
+    # Strip snake_case, private _names, camelCase (incl. digit-camelCase like parse2FooBar),
+    # PascalCase, and Acronym+PascalCase (e.g. HTTPClientFactory, JSONSchemaValidator)
     s = re.sub(r"\b_[A-Za-z0-9_]+\b", " ", s)
     s = re.sub(r"\b[A-Za-z0-9]+_[A-Za-z0-9_]+\b", " ", s)
-    s = re.sub(r"\b[a-z]+[A-Z][A-Za-z0-9]*\b", " ", s)
+    s = re.sub(r"\b[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*\b", " ", s)
     s = re.sub(r"\b[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*\b", " ", s)
-    s = re.sub(r"\b[A-Z]{2,}[A-Z][a-z]+\b", " ", s)
+    s = re.sub(r"\b[A-Z]{2,}[A-Z][a-z][A-Za-z0-9]*\b", " ", s)
     s = re.sub(r"\s+", " ", s).strip(" -:;,.|")
     return s[:max_chars]
 

@@ -43,7 +43,7 @@
       "subject": "Bugfixes for `core.lp_dual` transformation",
       "status": "FROZEN_PASS",
       "reject_reason": null,
-      "task_dir": "/Users/mac/.openmausbot/workspaces/17be301b-b6aa-41ab-b18b-319370d0cf25/cs_auto_pipeline/runs/sprint_20261210_pyomo_f95d11/tasks/CS-AUTO-01-pyomo-f95d11",
+      "task_dir": "runs/sprint_20261210_pyomo_f95d11/tasks/CS-AUTO-01-pyomo-f95d11",
       "runner_image": "cs-auto-task-cs-auto-01-pyomo-f95d11:v0",
       "n_blind_uts": 16,
       "n_pair_uts": 9,
@@ -375,7 +375,7 @@
         "hunk_f3h1"
       ],
       "hunks_total": 6,
-      "manifest_path": "/Users/mac/.openmausbot/workspaces/17be301b-b6aa-41ab-b18b-319370d0cf25/cs_auto_pipeline/runs/sprint_20261210_pyomo_f95d11/tasks/CS-AUTO-01-pyomo-f95d11/version_manifest.json"
+      "manifest_path": "runs/sprint_20261210_pyomo_f95d11/tasks/CS-AUTO-01-pyomo-f95d11/version_manifest.json"
     }
   ]
 }

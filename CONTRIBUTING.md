@@ -23,10 +23,10 @@ RepoForge exposes **4 pluggable slots** in `cs_auto_pipeline/experience_plugins.
 4. **`eval`** — Stage 3 model screening policies, bucketing, and pluggable agent drivers
 
 To register a new plugin:
-1. Add its descriptor to `PLUGIN_REGISTRY` in `cs_auto_pipeline/experience_plugins.py`.
-2. Wire its behavior behind `profile.has_plugin("your_plugin_name")` or `profile.selector_plugin` / `profile.eval_plugin`.
-3. Add a unit test in `cs_auto_pipeline/test_generalization_upgrade.py` or `cs_auto_pipeline/test_cross_stage_integration.py`.
-4. Run `repoforge verify` and make sure all 5 quality gates pass (including UTF-8 encoding hygiene, `argparse` `%` checks, Docker `--platform` enforcement, and zero secret/private-IP literals).
+1. Add its name to the corresponding slot set in `cs_auto_pipeline/experience_plugins.py` (`KNOWN_CANDIDATE_PLUGINS`, `KNOWN_PROMPT_PLUGINS`, `KNOWN_SELECTOR_PLUGINS`, or `KNOWN_EVAL_PLUGINS`) and wire its enable/disable params inside `load_profile()`.
+2. Gate its behavior via `profile.has_candidate("your_plugin_name")`, `profile.has_prompt("your_plugin_name")`, `profile.selector_plugin`, `profile.eval_plugin`, or `profile.params[...]`.
+3. Add a unit test in `cs_auto_pipeline/test_generalization_upgrade.py`, `cs_auto_pipeline/test_cross_stage_integration.py`, or `cs_auto_pipeline/test_v22_msynth_features.py`.
+4. Run `repoforge verify` and make sure all 5 quality gates pass (including UTF-8 encoding hygiene, `argparse` `%` checks, Docker `--platform` enforcement, and zero secret/private-IP/personal-path literals across source, doc, and config files).
 
 ## Pull Request Checklist
 

@@ -102,7 +102,7 @@ def resolve_role_endpoint(
             key = load_secret_key(
                 env_vars=("REPOFORGE_STRONG_API_KEY", "CS_STRONG_API_KEY", "SUB2API_ASTRA_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY"),
                 key_file_env="CS_STRONG_KEY_FILE",
-                default_key_files=(Path.home() / ".codex-sub2api-astra" / "auth.json",),
+                default_key_files=(Path.home() / ".config" / "repoforge" / "auth.json",),
             )
     return {
         "role": role,

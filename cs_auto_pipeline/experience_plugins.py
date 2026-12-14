@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,12 @@ KNOWN_EVAL_PLUGINS = {
     "reviewer_mill",
     "behavioral_penalty_filter",
 }
+ALL_KNOWN_PLUGINS = (
+    KNOWN_CANDIDATE_PLUGINS
+    | KNOWN_PROMPT_PLUGINS
+    | KNOWN_SELECTOR_PLUGINS
+    | KNOWN_EVAL_PLUGINS
+)
 
 
 @dataclass
@@ -116,6 +123,8 @@ class ExperienceProfile:
             "astra_one_shot_max_turns": 18,
             "min_strong_weak_gap": 0.15,
             "medium_min_gap": 0.05,
+            "reviewer_mill_enabled": False,
+            "behavioral_penalty_filter_enabled": False,
         }
     )
 
@@ -214,11 +223,15 @@ def load_profile(
         elif pl in KNOWN_EVAL_PLUGINS:
             prof.eval_plugin = pl
         else:
+            print(f"[WARN] Unknown plugin in --enable-plugin: {pl!r}", file=sys.stderr)
             raise ValueError(f"Unknown plugin: {pl}")
 
     for pl in disable_plugins or []:
         pl = pl.strip()
         if not pl:
+            continue
+        if pl not in ALL_KNOWN_PLUGINS:
+            print(f"[WARN] Unknown plugin in --disable-plugin (ignored): {pl!r}", file=sys.stderr)
             continue
         if pl in prof.candidate_plugins:
             prof.candidate_plugins.remove(pl)
@@ -1018,6 +1031,9 @@ def evaluate_stage3_strong_gate(
         return "INFRA_ERROR", "astra_infra_error", gap
     if ar.get("integrity_violations"):
         return "REJECT", f"astra_integrity_violation:{ar['integrity_violations']}", gap
+    if bool(profile.params.get("behavioral_penalty_filter_enabled", False)) and str(ar.get("trajectory_quality") or "") == "degenerate":
+        bpen = float(ar.get("behavioral_penalty") or 0.0)
+        return "REJECT", f"behavioral_penalty_filter(degenerate, penalty={bpen:.2f})", gap
     if ar.get("whole_task_score") == 1 and int(ar.get("turns_used", 0)) <= one_shot_max:
         return "REJECT", f"astra_one_shot_kill(100%_in_{ar['turns_used']}_turns)", gap
 

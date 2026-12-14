@@ -1,6 +1,9 @@
 # Local secrets & runtime overrides (NEVER commit)
 .env
 .env.local
+.env.*
+!.env.example
+*.key
 runtime.json
 cs_auto_pipeline/runtime.json
 
@@ -22,6 +25,8 @@ cs_auto_pipeline/runs/forge_*
 cs_auto_pipeline/runs/live_*
 cs_auto_pipeline/runs/gen_*
 cs_auto_pipeline/runs/demo_*
+cs_auto_pipeline/runs/pilot_*
+cs_auto_pipeline/runs/snapshots/
 
 # Editors & OS files
 .vscode/

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Freeze CS-DASK-001 manifest and run isolated container trials via Sub2API only."""
+"""Freeze task manifest and run isolated container trials via OpenAI-compatible LLM proxy."""
 import argparse
 import concurrent.futures as cf
 import datetime
@@ -31,17 +31,25 @@ RUNNER_IMAGE = os.environ.get("REPOFORGE_BASE_IMAGE", os.environ.get("CS_BASE_RU
 DOCKER_PLATFORM = os.environ.get("REPOFORGE_DOCKER_PLATFORM", os.environ.get("CS_DOCKER_PLATFORM", "linux/amd64"))
 CONTAINER_PYTHON_BIN = os.environ.get("REPOFORGE_CONTAINER_PYTHON", os.environ.get("CS_CONTAINER_PYTHON_BIN", "/opt/eval/bin/python3"))
 
-SUB2API_BASE = os.environ.get(
+LLM_BASE_URL = os.environ.get(
     "REPOFORGE_LLM_BASE_URL",
     os.environ.get("CS_LLM_BASE_URL", os.environ.get("OPENAI_BASE_URL", os.environ.get("SUB2API_BASE_URL", "https://api.openai.com/v1"))),
 )
 LLM_API_MODE = os.environ.get("REPOFORGE_LLM_API_MODE", os.environ.get("CS_LLM_API_MODE", "chat")).strip().lower()
-SUB2API_QWEN_KEY = os.environ.get(
+CHEAP_API_KEY = os.environ.get(
     "REPOFORGE_CHEAP_API_KEY",
     os.environ.get("SUB2API_QWEN_KEY", os.environ.get("CS_FLASH_API_KEY", os.environ.get("REPOFORGE_API_KEY", os.environ.get("OPENAI_API_KEY", "")))),
 )
-SUB2API_CLAUDE_KEY = os.environ.get("SUB2API_CLAUDE_KEY", "")
-SUB2API_KIMI_KEY = os.environ.get("SUB2API_KIMI_KEY", "")
+CLAUDE_API_KEY = os.environ.get("REPOFORGE_ANTHROPIC_API_KEY", os.environ.get("SUB2API_CLAUDE_KEY", ""))
+KIMI_API_KEY = os.environ.get("REPOFORGE_KIMI_API_KEY", os.environ.get("SUB2API_KIMI_KEY", ""))
+DEFAULT_STRONG_MODEL = os.environ.get("REPOFORGE_MODEL_STRONG", os.environ.get("CS_MODEL_STRONG", "gpt-4.1"))
+DEFAULT_CHEAP_MODEL = os.environ.get("REPOFORGE_MODEL_CHEAP", os.environ.get("CS_MODEL_CHEAP", "gpt-4.1-mini"))
+
+# Backwards-compatible aliases for legacy callers/tests
+SUB2API_BASE = LLM_BASE_URL
+SUB2API_QWEN_KEY = CHEAP_API_KEY
+SUB2API_CLAUDE_KEY = CLAUDE_API_KEY
+SUB2API_KIMI_KEY = KIMI_API_KEY
 
 
 def utc_now() -> str:
@@ -52,7 +60,7 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def load_sub2api_astra_key() -> str:
+def load_strong_api_key() -> str:
     for env_key in ("REPOFORGE_STRONG_API_KEY", "REPOFORGE_API_KEY", "OPENAI_API_KEY", "SUB2API_ASTRA_KEY", "CS_STRONG_API_KEY", "CS_LLM_API_KEY"):
         val = (os.environ.get(env_key) or "").strip()
         if val:
@@ -61,7 +69,7 @@ def load_sub2api_astra_key() -> str:
     kf = (os.environ.get("CS_STRONG_KEY_FILE") or "").strip()
     if kf:
         candidates.append(Path(kf).expanduser())
-    candidates.append(Path.home() / ".codex-sub2api-astra" / "auth.json")
+    candidates.append(Path.home() / ".config" / "repoforge" / "auth.json")
     for auth_path in candidates:
         if auth_path.is_file():
             txt = auth_path.read_text(encoding="utf-8", errors="ignore")
@@ -69,6 +77,10 @@ def load_sub2api_astra_key() -> str:
             if m:
                 return m.group(1)
     raise RuntimeError("Could not load API key from env (OPENAI_API_KEY / REPOFORGE_API_KEY / CS_LLM_API_KEY)")
+
+
+# Backwards-compatible alias
+load_sub2api_astra_key = load_strong_api_key
 
 
 def scrub_secrets(text: str, secrets_list) -> str:
@@ -130,7 +142,7 @@ def _flatten_text_blocks(val) -> str:
     return ""
 
 
-def anthropic_to_responses_payload(req_json: dict, model_override: str = "gpt-6-astra") -> dict:
+def anthropic_to_responses_payload(req_json: dict, model_override: str = DEFAULT_STRONG_MODEL) -> dict:
     instructions = _flatten_text_blocks(req_json.get("system"))
     resp_tools = []
     for t in req_json.get("tools") or []:
@@ -494,12 +506,20 @@ class QuietThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServ
 
 def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str | None = None, bypass_proxy: bool | None = None):
     all_secrets = list(keys.values())
-    eff_api_mode = (api_mode or os.environ.get("CS_LLM_API_MODE") or LLM_API_MODE or "responses").strip().lower()
-    eff_base_url = (base_url or os.environ.get("CS_LLM_BASE_URL") or os.environ.get("SUB2API_BASE_URL") or SUB2API_BASE).rstrip("/")
+    eff_api_mode = (api_mode or os.environ.get("REPOFORGE_LLM_API_MODE") or os.environ.get("CS_LLM_API_MODE") or LLM_API_MODE or "chat").strip().lower()
+    eff_base_url = (
+        base_url
+        or os.environ.get("REPOFORGE_LLM_BASE_URL")
+        or os.environ.get("CS_LLM_BASE_URL")
+        or os.environ.get("OPENAI_BASE_URL")
+        or os.environ.get("SUB2API_BASE_URL")
+        or SUB2API_BASE
+        or LLM_BASE_URL
+    ).rstrip("/")
     eff_bypass = (
         bypass_proxy
         if bypass_proxy is not None
-        else (os.environ.get("CS_LLM_BYPASS_PROXY", "1").strip().lower() not in ("0", "false", "no"))
+        else (os.environ.get("REPOFORGE_LLM_BYPASS_PROXY", os.environ.get("CS_LLM_BYPASS_PROXY", "1")).strip().lower() not in ("0", "false", "no"))
     )
 
     def _make_opener():
@@ -730,13 +750,13 @@ def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str |
                 self._send_anthropic_response(responses_to_anthropic(resp_json, req_model), want_stream)
                 return
 
-            # Route opus and kimi_sub to Sub2API /v1/messages
+            # Route anthropic-native models to upstream /v1/messages
             fwd = dict(req_json)
             for drop_k in ("context_management",):
                 fwd.pop(drop_k, None)
             model_map = {
-                "kimi_sub": "k3.1-pro",
-                "opus": "claude-opus-5-5",
+                "kimi_sub": os.environ.get("REPOFORGE_MODEL_KIMI", req_model),
+                "opus": os.environ.get("REPOFORGE_MODEL_ANTHROPIC", req_model),
             }
             fwd["model"] = model_map.get(short, req_model)
             fwd["max_tokens"] = min(int(fwd.get("max_tokens") or 8192), 16384)
@@ -802,8 +822,8 @@ def smoke_test(keys: dict) -> int:
     srv, port = start_dual_proxy(keys)
     all_secrets = list(keys.values())
     targets = [
-        ("astra", "gpt-6-astra"),
-        ("qwen_sub", "qwen4-max"),
+        ("astra", DEFAULT_STRONG_MODEL),
+        ("qwen_sub", DEFAULT_CHEAP_MODEL),
     ]
     failed = 0
     try:
@@ -1226,14 +1246,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--write-manifest", action="store_true", help="Explicitly regenerate version_manifest.json (off by default to protect frozen manifest)")
-    parser.add_argument("--run-qwen", action="store_true", help="Run qwen4-max via Sub2API")
-    parser.add_argument("--run-qwen-sub2api", action="store_true", help="Run qwen4-max via Sub2API")
-    parser.add_argument("--run-astra", action="store_true", help="Run gpt-6-astra via Sub2API")
-    parser.add_argument("--run-kimi", action="store_true", help="Run k3.1-pro via Sub2API /v1/messages")
-    parser.add_argument("--run-kimi-sub2api", action="store_true", help="Run k3.1-pro via Sub2API /v1/messages")
-    parser.add_argument("--run-opus", action="store_true", help="Run claude-opus-5-5 via Sub2API /v1/messages")
-    parser.add_argument("--run-opus-sub2api", action="store_true", help="Run claude-opus-5-5 via Sub2API /v1/messages")
-    parser.add_argument("--run-compare", action="store_true", help="Run astra + qwen4-max via Sub2API")
+    parser.add_argument("--run-qwen", action="store_true", help="Run cheap solver model via configured LLM proxy")
+    parser.add_argument("--run-qwen-sub2api", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--run-astra", action="store_true", help="Run strong solver model via configured LLM proxy")
+    parser.add_argument("--run-kimi", action="store_true", help="Run secondary messages-API model via configured LLM proxy")
+    parser.add_argument("--run-kimi-sub2api", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--run-opus", action="store_true", help="Run Anthropic messages-API model via configured LLM proxy")
+    parser.add_argument("--run-opus-sub2api", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--run-compare", action="store_true", help="Run strong + cheap solver comparison via configured LLM proxy")
     parser.add_argument("--runs", type=int, default=1, help="Number of runs (run1..runN when --end-run is not set)")
     parser.add_argument("--start-run", type=int, default=1, help="First run index (inclusive)")
     parser.add_argument("--end-run", type=int, default=0, help="Last run index (inclusive); defaults to --runs")
@@ -1254,31 +1274,31 @@ def main():
         write_version_manifest("1.0.0")
 
     keys = {
-        "opus": SUB2API_CLAUDE_KEY,
-        "qwen_sub": SUB2API_QWEN_KEY,
+        "opus": CLAUDE_API_KEY,
+        "qwen_sub": CHEAP_API_KEY,
     }
     if args.run_kimi or args.run_kimi_sub2api:
-        if not SUB2API_KIMI_KEY:
-            sys.exit("SUB2API_KIMI_KEY env var is required for --run-kimi / --run-kimi-sub2api")
-        keys["kimi_sub"] = SUB2API_KIMI_KEY
+        if not KIMI_API_KEY:
+            sys.exit("REPOFORGE_KIMI_API_KEY (or legacy SUB2API_KIMI_KEY) env var is required for --run-kimi")
+        keys["kimi_sub"] = KIMI_API_KEY
     if args.run_astra or args.run_compare or args.smoke:
-        keys["astra"] = load_sub2api_astra_key()
+        keys["astra"] = load_strong_api_key()
 
     if args.smoke:
         sys.exit(smoke_test(keys))
 
     specs = []
     if args.run_compare:
-        specs = [("astra", "gpt-6-astra", "sub2api"), ("qwen_sub", "qwen4-max", "sub2api")]
+        specs = [("astra", DEFAULT_STRONG_MODEL, "proxy"), ("qwen_sub", DEFAULT_CHEAP_MODEL, "proxy")]
     else:
         if args.run_qwen or args.run_qwen_sub2api:
-            specs.append(("qwen_sub", "qwen4-max", "sub2api"))
+            specs.append(("qwen_sub", DEFAULT_CHEAP_MODEL, "proxy"))
         if args.run_astra:
-            specs.append(("astra", "gpt-6-astra", "sub2api"))
+            specs.append(("astra", DEFAULT_STRONG_MODEL, "proxy"))
         if args.run_kimi or args.run_kimi_sub2api:
-            specs.append(("kimi_sub", "k3.1-pro", "sub2api"))
+            specs.append(("kimi_sub", os.environ.get("REPOFORGE_MODEL_KIMI", DEFAULT_STRONG_MODEL), "proxy"))
         if args.run_opus or args.run_opus_sub2api:
-            specs.append(("opus", "claude-opus-5-5", "sub2api"))
+            specs.append(("opus", os.environ.get("REPOFORGE_MODEL_ANTHROPIC", DEFAULT_STRONG_MODEL), "proxy"))
 
     end_run = args.end_run if args.end_run > 0 else max(args.runs, args.start_run)
     run_indices = list(range(args.start_run, end_run + 1))

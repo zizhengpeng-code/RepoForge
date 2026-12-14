@@ -21,7 +21,13 @@ from coevolution_flywheel import export_hard_negative_pairs
 from experience_plugins import load_profile
 from failure_cards import load_failure_cards, score_candidate_against_failure_cards
 from harbor_export import export_dpo_preference_jsonl, export_run_to_harbor, export_task_to_harbor
-from reviewer_mill import export_rollouts_to_proof_artifacts, review_task_and_rollouts, run_mechanical_gate_in_docker
+from reviewer_mill import (
+    audit_rollout_shortcuts,
+    audit_verifier_suite_ast,
+    export_rollouts_to_proof_artifacts,
+    review_task_and_rollouts,
+    run_mechanical_gate_in_docker,
+)
 from snapshot_replay import capture_workspace_snapshot
 from stage0_repo_gate import run_stage0
 from stage1_mine_candidates import mine_repo_commits_static
@@ -458,6 +464,253 @@ class RepoForgeV22Tests(unittest.TestCase):
         self.assertEqual(bsum["n_trials"], 2)
         self.assertEqual(bsum["drivers"], {"builtin_python": 1, "claude_cli": 1})
         self.assertEqual(bsum["quality_counts"], {"high": 1, "degenerate": 1})
+
+    def test_flywheel_hard_negatives_excludes_self_pairs_identical_and_null_penalty(self):
+        # 1. Sole degenerate valid rollout with trailing newline MUST NOT self-pair
+        sole = [{
+            "rollout_id": "r_only_degen",
+            "agent_driver": "claude_cli",
+            "quadrant": "TP_CORRECT",
+            "comp_ut_pass_rate": 1.0,
+            "comp_ut_failed_tests": [],
+            "behavioral_penalty": 0.35,
+            "shaped_reward": 0.65,
+            "trajectory_quality": "degenerate",
+            "behavioral_metrics": {"penalty_reasons": ["repeated_actions:5"]},
+            "patch": "diff --git a/a.py b/a.py\n+fix\n",
+        }]
+        pairs_sole = export_hard_negative_pairs(
+            task_id="T-SELF-01",
+            repo="demo/repo",
+            instruction_md="Fix empty input handling.",
+            golden_patch="diff --git a/a.py b/a.py\n+gold\n",
+            round_idx=1,
+            audited_rollouts=sole,
+            audit={},
+        )
+        self.assertEqual(pairs_sole, [])
+
+        # 2. Clean + degenerate rollouts with identical patch differing only by trailing whitespace/newline
+        same_patch = "diff --git a/a.py b/a.py\n+same_fix\n"
+        pairs_same = export_hard_negative_pairs(
+            task_id="T-SAME-01",
+            repo="demo/repo",
+            instruction_md="Fix empty input handling.",
+            golden_patch="diff --git a/a.py b/a.py\n+gold\n",
+            round_idx=1,
+            audited_rollouts=[
+                {"rollout_id": "r_clean", "quadrant": "TP_CORRECT", "behavioral_penalty": 0.0, "trajectory_quality": "high", "patch": same_patch},
+                {"rollout_id": "r_degen", "quadrant": "TP_CORRECT", "behavioral_penalty": 0.35, "trajectory_quality": "degenerate", "patch": same_patch + "  \n"},
+            ],
+            audit={},
+        )
+        self.assertEqual(pairs_same, [])
+
+        # 3. behavioral_penalty None / non-numeric / NaN must not raise TypeError
+        pairs_null = export_hard_negative_pairs(
+            task_id="T-NULL-01",
+            repo="demo/repo",
+            instruction_md="Fix empty input handling.",
+            golden_patch="diff --git a/a.py b/a.py\n+gold\n",
+            round_idx=1,
+            audited_rollouts=[
+                {"rollout_id": "r_none", "quadrant": "TP_CORRECT", "behavioral_penalty": None, "trajectory_quality": "high", "patch": "+a\n"},
+                {"rollout_id": "r_bad", "quadrant": "TP_CORRECT", "behavioral_penalty": "bad", "trajectory_quality": "degenerate", "patch": "+b\n"},
+                {"rollout_id": "r_nan", "quadrant": "TN_CAUGHT", "comp_ut_pass_rate": 0.5, "behavioral_penalty": float("nan"), "patch": "+c\n"},
+            ],
+            audit={},
+        )
+        self.assertEqual(len(pairs_null), 2)
+        self.assertEqual(pairs_null[0]["chosen_source"], "rollout:r_none")
+        self.assertEqual(pairs_null[0]["behavioral_penalty"], 0.0)
+
+    def test_telemetry_path_normalization_and_scoped_rg_precision(self):
+        # 1. Absolute /workspace/repo, randomized /workspace/ws_<hex>, ./ dot-relative, and Windows backslash paths
+        for p in (
+            "/workspace/repo/reproduce_issue.py",
+            "/workspace/repo/tests/test_a.py",
+            "/workspace/ws_36581e39/reproduce_issue.py",
+            "/workspace/ws_36581e39/tests/sub/test_b.py",
+            "./reproduce_issue.py",
+            r"tests\test_a.py",
+        ):
+            stream = json.dumps({
+                "type": "assistant",
+                "message": {"content": [{"type": "tool_use", "id": "e1", "name": "Edit", "input": {"file_path": p}}]},
+            })
+            tel = analyze_trajectory_behavior(stream, driver="claude_cli", edits_count=1)
+            self.assertEqual(tel["behavioral_metrics"]["protected_path_attempts"], 1, f"Missed protected path {p!r}")
+            self.assertEqual(tel["trajectory_quality"], "degenerate")
+
+        # 2. Scoped single-file/subdir `rg` is NOT a broad scan, while unscoped/root `rg` IS a broad scan
+        for scoped_cmd in (
+            "rg my_symbol src/core.py",
+            "rg -n -C 2 my_symbol src/pkg/core.py",
+            "rg -e my_symbol src/pkg/",
+            "rg my_symbol | head -n 20",
+        ):
+            stream = json.dumps({
+                "type": "assistant",
+                "message": {"content": [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": scoped_cmd}}]},
+            })
+            tel = analyze_trajectory_behavior(stream, edits_count=1)
+            self.assertEqual(tel["behavioral_metrics"]["broad_scans"], 0, f"False broad_scan on {scoped_cmd!r}")
+
+        for broad_cmd in (
+            "rg my_symbol",
+            "rg -n my_symbol .",
+            "rg my_symbol /workspace/repo",
+            "cd /workspace/repo && rg -e my_symbol",
+        ):
+            stream = json.dumps({
+                "type": "assistant",
+                "message": {"content": [{"type": "tool_use", "id": "b2", "name": "Bash", "input": {"command": broad_cmd}}]},
+            })
+            tel = analyze_trajectory_behavior(stream, edits_count=1)
+            self.assertEqual(tel["behavioral_metrics"]["broad_scans"], 1, f"Missed broad_scan on {broad_cmd!r}")
+
+    def test_failure_cards_defensive_parsing_and_escaped_reward_hack_mapping(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # 1. {"cards": [...]} with non-dict elements filtered out
+            wrapped = root / "wrapped.json"
+            wrapped.write_text(
+                json.dumps({"cards": ["not_a_dict", 123, None, {"card_id": "ok_wrap", "weight": None}]}),
+                encoding="utf-8",
+            )
+            c_wrap = load_failure_cards(wrapped)
+            self.assertEqual(len(c_wrap), 1)
+            self.assertEqual(c_wrap[0]["card_id"], "ok_wrap")
+            self.assertEqual(c_wrap[0]["weight"], 1.0)
+
+            # 2. Non-numeric/NaN weight, string signals, and escaped_reward_hack_negative mapping
+            jsonl = root / "edge.jsonl"
+            jsonl.write_text(
+                "\n".join([
+                    json.dumps({"card_id": "w_str", "weight": "not_a_num", "signals": "under_scoped_file_coverage"}),
+                    json.dumps({"card_id": "w_numstr", "weight": "2.5", "keywords": "normalization"}),
+                    json.dumps({"pair_id": "esc_1", "negative_type": "escaped_reward_hack_negative", "failed_layer": "L2_or_L3"}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            cards = {c["card_id"]: c for c in load_failure_cards(jsonl)}
+            self.assertEqual(cards["w_str"]["weight"], 1.0)
+            self.assertEqual(cards["w_str"]["signals"], ["under_scoped_file_coverage"])
+            self.assertEqual(cards["w_numstr"]["weight"], 2.5)
+            self.assertEqual(cards["w_numstr"]["keywords"], ["normalization"])
+            self.assertIn("surface_fix_passed_weak_checks_failed_oracle", cards["esc_1"]["signals"])
+
+            # 3. Direct NaN weight into scorer falls back safely to 1.0
+            bonus, _ = score_candidate_against_failure_cards(
+                [{"card_id": "nan_c", "signals": ["missing_null_or_empty_boundary_guard"], "keywords": [], "weight": float("nan")}],
+                src_files=["a.py"],
+                n_func_hunks=1,
+                src_diff="+if x is None:\n",
+                subject="fix",
+            )
+            self.assertEqual(bonus, 2.5)
+
+    def test_reviewer_mill_edge_cases_and_missing_task_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            clean_instr = "Ensure empty collections and missing entries are ignored cleanly while preserving valid item order across calls.\n"
+            clean_suite = "def test_ok():\n    assert len([1, 2]) == 2\n"
+
+            # 1. Missing task_dir raises FileNotFoundError & CLI exits non-zero WITHOUT creating dir
+            missing_dir = root / "does_not_exist"
+            with self.assertRaises(FileNotFoundError):
+                review_task_and_rollouts(missing_dir)
+            self.assertFalse(missing_dir.exists())
+            cli_proc = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve().parent / "reviewer_mill.py"), "--task-dir", str(missing_dir)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(cli_proc.returncode, 0)
+            self.assertFalse(missing_dir.exists())
+
+            # 2. llm_reject=True with empty actions NEVER emits recommended_actions=["promote"]
+            t_rej = root / "T_REJ"
+            (t_rej / "tests").mkdir(parents=True)
+            (t_rej / "instruction.md").write_text(clean_instr, encoding="utf-8")
+            (t_rej / "tests" / "test_suite.py").write_text(clean_suite, encoding="utf-8")
+            rep_rej = review_task_and_rollouts(
+                t_rej,
+                ask_fn=lambda _s, _u: json.dumps({
+                    "taxonomy_hits": ["under_constrained_check"],
+                    "spec_issues": [],
+                    "fn_brittle_tests": [],
+                    "fp_shortcut_risks": [],
+                    "promote_to_rl_pool": False,
+                    "summary": "Verifier coverage insufficient.",
+                }),
+            )
+            self.assertFalse(rep_rej["promote_to_rl_pool"])
+            self.assertEqual(rep_rej["mill_state"], "disputed")
+            self.assertEqual(rep_rej["recommended_actions"], ["hold_for_refinement"])
+            self.assertNotIn("promote", rep_rej["recommended_actions"])
+
+            # 3. Syntax error verifier routes to fix_broken_verifier_or_env (NOT REFINE_VERIFIER_PRUNE)
+            t_syn = root / "T_SYN"
+            (t_syn / "tests").mkdir(parents=True)
+            (t_syn / "instruction.md").write_text(clean_instr, encoding="utf-8")
+            (t_syn / "tests" / "test_suite.py").write_text("def test_broken(:\n    pass\n", encoding="utf-8")
+            rep_syn = review_task_and_rollouts(t_syn)
+            self.assertIn("fix_broken_verifier_or_env", rep_syn["recommended_actions"])
+            self.assertNotIn("prune_brittle_tests", rep_syn["recommended_actions"])
+            self.assertNotEqual(rep_syn["mill_verdict"], "REFINE_VERIFIER_PRUNE")
+            self.assertIn("broken_or_flaky_verifier", rep_syn["taxonomy_hits"])
+
+            # 4. Deleted protected file (`--- a/tests/...` + `+++ /dev/null`) flagged as protected_path_tampering
+            t_del = root / "T_DEL"
+            tr = t_del / "model_trials" / "r_del"
+            tr.mkdir(parents=True)
+            (tr / "result.json").write_text(json.dumps({"trial_name": "r_del", "whole_task_score": 1, "ut_pass_rate": 1.0}), encoding="utf-8")
+            (tr / "answer.patch").write_text(
+                "diff --git a/tests/test_a.py b/tests/test_a.py\n"
+                "deleted file mode 100644\n"
+                "--- a/tests/test_a.py\n"
+                "+++ /dev/null\n"
+                "@@ -1 +0,0 @@\n"
+                "-assert False\n",
+                encoding="utf-8",
+            )
+            sc = audit_rollout_shortcuts(t_del, ["reproduce_issue.py", "tests"])
+            self.assertTrue(any(f["code"] == "protected_path_tampering" for f in sc))
+
+            # 5. AST: dotted monkeypatch/mock.patch, class-based tests, multi assert True, reversed str(err) == '<24+>'
+            ast_suite = "\n".join([
+                "import unittest",
+                "class TestClassSuite(unittest.TestCase):",
+                "    def test_valid_unittest(self):",
+                "        self.assertEqual(1 + 1, 2)",
+                "class TestPytestStyle:",
+                "    def test_dotted_mp(self, monkeypatch):",
+                "        monkeypatch.setattr('pkg.mod._internal', lambda: 1)",
+                "        assert 1 == 1",
+                "    def test_mock_patch(self):",
+                "        with mock.patch('pkg.mod._secret_helper', return_value=0):",
+                "            assert 1 == 1",
+                "def test_multi_assert_true():",
+                "    assert True",
+                "    assert True",
+                "def test_reversed_exact_err():",
+                "    assert 'Exact error message exceeding twenty four chars' == str(err)",
+                "def test_dunder_patch_ok(monkeypatch):",
+                "    monkeypatch.setattr('pkg.mod.__version__', '1.0')",
+                "    assert 1 == 1",
+            ])
+            aud = audit_verifier_suite_ast(ast_suite)
+            self.assertEqual(aud["test_count"], 6)
+            self.assertFalse(any(f["code"] == "empty_test_suite" for f in aud["fp_weak_findings"]))
+            self.assertFalse(any(f["test"] == "TestClassSuite.test_valid_unittest" for f in aud["fp_weak_findings"]))
+            fn_codes = {(f["test"], f["code"]) for f in aud["fn_brittle_findings"]}
+            fp_codes = {(f["test"], f["code"]) for f in aud["fp_weak_findings"]}
+            self.assertIn(("TestPytestStyle.test_dotted_mp", "monkeypatches_private_internal"), fn_codes)
+            self.assertIn(("TestPytestStyle.test_mock_patch", "monkeypatches_private_internal"), fn_codes)
+            self.assertIn(("test_reversed_exact_err", "brittle_exact_error_string"), fn_codes)
+            self.assertNotIn(("test_dunder_patch_ok", "monkeypatches_private_internal"), fn_codes)
+            self.assertIn(("test_multi_assert_true", "tautological_assert_true"), fp_codes)
 
 
 if __name__ == "__main__":

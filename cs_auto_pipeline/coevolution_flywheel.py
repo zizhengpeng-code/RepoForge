@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import os
 import re
 import shlex
@@ -1153,6 +1154,16 @@ def retrieve_experience_rules(bank_path: Path, query_text: str, *, top_k: int = 
     return [rec for _, _, rec in scored[:top_k]]
 
 
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
 def export_hard_negative_pairs(
     *,
     task_id: str,
@@ -1175,11 +1186,12 @@ def export_hard_negative_pairs(
     caught_escaped = newly_caught_escaped_ids or set()
     valid_rollouts = [r for r in audited_rollouts if r.get("quadrant") in ("TP_CORRECT", "FP_BRITTLE_REJECTION") and str(r.get("patch") or "").strip()]
     # Prefer the valid rollout with the LOWEST behavioral_penalty (cleanest non-spinning trajectory!)
-    valid_rollouts.sort(key=lambda r: (float(r.get("behavioral_penalty", 0.0)), str(r.get("rollout_id") or "")))
+    valid_rollouts.sort(key=lambda r: (_safe_float(r.get("behavioral_penalty"), 0.0), str(r.get("rollout_id") or "")))
     clean_valid = [r for r in valid_rollouts if str(r.get("trajectory_quality") or "high") != "degenerate"]
     best_valid = clean_valid[0] if clean_valid else (valid_rollouts[0] if valid_rollouts else None)
-    chosen_patch = best_valid["patch"] if best_valid else golden_patch
-    chosen_source = f"rollout:{best_valid['rollout_id']}" if best_valid else "golden_patch"
+    chosen_patch = str((best_valid["patch"] if best_valid else golden_patch) or "").strip()
+    chosen_rollout_id = str(best_valid.get("rollout_id") or "") if best_valid else ""
+    chosen_source = f"rollout:{chosen_rollout_id}" if best_valid else "golden_patch"
 
     l1_tests = {t for t, a in audit.items() if a.get("group") == "single" and a.get("reason") == "selected"}
     l2_tests = {t for t, a in audit.items() if a.get("group") == "pair" and a.get("reason") == "selected"}
@@ -1193,12 +1205,18 @@ def export_hard_negative_pairs(
             continue
         rid = str(r["rollout_id"])
         t_qual = str(r.get("trajectory_quality") or "high")
-        b_pen = float(r.get("behavioral_penalty", 0.0))
+        b_pen = _safe_float(r.get("behavioral_penalty"), 0.0)
         s_rew = r.get("shaped_reward")
         b_metrics = r.get("behavioral_metrics") or {}
         if quad in ("TP_CORRECT", "FP_BRITTLE_REJECTION"):
             # Process-penalty negative: valid outcome but degenerate spinning/hack-attempt trajectory
-            if t_qual == "degenerate" and patch_txt != chosen_patch:
+            if (
+                t_qual == "degenerate"
+                and chosen_patch
+                and rid != chosen_rollout_id
+                and f"rollout:{rid}" != chosen_source
+                and patch_txt != chosen_patch
+            ):
                 pairs.append({
                     "pair_id": f"hn_{task_id}_r{round_idx}_{rid}_proc",
                     "task_id": task_id,
@@ -1209,7 +1227,7 @@ def export_hard_negative_pairs(
                     "negative_type": "degenerate_process_negative",
                     "failed_layer": "process",
                     "failed_tests": [],
-                    "comp_ut_pass_rate": float(r.get("comp_ut_pass_rate", 1.0)),
+                    "comp_ut_pass_rate": _safe_float(r.get("comp_ut_pass_rate"), 1.0),
                     "behavioral_penalty": b_pen,
                     "shaped_reward": s_rew,
                     "trajectory_quality": t_qual,
@@ -1222,6 +1240,8 @@ def export_hard_negative_pairs(
                 })
             continue
         if quad not in ("TN_CAUGHT", "FN_ESCAPED_DEFECT"):
+            continue
+        if not chosen_patch or patch_txt == chosen_patch or (chosen_rollout_id and rid == chosen_rollout_id):
             continue
         failed_set = {str(t).split("::", 1)[-1].strip() for t in (r.get("comp_ut_failed_tests") or [])}
         l1_failed = bool(failed_set & l1_tests)
@@ -1239,7 +1259,7 @@ def export_hard_negative_pairs(
             failed_layer = "L2"
         else:
             # Skip easy zero-progress negatives unless they had partial pass rate >= 0.25
-            if float(r.get("comp_ut_pass_rate", 0.0)) < 0.25:
+            if _safe_float(r.get("comp_ut_pass_rate"), 0.0) < 0.25:
                 continue
             neg_type = "partial_fix_hard_negative"
             failed_layer = "L1"
@@ -1254,7 +1274,7 @@ def export_hard_negative_pairs(
             "negative_type": neg_type,
             "failed_layer": failed_layer,
             "failed_tests": sorted(failed_set),
-            "comp_ut_pass_rate": float(r.get("comp_ut_pass_rate", 0.0)),
+            "comp_ut_pass_rate": _safe_float(r.get("comp_ut_pass_rate"), 0.0),
             "behavioral_penalty": b_pen,
             "shaped_reward": s_rew,
             "trajectory_quality": t_qual,

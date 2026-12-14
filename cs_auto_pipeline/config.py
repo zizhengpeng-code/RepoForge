@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,27 +21,62 @@ PIPELINE_ROOT = Path(__file__).resolve().parent
 BUNDLE_ROOT = PIPELINE_ROOT.parent
 
 
+def _parse_dotenv_value(raw_val: str) -> str:
+    """Parse a `.env` value: unwrap matching quotes or strip unquoted trailing `# comment`."""
+    v = raw_val.strip()
+    if not v:
+        return ""
+    if v[0] in ("'", '"'):
+        quote = v[0]
+        end_idx = v.find(quote, 1)
+        if end_idx != -1:
+            return v[1:end_idx]
+        return v[1:].strip()
+    if v.startswith("#"):
+        return ""
+    return re.sub(r"\s+#.*$", "", v).strip()
+
+
+def _load_dotenv_file(env_path: Path, target_env: dict[str, str] | os._Environ[str] | None = None) -> None:
+    """Load a single `.env` file into `target_env` (defaults to `os.environ`) without overriding existing keys."""
+    if not env_path.is_file():
+        return
+    dest = os.environ if target_env is None else target_env
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            k, _, raw_v = line.partition("=")
+            k = k.strip()
+            v = _parse_dotenv_value(raw_v)
+            if k and k not in dest:
+                dest[k] = v
+    except OSError:
+        return
+
+
 def _load_dotenv_if_present() -> None:
-    """Zero-dependency `.env` loader (never overrides already-set process env vars)."""
-    for env_path in (Path.cwd() / ".env", BUNDLE_ROOT / ".env", PIPELINE_ROOT / ".env"):
-        if not env_path.is_file():
-            continue
+    """Zero-dependency `.env` loader (never overrides already-set process env vars).
+    Checks `REPOFORGE_CALLER_CWD/.env` first (when invoked via `repoforge` CLI from outside the repo),
+    then `Path.cwd()/.env`, `BUNDLE_ROOT/.env`, and `PIPELINE_ROOT/.env`."""
+    candidates: list[Path] = []
+    caller_cwd = (os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
+    if caller_cwd:
+        candidates.append(Path(caller_cwd).expanduser() / ".env")
+    candidates.extend([Path.cwd() / ".env", BUNDLE_ROOT / ".env", PIPELINE_ROOT / ".env"])
+    seen: set[str] = set()
+    for env_path in candidates:
         try:
-            for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                if line.startswith("export "):
-                    line = line[7:].strip()
-                k, _, v = line.partition("=")
-                k = k.strip()
-                v = v.strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
-                    v = v[1:-1]
-                if k and k not in os.environ:
-                    os.environ[k] = v
+            key = str(env_path.resolve())
         except OSError:
+            key = str(env_path)
+        if key in seen:
             continue
+        seen.add(key)
+        _load_dotenv_file(env_path)
 
 
 _load_dotenv_if_present()
@@ -52,6 +88,9 @@ def _load_runtime_json() -> dict[str, Any]:
         env_cfg = (os.environ.get(ek) or "").strip()
         if env_cfg:
             candidates.append(Path(env_cfg).expanduser())
+    caller_cwd = (os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
+    if caller_cwd:
+        candidates.append(Path(caller_cwd).expanduser() / "runtime.json")
     candidates.extend([Path.cwd() / "runtime.json", BUNDLE_ROOT / "runtime.json", PIPELINE_ROOT / "runtime.json"])
     for p in candidates:
         try:
@@ -298,6 +337,7 @@ def load_harness():
     spec.loader.exec_module(mod)
     # Single Source of Truth: sync resolved runtime.json/env settings into loaded harness
     mod.RUNNER_IMAGE = BASE_RUNNER_IMAGE
+    mod.LLM_BASE_URL = SUB2API_BASE_URL
     mod.SUB2API_BASE = SUB2API_BASE_URL
     mod.LLM_API_MODE = LLM_API_MODE
     mod.DOCKER_PLATFORM = DOCKER_PLATFORM

@@ -33,6 +33,7 @@ repoforge mine owner/repo \
 - `deep_single_pr` — Mines multi-file, multi-hunk single PR bugfixes while filtering out pure new-API feature additions.
 - `anti_symmetry` / `anti_symmetry_v2_diagnostic` / `anti_symmetry_v2_gate` — Scores structural fix asymmetry to avoid trivial copy-paste edits.
 - `weakness_hunter` — Prioritizes commit patterns historically challenging for coding agents.
+- `failure_pattern_targeting` *(v2.2)* — Dynamically boosts candidate commits matching historical failure-pattern cards (`--failure-cards`, e.g., `experience_bank.jsonl` or `hard_negatives.jsonl`) fed back from Stage 4.
 - `issue_diff_precheck` / `issue_diff_precheck_gate` — Cheap read-only semantic alignment gate before Docker builds.
 
 ### Slot 2 · `prompt_repro` (Stage 2 Packaging & Hygiene)
@@ -57,7 +58,7 @@ repoforge mine owner/repo \
 
 ## 3. The 4 External Runtime Plug-ins
 
-1. **LLM Provider & Per-Role Routing**: Configure `.env` or `runtime.json` (`role_models`) to route `packager`, `verifier_func`, `verifier_reg`, `precheck`, `domain_stems`, and `lazy_probe` to different models/gateways. See [providers.md](providers.md).
-2. **Coding Agent Driver**: Set `REPOFORGE_AGENT_DRIVER` (`auto` | `builtin_python` | `claude_cli` | `codex_cli` | `custom_cmd`). For `custom_cmd`, set `CS_CUSTOM_AGENT_CMD` with `{model}`, `{max_turns}`, and `{instruction_file}` placeholders.
+1. **LLM Provider & Per-Role Routing**: Configure `.env` or `runtime.json` (`role_models`) to route `packager`, `verifier_func`, `verifier_reg`, `precheck`, `domain_stems`, `lazy_probe`, and `reviewer` to different models/gateways. See [providers.md](providers.md).
+2. **Coding Agent Driver**: Set `REPOFORGE_AGENT_DRIVER` (`auto` | `builtin_python` | `claude_cli` | `codex_cli` | `custom_cmd`). For `custom_cmd`, set `CS_AGENT_CMD_JSON` to a JSON list of argv strings with `{model}`, `{max_turns}`, and `{instruction}` placeholders (for example: `["my-agent", "--model", "{model}", "--max-turns", "{max_turns}", "--prompt", "{instruction}"]`).
 3. **External Dependency Caches**: Point `REPOFORGE_WHEELHOUSE_DIR` to a local wheel directory and `REPOFORGE_UV_CACHE_DIR` to a host `uv` cache folder to accelerate Stage 1B builds with BuildKit cache mounts.
 4. **Blind Experience Bank**: Pass `--experience-bank path/to/experience_bank.jsonl` to `repoforge eval` (or `repoforge mine`) to inject de-identified cross-task checklists into Stage 3 solvers without leaking test-set oracles.

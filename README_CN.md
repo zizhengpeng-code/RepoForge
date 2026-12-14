@@ -89,7 +89,7 @@ repoforge snapshot /path/to/local/repo --base-ref HEAD \
   --export-harbor ./harbor_tasks
 ```
 
-> **手头暂时没装 Docker？** 直接运行 `repoforge verify`，几秒内就能零网络跑完 5 重工程门禁（字节码编译 + AST 安全扫描 + CLI 冒烟 + 配置校验 + 47+ 项单元与跨阶段集成测试）。
+> **手头暂时没装 Docker？** 直接运行 `repoforge verify`，几秒内就能零网络跑完 5 重工程门禁（字节码编译 + AST 安全扫描 + CLI 冒烟 + 配置校验 + 55+ 项单元与跨阶段集成测试）。
 
 ---
 
@@ -123,6 +123,45 @@ repoforge mine beartype/beartype \
 | **3. 外部依赖加速缓存外挂** | `REPOFORGE_WHEELHOUSE_DIR` 与 `REPOFORGE_UV_CACHE_DIR` | 把宿主机 Wheelhouse 轮子仓和 BuildKit `uv` 缓存直接只读/缓存挂载进构建过程，不污染镜像且大幅提速；配合 `--base-env-profile minimal \| web_async \| scientific` 灵活切换。 |
 | **4. 跨任务经验库外挂** | `repoforge eval --experience-bank experience_bank.jsonl` | 把 Stage 4 蒸馏出的无泄题通用避坑清单盲注入到 `held_out_eval` 测试集的 Solver 中，一行命令即可做干净的 A/B 迁移增益实验。 |
 
+<details>
+<summary><strong>展开可复制的 Mermaid 架构流程图</strong></summary>
+
+```mermaid
+flowchart LR
+    subgraph PLUGINS["外置外挂插槽 (--enable-plugin / --disable-plugin & 运行时外挂)"]
+        direction LR
+        P1["Slot 1 · 候选挖掘<br/>deep_single_pr · failure_pattern_targeting · issue_diff_precheck"]
+        P2["Slot 2 · 题面与复现<br/>commit_issue_fallback · dynamic_blind_stems"]
+        P3["Slot 3 · 盲测选测<br/>branchcov_reset_k16 · k8 · cs_k16_per_trap_cap"]
+        P4["Slot 4 · 评测与运行时<br/>reviewer_mill · behavioral_penalty_filter · Agent 驱动 · 缓存"]
+    end
+
+    SNAP["本地快照<br/>repoforge snapshot"] --> S2
+    S0["Stage 0 · 仓库体检<br/>许可 · 规模 · pythonpath"] --> S1["Stage 1 · 多陷阱挖掘<br/>1A 静态筛选 → 1A.5 预检 → 1B 断网 F2P"]
+    S1 --> S2["Stage 2 · 脱敏出题与盲测冻结<br/>零泄题题面 · BranchCov-Reset · 分桶"]
+    S2 --> S3["Stage 3 · 断网 Agent 评测<br/>--network none · --drivers · 行为遥测"]
+
+    P1 -.-> S1
+    P2 -.-> S2
+    P3 -.-> S2
+    P4 -.-> S3
+
+    subgraph S4["Stage 4 · 协同进化 Mill 与大闭环 (仅限 train_build)"]
+        O["离线 Oracle 四象限审计<br/>TP · TN · FP_BRITTLE · FN_ESCAPED<br/>traps/ & alternatives/"]
+        V["验证器进化与 Reviewer Mill<br/>删脆性测 · 补缺口测 · 机械门禁"]
+        D["生态导出与反哺产出<br/>Harbor 任务 · dpo.jsonl · experience_bank.jsonl"]
+        O --> V
+        O --> D
+    end
+
+    S3 -->|"解题轨迹 (train_build)"| O
+    V -->|"更强的进化盲测套件"| S2
+    D -.->|"--failure-cards 弱项定向挖掘"| S1
+    D -.->|"盲注入避坑清单 (held_out_eval)"| S3
+```
+
+</details>
+
 ---
 
 ## 真实产出长什么样？（实测案例）
@@ -155,11 +194,23 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 
 ```json
 {
-  "pair_id": "hn_CS-AUTO-02-poetry-d447da_r1_qwen_sub_sub2api_run1",
+  "pair_id": "hn_CS-AUTO-02-poetry-d447da_r1_solver_cheap_run1",
   "negative_type": "previously_escaped_newly_caught",
   "failed_layer": "L3",
   "failed_tests": ["test_coevo_r1_1_ignore_develop_for_non_editable_sources"],
   "chosen_source": "golden_patch"
+}
+```
+
+以及严格脱敏、零文件路径/零代码符号泄漏的跨任务避坑清单（`experience_bank.jsonl`，可安全盲注入 `held_out_eval`）：
+
+```json
+{
+  "rule_id": "exp_CS-AUTO-02-poetry-d447da_r1_solver_cheap_run1",
+  "layer": "L3",
+  "anti_pattern": "修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为",
+  "violated_contract": "周边未改动公开接口出现回归",
+  "guardrail_check": "改动共享函数前先列出所有兄弟调用方，验证既有默认行为保持幂等与兼容"
 }
 ```
 

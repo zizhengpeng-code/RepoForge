@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "repoforge"
-version = "2.2.0"
+version = "2.2.1"
 description = "Turn any Python repository into verified Docker coding tasks, blind test verifiers, and RLVR/DPO training data."
 readme = "README.md"
 license = { text = "MIT" }
@@ -46,4 +46,12 @@ repoforge = "repoforge.cli:main"
 include = ["repoforge*", "cs_auto_pipeline*", "external_deps*"]
 
 [tool.setuptools.package-data]
-cs_auto_pipeline = ["profiles/*.json", "runtime.example.json", "Dockerfile.base"]
+cs_auto_pipeline = [
+    "profiles/*.json",
+    "runtime.example.json",
+    "Dockerfile.base",
+    "runs/*/*.json",
+    "runs/*/*/*.md",
+    "runs/*/tasks/*/*.md",
+    "runs/*/tasks/*/comput_run/*.json",
+]

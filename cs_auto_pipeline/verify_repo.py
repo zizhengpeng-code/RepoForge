@@ -7,8 +7,8 @@ Run after ANY edit before shipping or committing:
        - Blocks bare `.read_text()` / `.write_text()` without explicit `encoding=` (Windows GBK safety).
        - Blocks unescaped `%` in `argparse` `help=` strings (`ValueError: incomplete format` safety).
        - Blocks hardcoded `docker run` list literals missing `--platform`.
-       - Blocks leaked personal paths (`/Users/`, `C:\\Users\\`) or real `sk-...` API keys.
-  3. CLI `--help` smoke check across all 8 runnable entry points.
+       - Blocks leaked personal paths (`/Users/`, `C:\\Users\\`) or real `sk-...` API keys across `.py` and `.json`/`.md`/`.yaml`/`.yml`/`.toml`/`.env.example` files.
+  3. CLI `--help` smoke check across all 12 runnable entry points.
   4. Profile & runtime config JSON schema check.
   5. Full unit + cross-stage integration test suite.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import py_compile
 import re
 import subprocess
@@ -48,13 +49,54 @@ TEST_MODULES = [
     "test_cross_stage_integration",
     "test_repoforge_cli",
     "test_v22_msynth_features",
+    "test_v221_harbor_snapshot",
 ]
 
 # Unescaped single `%` that is neither `%%` nor argparse `%(...)s` interpolation
 _UNESCAPED_PCT_RE = re.compile(r"(?<!%)%(?!%|(?:\([^)]+\)[a-zA-Z]))")
 _SECRET_OR_PATH_RE = re.compile(
-    r"(?:/Users/[A-Za-z0-9._-]+|C:\\Users\\[A-Za-z0-9._-]+|sk-[A-Za-z0-9_-]{20,}|10\.0\.2\.203|192\.243\.112\.186)"
+    r"(?:/Users/[A-Za-z0-9._-]+|C:\\Users\\[A-Za-z0-9._-]+|(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}|10\.0\.2\.203|192\.243\.112\.186|\.openmausbot)"
 )
+
+_HYGIENE_SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "build",
+    "dist",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "node_modules",
+}
+_HYGIENE_TEXT_EXTS = {".json", ".md", ".yaml", ".yml", ".toml"}
+_RUNTIME_RUN_PREFIXES = ("forge_", "live_", "gen_", "demo_", "pilot_")
+
+
+def _iter_hygiene_text_files() -> list[Path]:
+    """Return workspace `.json`/`.md`/`.yaml`/`.yml`/`.toml`/`.env.example` files to scan for leaked paths/secrets."""
+    out: list[Path] = []
+    runs_dir = PIPELINE_DIR / "runs"
+    top_runs = BUNDLE_DIR / "runs"
+    for root, dirs, filenames in os.walk(BUNDLE_DIR):
+        root_p = Path(root)
+        kept_dirs: list[str] = []
+        for d in sorted(dirs):
+            if d in _HYGIENE_SKIP_DIRS or d.endswith(".egg-info"):
+                continue
+            cand = root_p / d
+            if cand == top_runs:
+                continue
+            if root_p == runs_dir and (d == "snapshots" or d.startswith(_RUNTIME_RUN_PREFIXES)):
+                continue
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
+        for fn in sorted(filenames):
+            fp = root_p / fn
+            if fp.suffix.lower() in _HYGIENE_TEXT_EXTS or fn == ".env.example":
+                out.append(fp)
+    return out
 
 
 def _iter_source_py_files() -> list[Path]:
@@ -135,9 +177,22 @@ def gate_ast_hygiene() -> tuple[bool, str]:
                 if m:
                     violations.append(f"{fp.name}:{lineno}: suspicious personal path/secret literal `{m.group(0)}`")
 
+    # 5. Also scan workspace config/doc/fixture files (.json/.md/.yaml/.yml/.toml/.env.example)
+    text_files = _iter_hygiene_text_files()
+    for fp in text_files:
+        try:
+            raw_txt = fp.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        rel = fp.relative_to(BUNDLE_DIR).as_posix()
+        for lineno, ln in enumerate(raw_txt.splitlines(), 1):
+            m = _SECRET_OR_PATH_RE.search(ln)
+            if m:
+                violations.append(f"{rel}:{lineno}: suspicious personal path/secret literal `{m.group(0)}`")
+
     if violations:
         return False, "\n  - ".join([f"{len(violations)} violation(s):"] + violations[:15])
-    return True, "0 encoding / argparse-% / docker-platform / secret violations"
+    return True, f"0 encoding / argparse-% / docker-platform / secret violations (scanned {len(text_files)} non-py files)"
 
 
 def gate_cli_help() -> tuple[bool, str]:

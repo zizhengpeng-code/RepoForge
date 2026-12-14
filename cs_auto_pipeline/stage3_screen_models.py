@@ -32,11 +32,11 @@ from config import (
     DEFAULT_TRIAL_TIMEOUT,
     DOCKER_PLATFORM,
     LLM_API_MODE,
+    LLM_BASE_URL,
     LLM_BYPASS_PROXY,
     MODEL_ASTRA,
     MODEL_QWEN,
     PIPELINE_ROOT,
-    SUB2API_BASE_URL,
     format_container_pythonpath,
     load_harness,
     utc_now,
@@ -133,7 +133,7 @@ def run_one_frozen_trial(
     run_name = (
         f"{short}_{eff_driver}_run{run_index}"
         if tag_driver_in_run_name
-        else f"{short}_sub2api_run{run_index}"
+        else f"{short}_run{run_index}"
     )
     trial_dir = task_dir / "model_trials" / run_name
     if trial_dir.exists():
@@ -431,10 +431,12 @@ def run_stage3(
         return summary
 
     H = load_harness()
-    astra_k = H.load_sub2api_astra_key()
+    strong_loader = getattr(H, "load_strong_api_key", None) or H.load_sub2api_astra_key
+    astra_k = strong_loader()
     qwen_k = (
         os.environ.get("REPOFORGE_CHEAP_API_KEY")
-        or H.SUB2API_QWEN_KEY
+        or getattr(H, "CHEAP_API_KEY", "")
+        or getattr(H, "SUB2API_QWEN_KEY", "")
         or os.environ.get("REPOFORGE_API_KEY")
         or os.environ.get("OPENAI_API_KEY")
         or astra_k
@@ -444,7 +446,7 @@ def run_stage3(
     srv, port = H.start_dual_proxy(
         keys,
         api_mode=LLM_API_MODE,
-        base_url=SUB2API_BASE_URL,
+        base_url=LLM_BASE_URL,
         bypass_proxy=LLM_BYPASS_PROXY,
     )
 
@@ -639,6 +641,12 @@ def run_stage3(
         bucket_counts[b] = bucket_counts.get(b, 0) + 1
 
     all_trials = [t for d in dec_list for t in (d.get("qwen"), d.get("astra")) if isinstance(t, dict)] + extra_harness_trials
+    bf_enabled = bool(prof.params.get("behavioral_penalty_filter_enabled", False))
+    filtered_degen = [
+        str(t.get("trial_name") or "")
+        for t in all_trials
+        if bf_enabled and str(t.get("trajectory_quality") or "") == "degenerate"
+    ]
     summary = {
         "stage": "stage3_screen_models",
         "generated_at": utc_now(),
@@ -646,6 +654,8 @@ def run_stage3(
         "eval_plugin": prof.eval_plugin,
         "bucket_mode": bucket_mode,
         "drivers_used": eff_drivers,
+        "behavioral_penalty_filter_enabled": bf_enabled,
+        "filtered_degenerate_trials": filtered_degen,
         "input_frozen_count": len(frozen_tasks),
         "qwen_promoted_count": len(promoted_ids),
         "stage3_survived_count": sum(1 for d in dec_list if d["status"] in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL")),

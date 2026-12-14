@@ -14,7 +14,7 @@ import re
 import shutil
 import subprocess
 import tarfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from config import BASE_RUNNER_IMAGE, safe_slug, sha256_file, utc_now, write_json
@@ -50,14 +50,27 @@ def _extract_git_archive_to(repo_dir: Path, ref: str, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
     with tarfile.open(fileobj=io.BytesIO(raw_tar), mode="r:") as tf:
         for member in tf.getmembers():
-            if not member.name or member.name.startswith("/") or ".." in Path(member.name).parts:
+            raw_name = member.name or ""
+            if not raw_name or raw_name.startswith(("/", "\\")):
                 continue
-            target = (dest_resolved / member.name).resolve()
-            if not str(target).startswith(str(dest_resolved)):
+            if member.issym() or member.islnk():
+                continue
+            norm_name = raw_name.replace("\\", "/")
+            posix_p = PurePosixPath(norm_name)
+            win_p = PureWindowsPath(raw_name)
+            if Path(raw_name).is_absolute() or posix_p.is_absolute() or win_p.is_absolute():
+                continue
+            parts = posix_p.parts
+            if not parts or ":" in parts[0] or ".." in parts or ".." in Path(raw_name).parts:
+                continue
+            target = (dest_resolved / Path(*parts)).resolve()
+            if not target.is_relative_to(dest_resolved):
                 continue
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
             elif member.isfile():
+                if target == dest_resolved:
+                    continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 src_f = tf.extractfile(member)
                 if src_f is not None:
@@ -78,14 +91,24 @@ def _split_diff_by_test_flag(repo_dir: Path, base_ref: str, fix_ref: str | None)
     return golden_patch, orig_test_patch, src_files, test_files
 
 
+_DEFAULT_DEIDENTIFIED_QUERY = (
+    "Resolve the reported behavioral defect while preserving existing public interface contracts."
+)
+
+
 def _build_default_instruction(query_text: str, *, deidentify: bool) -> tuple[str, list[str]]:
     warnings: list[str] = []
     raw = (query_text or "").strip()
     if not raw:
-        raw = "Resolve the reported behavioral defect while preserving existing public interface contracts."
+        raw = _DEFAULT_DEIDENTIFIED_QUERY
     if deidentify and has_code_identifiers(raw):
         warnings.append("query_contained_code_identifiers_deidentified")
-        body = deidentify_issue_text(raw, max_chars=2000) or raw
+        cleaned = deidentify_issue_text(raw, max_chars=2000).strip()
+        if not cleaned or not re.search(r"[A-Za-z0-9\u4e00-\u9fff]{3,}", cleaned) or has_code_identifiers(cleaned):
+            warnings.append("query_collapsed_to_generic_fallback")
+            body = _DEFAULT_DEIDENTIFIED_QUERY
+        else:
+            body = cleaned
     else:
         body = raw
     md = "\n".join([
@@ -151,26 +174,33 @@ def capture_workspace_snapshot(
 
     # 2. Query + optional repro script
     instr_path = task_dir / "instruction.md"
-    instr_path.write_text(instr_md, encoding="utf-8")
+    instr_path.write_text(instr_md.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
     repro_path = task_dir / "reproduce_issue.py"
     if repro_file and Path(repro_file).is_file():
         shutil.copy2(Path(repro_file), repro_path)
 
     # 3. Solution patches
     golden_path = task_dir / "solution" / "golden.patch"
-    golden_path.write_text(golden_patch, encoding="utf-8")
+    golden_path.write_text(golden_patch.replace("\r\n", "\n"), encoding="utf-8", newline="\n")
     if orig_test_patch.strip():
-        (task_dir / "solution" / "orig_test.patch").write_text(orig_test_patch, encoding="utf-8")
+        (task_dir / "solution" / "orig_test.patch").write_text(
+            orig_test_patch.replace("\r\n", "\n"), encoding="utf-8", newline="\n"
+        )
 
-    # 4. Verifier suite (explicit --test-file, or first changed test file from fix_ref/working tree, or scaffold)
+    # 4. Verifier suite (explicit --test-file, or Python test files from fix_ref/working tree, or scaffold)
     suite_path = task_dir / "tests" / "test_suite.py"
     suite_source = "scaffold"
     if test_file and Path(test_file).is_file():
         shutil.copy2(Path(test_file), suite_path)
         suite_source = "custom_test_file"
     elif test_files:
+        py_test_files = [
+            tf_rel
+            for tf_rel in test_files
+            if tf_rel.lower().endswith(".py") and Path(tf_rel).name != "__init__.py"
+        ]
         chunks: list[str] = []
-        for tf_rel in test_files:
+        for tf_rel in py_test_files:
             if fix_ref:
                 try:
                     chunks.append(f"# From snapshot diff: {tf_rel}\n" + _git_text(repo_dir, "show", f"{fix_ref}:{tf_rel}"))
@@ -181,7 +211,11 @@ def capture_workspace_snapshot(
                 if cand_f.is_file():
                     chunks.append(f"# From working tree: {tf_rel}\n" + cand_f.read_text(encoding="utf-8", errors="ignore"))
         if chunks:
-            suite_path.write_text("\n\n".join(chunks).rstrip() + "\n", encoding="utf-8")
+            suite_path.write_text(
+                ("\n\n".join(chunks).rstrip() + "\n").replace("\r\n", "\n"),
+                encoding="utf-8",
+                newline="\n",
+            )
             suite_source = "extracted_from_diff_tests"
     if not suite_path.is_file():
         suite_path.write_text(
@@ -189,6 +223,7 @@ def capture_workspace_snapshot(
             "def test_snapshot_placeholder():\n"
             "    raise AssertionError('Replace test_snapshot_placeholder with a real verifier check or pass --test-file')\n",
             encoding="utf-8",
+            newline="\n",
         )
 
     # 5. Validated version_manifest.json with real SHA-256 integrity hashes

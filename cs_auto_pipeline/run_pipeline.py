@@ -31,9 +31,9 @@ def write_markdown_report(run_dir: Path, wall_sec: float) -> Path:
     s1b_desc = "断网 pytest + 成员PR独立因果消融(每成员均独立F2P)" if is_cluster_run else "断网 pytest + 全文件/全hunk(≤10)消融证明多陷阱"
     s3_mode = s3.get("mode", "cheap_first")
     s3a_line = (
-        f"| **Stage 3A Qwen 廉价初筛 (55t)** | 跳过（单跑 Astra 模式） | - | - | - | 0 |"
+        f"| **Stage 3A 廉价初筛 (55t)** | 跳过（单跑强模型模式） | - | - | - | 0 |"
         if s3_mode == "astra_only"
-        else f"| **Stage 3A Qwen 廉价初筛 (55t)** | `edited>0` 且 `<80%` 才晋级 | {s3.get('input_frozen_count', 0)} 冻结题 | {s3.get('qwen_promoted_count', 0)} 晋级 | {s3.get('input_frozen_count', 0) - s3.get('qwen_promoted_count', 0)} | Qwen 1轮/题 |"
+        else f"| **Stage 3A 廉价初筛 (55t)** | `edited>0` 且 `<80%` 才晋级 | {s3.get('input_frozen_count', 0)} 冻结题 | {s3.get('qwen_promoted_count', 0)} 晋级 | {s3.get('input_frozen_count', 0) - s3.get('qwen_promoted_count', 0)} | Cheap 1轮/题 |"
     )
 
     lines = [
@@ -53,7 +53,7 @@ def write_markdown_report(run_dir: Path, wall_sec: float) -> Path:
         f"| **Stage 1B 容器复现+敏感度矩阵** | {s1b_desc} | {s1.get('probed_count', 0)} 候选 | {s1.get('passed_stage1_count', 0)} 候选 | {s1.get('probed_count', 0) - s1.get('passed_stage1_count', 0)} | 0 |",
         f"| **Stage 2 自动打包+盲造Comp-UT+3x冻结** | 极简题面反泄题Lint + 盲造Comp-UT + 3x零误杀(`≥3`文件) | {s2.get('attempted_count', 0)} 候选 | {s2.get('frozen_count', 0)} 冻结题 | {s2.get('rejected_count', 0)} | 仅存活者制题 |",
         s3a_line,
-        f"| **Stage 3B Astra SOTA 复筛 (55t)** | 禁≤18轮秒杀 | {s3.get('qwen_promoted_count', 0)} 题 | **{s3.get('stage3_survived_count', 0)} 存活** | {s3.get('qwen_promoted_count', 0) - s3.get('stage3_survived_count', 0)} | Astra 1轮/题 |",
+        f"| **Stage 3B 强模型 SOTA 复筛 (55t)** | 禁≤18轮秒杀 | {s3.get('qwen_promoted_count', 0)} 题 | **{s3.get('stage3_survived_count', 0)} 存活** | {s3.get('qwen_promoted_count', 0) - s3.get('stage3_survived_count', 0)} | Strong 1轮/题 |",
         "",
         "## 2. Stage 0 仓级筛选明细",
         "",
@@ -97,7 +97,7 @@ def write_markdown_report(run_dir: Path, wall_sec: float) -> Path:
         "",
         "## 5. Stage 3 廉价优先模型漏斗实测（55轮隔离容器）",
         "",
-        "| 题目 ID | Qwen4-Max (通过/轮/改文件) | GPT-6-Astra (通过/轮/改文件) | 强弱差 | 最终判定 |",
+        "| 题目 ID | Cheap Solver (通过/轮/改文件) | Strong Solver (通过/轮/改文件) | 强弱差 | 最终判定 |",
         "| :--- | :--- | :--- | ---: | :--- |",
     ]
     def _code_edits(changed: list[str]) -> list[str]:
@@ -117,7 +117,7 @@ def write_markdown_report(run_dir: Path, wall_sec: float) -> Path:
             q_code = _code_edits(q.get("changed_files", []))
             q_str = f"{q['ut_passed']}/{q['ut_total']} ({q['ut_pass_rate']*100:.1f}%) / {q['turns_used']}t / {len(q_code)}f / {_fmt_tok(q.get('usage'))}"
         else:
-            q_str = "未运行（单跑Astra或跳过模式）"
+            q_str = "未运行（单跑强模型或跳过模式）"
         if a:
             a_code = _code_edits(a.get("changed_files", []))
             a_str = f"{a['ut_passed']}/{a['ut_total']} ({a['ut_pass_rate']*100:.1f}%) / {a['turns_used']}t / {len(a_code)}f / {_fmt_tok(a.get('usage'))}"
@@ -164,9 +164,103 @@ def write_markdown_report(run_dir: Path, wall_sec: float) -> Path:
                 f"| {t.get('total_experience_rules', 0)} | {t.get('total_hard_negatives', 0)} | {acc_s} |"
             )
 
+    rm_path = run_dir / "reviewer_mill_report.json"
+    if rm_path.is_file():
+        rm = json.loads(rm_path.read_text(encoding="utf-8"))
+        lines += [
+            "",
+            "## 8. Reviewer Mill 独立对抗审计汇总 (`reviewer_mill_report.json`)",
+            "",
+            f"- **审查任务数**：`{rm.get('tasks_reviewed', 0)}` | **准入 RL 池**：`{rm.get('promoted_count', 0)}` | **争议/不可解**：`{rm.get('disputed_count', 0)}` / `{rm.get('unsolvable_count', 0)}`",
+            "",
+        ]
+
     out_md = run_dir / "PIPELINE_REPORT.md"
     out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out_md
+
+
+def run_reviewer_mill_stage(
+    run_dir: Path,
+    profile,
+    *,
+    use_llm: bool = False,
+    run_mechanical_gate: bool = False,
+) -> dict | None:
+    """Run context-isolated Reviewer Mill across Stage 2 tasks when `reviewer_mill` plugin is enabled."""
+    if not bool(profile.params.get("reviewer_mill_enabled", False)):
+        return None
+    s2_path = run_dir / "stage2_report.json"
+    if not s2_path.is_file():
+        return None
+    from reviewer_mill import review_task_and_rollouts
+
+    s2_rep = json.loads(s2_path.read_text(encoding="utf-8"))
+    reviews = []
+    for t in s2_rep.get("tasks") or []:
+        tdir = Path(t["task_dir"]) if t.get("task_dir") else None
+        if not tdir or not tdir.is_dir():
+            continue
+        rep = review_task_and_rollouts(
+            tdir,
+            use_llm=use_llm,
+            run_mechanical_gate=run_mechanical_gate,
+        )
+        reviews.append({
+            "task_id": rep.get("task_id", t.get("task_id")),
+            "task_dir": str(tdir),
+            "mill_state": rep.get("mill_state"),
+            "mill_verdict": rep.get("mill_verdict"),
+            "promote_to_rl_pool": bool(rep.get("promote_to_rl_pool")),
+            "taxonomy_hits": rep.get("taxonomy_hits", []),
+        })
+    summary = {
+        "stage": "reviewer_mill",
+        "generated_at": utc_now(),
+        "tasks_reviewed": len(reviews),
+        "promoted_count": sum(1 for r in reviews if r["promote_to_rl_pool"]),
+        "clean_count": sum(1 for r in reviews if r["mill_state"] == "clean"),
+        "usable_count": sum(1 for r in reviews if r["mill_state"] == "usable"),
+        "disputed_count": sum(1 for r in reviews if r["mill_state"] == "disputed"),
+        "unsolvable_count": sum(1 for r in reviews if r["mill_state"] == "unsolvable"),
+        "tasks": reviews,
+    }
+    write_json(run_dir / "reviewer_mill_report.json", summary)
+    return summary
+
+
+def apply_behavioral_penalty_filter(run_dir: Path, profile) -> dict | None:
+    """Apply `behavioral_penalty_filter` plugin to `stage3_report.json` decisions when enabled."""
+    if not bool(profile.params.get("behavioral_penalty_filter_enabled", False)):
+        return None
+    s3_path = run_dir / "stage3_report.json"
+    if not s3_path.is_file():
+        return None
+    s3 = json.loads(s3_path.read_text(encoding="utf-8"))
+    filtered_tasks: list[str] = []
+    for dec in s3.get("decisions") or []:
+        astra = dec.get("astra")
+        if (
+            isinstance(astra, dict)
+            and str(astra.get("trajectory_quality") or "") == "degenerate"
+            and dec.get("status") in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL")
+        ):
+            bpen = float(astra.get("behavioral_penalty") or 0.0)
+            dec["status"] = "REJECT"
+            dec["reason"] = f"behavioral_penalty_filter(degenerate, penalty={bpen:.2f})"
+            dec["rlvr_eligible"] = False
+            filtered_tasks.append(str(dec.get("task_id") or ""))
+    s3["behavioral_penalty_filter_applied"] = True
+    s3["filtered_degenerate_tasks"] = filtered_tasks
+    s3["stage3_survived_count"] = sum(
+        1 for d in (s3.get("decisions") or []) if d.get("status") in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL")
+    )
+    write_json(s3_path, s3)
+    return {
+        "behavioral_penalty_filter_applied": True,
+        "filtered_degenerate_tasks": filtered_tasks,
+        "stage3_survived_count": s3["stage3_survived_count"],
+    }
 
 
 def main():
@@ -261,6 +355,8 @@ def main():
             experience_bank=Path(a.experience_bank) if a.experience_bank else None,
             experience_top_k=a.experience_top_k,
         )
+        apply_behavioral_penalty_filter(run_dir, prof)
+    run_reviewer_mill_stage(run_dir, prof)
     if a.coevolution_rounds > 0 and not a.skip_stage3:
         bank_dir = run_dir / "coevolution"
         s2_rep = json.loads((run_dir / "stage2_report.json").read_text(encoding="utf-8")) if (run_dir / "stage2_report.json").is_file() else {}
