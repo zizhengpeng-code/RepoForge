@@ -1,7 +1,7 @@
 """Unified, zero-dependency LLM client & role-routing helper for cs_auto_pipeline.
 
 Supports OpenAI-compatible `/chat/completions` and `/responses` (SSE or JSON) across
-any provider or internal gateway, without scattering raw HTTP code across modules.
+any provider or gateway.
 """
 from __future__ import annotations
 
@@ -24,6 +24,27 @@ from config import (
     RUNTIME_CONFIG,
 )
 
+_JSON_KEY_FIELDS = ("api_key", "apiKey", "OPENAI_API_KEY", "REPOFORGE_API_KEY", "key", "token", "access_token", "auth_token", "secret")
+_FLASH_ROLES = frozenset({"verifier_reg", "precheck", "domain_stems", "lazy_probe"})
+_STRONG_KEY_ENVS = ("REPOFORGE_STRONG_API_KEY", "CS_STRONG_API_KEY", "SUB2API_ASTRA_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY")
+_CHEAP_KEY_ENVS = ("REPOFORGE_CHEAP_API_KEY", "CS_CHEAP_API_KEY", "SUB2API_QWEN_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY")
+_FLASH_KEY_ENVS = ("REPOFORGE_FLASH_API_KEY", "CS_FLASH_API_KEY", "SUB2API_QWEN_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY")
+
+
+def _default_auth_files() -> tuple[Path, ...]:
+    try:
+        return (Path.home() / ".config" / "repoforge" / "auth.json",)
+    except RuntimeError:
+        return ()
+
+
+def _extract_json_secret(parsed: dict[str, Any]) -> str:
+    for obj, fields in [(parsed, _JSON_KEY_FIELDS), *((v, _JSON_KEY_FIELDS[:-1]) for v in parsed.values() if isinstance(v, dict))]:
+        for field in fields:
+            if isinstance(val := obj.get(field), str) and val.strip():
+                return val.strip()
+    return ""
+
 
 def load_secret_key(
     *,
@@ -33,14 +54,9 @@ def load_secret_key(
 ) -> str:
     """Resolve an API key from environment variables or a local key file (never logged)."""
     for var in env_vars:
-        val = (os.environ.get(var) or "").strip()
-        if val:
+        if val := (os.environ.get(var) or "").strip():
             return val
-    candidates: list[Path] = []
-    f_env = (os.environ.get(key_file_env) or "").strip()
-    if f_env:
-        candidates.append(Path(f_env).expanduser())
-    candidates.extend(default_key_files)
+    candidates = [Path(f).expanduser() for f in [(os.environ.get(key_file_env) or "").strip()] if f] + list(default_key_files)
     for path in candidates:
         try:
             if not path.is_file():
@@ -51,31 +67,15 @@ def load_secret_key(
                 try:
                     parsed = json.loads(stripped)
                     if isinstance(parsed, dict):
-                        for field in (
-                            "api_key", "apiKey", "OPENAI_API_KEY", "REPOFORGE_API_KEY",
-                            "key", "token", "access_token", "auth_token", "secret",
-                        ):
-                            val = parsed.get(field)
-                            if isinstance(val, str) and val.strip():
-                                return val.strip()
-                        for sub in parsed.values():
-                            if isinstance(sub, dict):
-                                for field in (
-                                    "api_key", "apiKey", "OPENAI_API_KEY", "REPOFORGE_API_KEY",
-                                    "key", "token", "access_token", "auth_token",
-                                ):
-                                    val = sub.get(field)
-                                    if isinstance(val, str) and val.strip():
-                                        return val.strip()
+                        if found := _extract_json_secret(parsed):
+                            return found
                         continue
                 except json.JSONDecodeError:
                     pass
-            m = re.search(r"(sk-[A-Za-z0-9_-]{12,})", txt)
-            if m:
+            if m := re.search(r"(sk-[A-Za-z0-9_-]{12,})", txt):
                 return m.group(1)
             for ln in txt.splitlines():
-                s = ln.strip()
-                if s and not s.startswith("#") and s not in ("{", "}", "[", "]"):
+                if (s := ln.strip()) and not s.startswith("#") and s not in ("{", "}", "[", "]"):
                     return s
         except OSError:
             continue
@@ -90,72 +90,48 @@ def resolve_role_endpoint(
     base_url_override: str | None = None,
     api_mode_override: str | None = None,
 ) -> dict[str, Any]:
-    """Return effective endpoint config for a logical pipeline role:
-    `packager` | `verifier_func` | `verifier_reg` | `precheck` | `domain_stems` | `lazy_probe`."""
+    """Return effective endpoint config for a logical pipeline role."""
     role_models = RUNTIME_CONFIG.get("role_models") if isinstance(RUNTIME_CONFIG.get("role_models"), dict) else {}
     env_model = (os.environ.get(f"REPOFORGE_MODEL_{role.upper()}") or os.environ.get(f"CS_MODEL_{role.upper()}") or "").strip()
-
-    default_by_role = {
-        "packager": MODEL_ASTRA,
-        "verifier_func": MODEL_ASTRA,
-        "verifier_reg": MODEL_FLASH,
-        "precheck": MODEL_FLASH,
-        "domain_stems": MODEL_FLASH,
-        "lazy_probe": MODEL_FLASH,
-        "reviewer": MODEL_ASTRA,
-        "solver_cheap": MODEL_QWEN,
-        "solver_strong": MODEL_ASTRA,
+    defaults = {
+        "packager": MODEL_ASTRA, "verifier_func": MODEL_ASTRA, "reviewer": MODEL_ASTRA, "solver_strong": MODEL_ASTRA,
+        "solver_cheap": MODEL_QWEN, "verifier_reg": MODEL_FLASH, "precheck": MODEL_FLASH, "domain_stems": MODEL_FLASH, "lazy_probe": MODEL_FLASH,
     }
-    model = (
-        (model_override or "").strip()
-        or env_model
-        or str(role_models.get(role) or "").strip()
-        or default_by_role.get(role, MODEL_FLASH)
-    )
-    is_flash = role in ("verifier_reg", "precheck", "domain_stems", "lazy_probe") or model == MODEL_FLASH
-    api_mode = (api_mode_override or "").strip() or ("chat" if is_flash else LLM_API_MODE)
-    base_url = (base_url_override or "").strip() or LLM_BASE_URL
+    model = (model_override or "").strip() or env_model or str(role_models.get(role) or "").strip() or defaults.get(role, MODEL_FLASH)
+    is_flash = role in _FLASH_ROLES or (role != "solver_cheap" and model == MODEL_FLASH)
     key = (api_key or "").strip()
     if not key:
-        if is_flash:
-            key = load_secret_key(
-                env_vars=("REPOFORGE_FLASH_API_KEY", "CS_FLASH_API_KEY", "SUB2API_QWEN_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY"),
-                key_file_env="CS_FLASH_KEY_FILE",
-            )
+        if role == "solver_cheap":
+            key = load_secret_key(env_vars=_CHEAP_KEY_ENVS, key_file_env="CS_CHEAP_KEY_FILE")
+        elif is_flash:
+            key = load_secret_key(env_vars=_FLASH_KEY_ENVS, key_file_env="CS_FLASH_KEY_FILE")
         else:
-            key = load_secret_key(
-                env_vars=("REPOFORGE_STRONG_API_KEY", "CS_STRONG_API_KEY", "SUB2API_ASTRA_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY"),
-                key_file_env="CS_STRONG_KEY_FILE",
-                default_key_files=(Path.home() / ".config" / "repoforge" / "auth.json",),
-            )
+            key = load_secret_key(env_vars=_STRONG_KEY_ENVS, key_file_env="CS_STRONG_KEY_FILE", default_key_files=_default_auth_files())
     return {
-        "role": role,
-        "model": model,
-        "base_url": base_url,
-        "api_mode": api_mode,
-        "api_key": key,
+        "role": role, "model": model, "api_key": key,
+        "base_url": (base_url_override or "").strip() or LLM_BASE_URL,
+        "api_mode": (api_mode_override or "").strip() or ("chat" if is_flash else LLM_API_MODE),
         "bypass_proxy": LLM_BYPASS_PROXY,
         "thinking_budget": FLASH_THINKING_BUDGET if is_flash else None,
     }
 
 
 def _flatten_message_content(content: Any) -> str:
-    """Flatten string or OpenAI-compatible content-block list (`[{"type": "text", "text": "..."}]`) into text."""
     if isinstance(content, str):
         return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for blk in content:
-            if isinstance(blk, str):
-                parts.append(blk)
-            elif isinstance(blk, dict):
-                btype = str(blk.get("type") or "")
-                if btype in ("", "text", "output_text") and isinstance(blk.get("text"), str):
-                    parts.append(blk["text"])
-                elif isinstance(blk.get("content"), str) and not btype:
-                    parts.append(blk["content"])
-        return "".join(parts)
-    return ""
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for blk in content:
+        if isinstance(blk, str):
+            parts.append(blk)
+        elif isinstance(blk, dict):
+            btype = str(blk.get("type") or "")
+            if btype in ("", "text", "output_text") and isinstance(blk.get("text"), str):
+                parts.append(blk["text"])
+            elif not btype and isinstance(blk.get("content"), str):
+                parts.append(blk["content"])
+    return "".join(parts)
 
 
 def _extract_usage(raw_u: Any) -> dict[str, int]:
@@ -168,32 +144,24 @@ def _extract_usage(raw_u: Any) -> dict[str, int]:
 
 
 def _extract_responses_json_text(resp_obj: dict[str, Any]) -> str:
-    direct = resp_obj.get("output_text")
-    if isinstance(direct, str) and direct.strip():
-        return direct
+    if isinstance(resp_obj.get("output_text"), str) and resp_obj["output_text"].strip():
+        return resp_obj["output_text"]
     parts: list[str] = []
-    for item in resp_obj.get("output", []) or []:
+    for item in resp_obj.get("output") or []:
         if not isinstance(item, dict):
             continue
         if item.get("type") == "message":
-            for c in item.get("content", []) or []:
-                if isinstance(c, dict) and c.get("type") in ("output_text", "text") and isinstance(c.get("text"), str):
-                    parts.append(c["text"])
+            parts.extend(c["text"] for c in (item.get("content") or []) if isinstance(c, dict) and c.get("type") in ("output_text", "text") and isinstance(c.get("text"), str))
         elif item.get("type") in ("output_text", "text") and isinstance(item.get("text"), str):
             parts.append(item["text"])
     return "".join(parts)
 
 
 def _parse_sse_lines(raw_lines, *, api_mode: str) -> tuple[str, dict[str, int]]:
-    deltas: list[str] = []
-    final_text = ""
-    usage = {"input_tokens": 0, "output_tokens": 0}
+    deltas, final_text, usage = [], "", {"input_tokens": 0, "output_tokens": 0}
     for raw in raw_lines:
         line = (raw.decode("utf-8", errors="ignore") if isinstance(raw, (bytes, bytearray)) else str(raw)).strip()
-        if not line.startswith("data:"):
-            continue
-        ds = line[5:].lstrip()
-        if not ds:
+        if not line.startswith("data:") or not (ds := line[5:].lstrip()):
             continue
         if ds == "[DONE]":
             break
@@ -209,127 +177,70 @@ def _parse_sse_lines(raw_lines, *, api_mode: str) -> tuple[str, dict[str, int]]:
         elif etype in ("response.completed", "response.done"):
             resp_obj = ev.get("response") if isinstance(ev.get("response"), dict) else ev
             usage = _extract_usage(resp_obj.get("usage"))
-            extracted = _extract_responses_json_text(resp_obj)
-            if extracted:
-                final_text = extracted
+            final_text = _extract_responses_json_text(resp_obj) or final_text
         elif isinstance(ev.get("choices"), list) and ev["choices"]:
-            choice0 = ev["choices"][0] if isinstance(ev["choices"][0], dict) else {}
-            delta_obj = choice0.get("delta") if isinstance(choice0.get("delta"), dict) else {}
-            chunk = _flatten_message_content(delta_obj.get("content"))
-            if chunk:
+            c0 = ev["choices"][0] if isinstance(ev["choices"][0], dict) else {}
+            if isinstance(c0.get("delta"), dict) and (chunk := _flatten_message_content(c0["delta"].get("content"))):
                 deltas.append(chunk)
-            elif isinstance(choice0.get("message"), dict):
-                msg_chunk = _flatten_message_content(choice0["message"].get("content"))
-                if msg_chunk:
-                    final_text = msg_chunk
+            elif isinstance(c0.get("message"), dict):
+                final_text = _flatten_message_content(c0["message"].get("content")) or final_text
             if isinstance(ev.get("usage"), dict):
                 usage = _extract_usage(ev["usage"])
         elif isinstance(ev.get("usage"), dict):
             usage = _extract_usage(ev["usage"])
-    text = (final_text or "".join(deltas)).strip()
-    if not text:
+    if not (text := (final_text or "".join(deltas)).strip()):
         raise RuntimeError(f"Empty SSE response from /{api_mode}")
     return text, usage
 
 
 def call_llm_unified(
-    system_prompt: str,
-    user_prompt: str,
-    *,
-    base_url: str,
-    api_key: str,
-    model: str,
-    api_mode: str = "chat",
-    thinking_budget: int | None = None,
-    temperature: float = 0.2,
-    max_tokens: int = 8192,
-    timeout: int = 180,
-    bypass_proxy: bool = LLM_BYPASS_PROXY,
-    retries: int = 2,
-    extra_headers: dict[str, str] | None = None,
+    system_prompt: str, user_prompt: str, *, base_url: str, api_key: str, model: str,
+    api_mode: str = "chat", thinking_budget: int | None = None, temperature: float = 0.2,
+    max_tokens: int = 8192, timeout: int = 180, bypass_proxy: bool = LLM_BYPASS_PROXY,
+    retries: int = 2, extra_headers: dict[str, str] | None = None,
 ) -> tuple[str, dict[str, int], float]:
-    """Call an OpenAI-compatible `/chat/completions` or `/responses` endpoint.
-    Returns `(content_text, usage_dict, elapsed_sec)`."""
+    """Call an OpenAI-compatible `/chat/completions` or `/responses` endpoint."""
     if not api_key:
         raise RuntimeError(f"Missing API key for model={model} base_url={base_url}")
-
-    opener = (
-        urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        if bypass_proxy
-        else urllib.request.build_opener()
-    )
-    headers: dict[str, str] = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-    if extra_headers:
-        headers.update(extra_headers)
-
-    t0 = time.time()
-    last_err: Exception | None = None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if bypass_proxy else urllib.request.build_opener()
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", **(extra_headers or {})}
+    t0, last_err = time.time(), None
 
     if api_mode == "responses":
         url = f"{base_url.rstrip('/')}/responses"
-        payload: dict[str, Any] = {
-            "model": model,
-            "instructions": system_prompt,
-            "input": [{"role": "user", "content": [{"type": "input_text", "text": user_prompt}]}],
-            "stream": True,
-        }
-        headers.setdefault("Accept", "text/event-stream, application/json")
-        headers.setdefault("Accept-Encoding", "identity")
-        headers.setdefault("User-Agent", "codex-cli")
-        headers.setdefault("Connection", "close")
+        payload: dict[str, Any] = {"model": model, "instructions": system_prompt, "input": [{"role": "user", "content": [{"type": "input_text", "text": user_prompt}]}], "stream": True}
+        for hk, hv in (("Accept", "text/event-stream, application/json"), ("Accept-Encoding", "identity"), ("User-Agent", "codex-cli"), ("Connection", "close")):
+            headers.setdefault(hk, hv)
     else:
         url = f"{base_url.rstrip('/')}/chat/completions"
-        payload = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-        }
+        payload = {"model": model, "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}], "temperature": temperature, "max_tokens": max_tokens}
         if thinking_budget is not None and thinking_budget > 0:
-            payload["enable_thinking"] = True
-            payload["thinking_budget"] = int(thinking_budget)
+            payload.update({"enable_thinking": True, "thinking_budget": int(thinking_budget)})
 
     req_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     for attempt in range(max(1, retries)):
         try:
-            req = urllib.request.Request(url, data=req_bytes, headers=headers, method="POST")
-            with opener.open(req, timeout=timeout) as resp:
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                if "text/event-stream" in ctype:
+            with opener.open(urllib.request.Request(url, data=req_bytes, headers=headers, method="POST"), timeout=timeout) as resp:
+                if "text/event-stream" in (resp.headers.get("Content-Type") or "").lower():
                     text, usage = _parse_sse_lines(resp, api_mode=api_mode)
                     return text, usage, round(time.time() - t0, 2)
-
                 raw_body = resp.read().decode("utf-8", errors="replace")
                 if raw_body.lstrip().startswith("data:"):
                     text, usage = _parse_sse_lines(raw_body.splitlines(), api_mode=api_mode)
                     return text, usage, round(time.time() - t0, 2)
-
                 data = json.loads(raw_body)
                 if isinstance(data, dict) and isinstance(data.get("choices"), list) and data["choices"]:
-                    choice0 = data["choices"][0] if isinstance(data["choices"][0], dict) else {}
-                    msg = choice0.get("message") if isinstance(choice0.get("message"), dict) else {}
-                    content = _flatten_message_content(msg.get("content")).strip()
-                    usage = _extract_usage(data.get("usage"))
-                    return content, usage, round(time.time() - t0, 2)
-
+                    c0 = data["choices"][0] if isinstance(data["choices"][0], dict) else {}
+                    msg = c0.get("message") if isinstance(c0.get("message"), dict) else {}
+                    return _flatten_message_content(msg.get("content")).strip(), _extract_usage(data.get("usage")), round(time.time() - t0, 2)
                 if isinstance(data, dict):
                     resp_obj = data.get("response") if isinstance(data.get("response"), dict) else data
-                    content = _extract_responses_json_text(resp_obj).strip()
-                    if not content:
+                    if not (content := _extract_responses_json_text(resp_obj).strip()):
                         raise RuntimeError(f"Empty JSON response from /{api_mode}")
-                    usage = _extract_usage(resp_obj.get("usage") or data.get("usage"))
-                    return content, usage, round(time.time() - t0, 2)
-
+                    return content, _extract_usage(resp_obj.get("usage") or data.get("usage")), round(time.time() - t0, 2)
                 raise RuntimeError(f"Unexpected JSON response payload from /{api_mode}")
         except Exception as exc:
             last_err = exc
             if attempt + 1 < max(1, retries):
                 time.sleep(2.0 * (attempt + 1))
-
     raise RuntimeError(f"LLM call failed (model={model}, mode={api_mode}): {last_err}")

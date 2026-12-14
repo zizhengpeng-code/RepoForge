@@ -654,25 +654,36 @@ class RepoForgeCLITests(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
-            (rdir / "bucket_index.json").write_text(
-                json.dumps({
-                    "stage": "stage3",
-                    "bucket_counts": {"code_sense_hard": 1, "code_sense_medium": 1},
-                    "tasks": [
-                        {"task_id": "T_DEMOTE", "final_bucket": "code_sense_hard", "rlvr_eligible": True},
-                        {"task_id": "T_ALREADY", "final_bucket": "code_sense_medium", "rlvr_eligible": True},
-                    ],
-                }),
-                encoding="utf-8",
+            import task_bucketing
+
+            task_bucketing.write_bucket_index(
+                rdir,
+                [
+                    {"task_id": "T_DEMOTE", "final_bucket": "code_sense_hard", "rlvr_eligible": True},
+                    {"task_id": "T_ALREADY", "final_bucket": "code_sense_medium", "rlvr_eligible": True},
+                ],
+                stage="stage3",
             )
             bf_res = run_pipeline.apply_behavioral_penalty_filter(rdir, prof_bf)
             self.assertEqual(bf_res["filtered_degenerate_tasks"], ["T_DEMOTE", "T_ALREADY"])
             self.assertEqual(bf_res["stage3_survived_count"], 0)
             s3_after = json.loads((rdir / "stage3_report.json").read_text(encoding="utf-8"))
-            self.assertEqual(s3_after["bucket_counts"], {"rejected": 2})
+            self.assertEqual(s3_after["bucket_counts"], {})
+            self.assertNotIn("rejected", s3_after["bucket_counts"])
+            self.assertTrue(
+                all(
+                    d["final_bucket"] is None and not d["rlvr_eligible"]
+                    for d in s3_after["decisions"]
+                    if isinstance(d, dict)
+                )
+            )
             bidx_after = json.loads((rdir / "bucket_index.json").read_text(encoding="utf-8"))
-            self.assertEqual(bidx_after["bucket_counts"], {"rejected": 2})
-            self.assertTrue(all(x["final_bucket"] == "rejected" and not x["rlvr_eligible"] for x in bidx_after["tasks"]))
+            self.assertEqual(bidx_after["bucket_counts"], {})
+            self.assertEqual(bidx_after["buckets"], {})
+            self.assertEqual(bidx_after["total_archived"], 0)
+            hard_sub = json.loads((rdir / "buckets" / "code_sense_hard" / "index.json").read_text(encoding="utf-8"))
+            self.assertEqual(hard_sub["count"], 0)
+            self.assertEqual(hard_sub["tasks"], [])
 
             # 5. run_reviewer_mill_stage resolves relative task_dir and isolates corrupt manifests
             t_bad = rdir / "tasks" / "T_BAD"
