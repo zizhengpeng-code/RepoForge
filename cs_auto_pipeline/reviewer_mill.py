@@ -423,8 +423,11 @@ def review_task_and_rollouts(
         )
         usr_p = json.dumps({
             "task_id": manifest["task_id"],
-            "instruction": instr_md[:2500],
-            "verifier_suite": suite_code[:6000],
+            "instruction": instr_md[:4000],
+            "verifier_syntax_valid": not any(f["code"] == "syntax_error" for f in suite_audit["fn_brittle_findings"]),
+            "verifier_test_count": suite_audit["test_count"],
+            "verifier_truncated": len(suite_code) > 32000,
+            "verifier_suite": suite_code[:32000],
             "static_findings": {
                 "spec": spec_findings,
                 "fn_brittle": suite_audit["fn_brittle_findings"],

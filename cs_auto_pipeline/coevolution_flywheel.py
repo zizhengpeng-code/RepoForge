@@ -1557,11 +1557,20 @@ def run_coevolution_round(
         for r in rollouts:
             rid = str(r["rollout_id"])
             rr = re_res.get(rid) or {}
+            re_passed = bool(rr.get("passed", False))
+            re_rate = round(int(rr.get("passed_count", 0)) / max(1, int(rr.get("total_count", 1))), 4)
+            b_pen = float(r.get("behavioral_penalty", 0.0))
+            re_shaped = (
+                round(max(0.55, 1.0 - b_pen), 4)
+                if re_passed
+                else round(max(-0.50, min(0.50, re_rate * 0.50) - b_pen), 4)
+            )
             re_rollouts.append({
                 **r,
-                "comp_ut_passed": bool(rr.get("passed", False)),
-                "comp_ut_pass_rate": round(int(rr.get("passed_count", 0)) / max(1, int(rr.get("total_count", 1))), 4),
+                "comp_ut_passed": re_passed,
+                "comp_ut_pass_rate": re_rate,
                 "comp_ut_failed_tests": list(rr.get("failed_tests") or []),
+                "shaped_reward": re_shaped,
             })
         re_audited, after_metrics = audit_rollouts_against_oracle(re_rollouts, oracle_results, split=split)
         after_rollout_outcomes = [
