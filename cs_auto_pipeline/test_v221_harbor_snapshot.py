@@ -319,10 +319,10 @@ class HarborAndSnapshotV221Tests(unittest.TestCase):
                     capture_workspace_snapshot(repo, out_dir, task_id=bad_id, base_ref="HEAD", fix_ref=None, query_text="Fix X.")
                 self.assertTrue(sentinel.is_file(), f"Sibling sentinel deleted by snapshot for bad_id={bad_id!r}")
 
-            # 3. Normal snapshot records version 2.2.2-snapshot
+            # 3. Normal snapshot records version 3.0.0-snapshot
             ok_snap = capture_workspace_snapshot(repo, out_dir, task_id="SAFE-SNAP-01", base_ref="HEAD", fix_ref=None, query_text="Fix X.")
             ok_man = json.loads((Path(ok_snap["task_dir"]) / "version_manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual(ok_man["version"], "2.2.2-snapshot")
+            self.assertEqual(ok_man["version"], "3.0.0-snapshot")
 
     def test_resolve_best_suite_cross_os_and_flat_coevolution_relocation(self):
         with tempfile.TemporaryDirectory() as td:

@@ -33,7 +33,8 @@
 | 关键环节 | 传统手工 / 朴素 LLM 方案 | RepoForge 工程方案 |
 | :--- | :--- | :--- |
 | **任意仓 → Docker 环境** | 手写 Dockerfile，常被 `dev` 组与全局 `pytest` 插件污染 | 零污染 `minimal` 底座 + 仅装核心与 `test` 组依赖 + 外挂宿主机 `uv` / Wheelhouse 缓存 |
-| **盲测筛选速度** | 跑 34～100 个 AST 变异体（60～180 秒/题） | **`BranchCov-Reset`** C 级分支覆盖单次追踪（**实测 ~9 秒**，修改函数 3 倍权重，零变异体） |
+| **选测与沙箱速度** | 34～100 次冷启动 Docker 容器（60～180 秒/题） | **`int` 位掩码 + CELF 选测器（32×）** + **`WarmDockerPool` 并行 `os.fork()` 温容器（20×～52×，失败自动回退冷容器）** + 零变异 `BranchCov-Reset` |
+| **形式验证与显性规则** | 隐性魔数散落各处、跨模块自相矛盾 | 唯一声明式规则库 **`rules_registry.py`** + Gate 6 **`formal_verify.py`（29/29 数学与状态机不变量全证明，支持 Z3 SMT）** |
 | **私仓 / 无 Issue 仓库** | 没有 GitHub Issue 直接报废 | 开启 `commit_issue_fallback` 外挂即可严格脱敏兜底，并自动打 `issue_source` 溯源标 |
 | **隔离 Agent 评测** | 裸机直跑不安全，或绑定某一家私有 CLI | `--network none --cap-drop ALL` 断网沙箱 + 双协议本地代理 + 内置零依赖 Agent（**实测 92.2% 提示缓存命中**） |
 | **防 Reward Hacking** | 静态测试集有漏洞永远发现不了 | **Stage 4 三角 Mill（`Author ↔ Solver ↔ Reviewer`）** + Mechanical Gate（`traps/` 全挂、`alternatives/` 全过），`poetry #7088` 实测准确率 **0% → 100%** |
@@ -90,7 +91,7 @@ repoforge snapshot /path/to/local/repo --base-ref HEAD \
   --export-harbor ./harbor_tasks
 ```
 
-> **手头暂时没装 Docker？** 直接运行 `repoforge verify`，几秒内就能零网络跑完 5 重工程门禁（字节码编译 + AST 与密钥安全扫描 + CLI 冒烟 + 配置校验 + 80+ 项单元与跨阶段集成测试）。
+> **手头暂时没装 Docker？** 直接运行 `repoforge verify`，2.6 秒（Linux）/ 7 秒（Windows）内零网络跑完 **6 重工程门禁**（编译 + AST/密钥扫描 + 12 个 CLI 冒烟 + 4 档位与 `rules_registry` 校验 + **85 项测试** + **29/29 形式不变量证明**）。
 
 ---
 
@@ -255,7 +256,7 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 | `repoforge review --task-dir <目录>` | 运行上下文隔离的 Reviewer Mill + 可选 `--run-mechanical-gate` 四态审校 |
 | `repoforge export --format harbor\|dpo-jsonl` | 一键导出标准 Harbor 任务目录（支持 `--randomize-workspace`）或 DPO JSONL |
 | `repoforge snapshot <本地仓>` | 把任意本地 Git 翻车现场 + 修复 diff 封装为可回放任务（零 GitHub PR 依赖） |
-| `repoforge verify` | 零网络运行 5 重质量门禁（编译、AST 与密钥扫描、12 个 CLI 冒烟、配置校验、80+ 项测试） |
+| `repoforge verify` | 零网络运行 **6 重质量门禁**（编译、AST 与密钥扫描、12 CLI 冒烟、4 档位与 `rules_registry`、85 项测试、**29/29 形式不变量证明**） |
 
 ---
 

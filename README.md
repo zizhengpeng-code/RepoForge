@@ -33,7 +33,8 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 | Capability | Typical Manual / Naive Setup | RepoForge |
 | :--- | :--- | :--- |
 | **Repo → Docker Environment** | Hand-written Dockerfiles, `dev` dependency conflicts | Zero-pollution `minimal` base + auto `test`-group deps + external `uv` / Wheelhouse cache |
-| **Test Selection Speed** | 34–100 AST mutants (~60–180s / task) | **`BranchCov-Reset`** C-tracer single pass (**~9s**, 3× diff-arc weight, zero mutants) |
+| **Test Selection & Eval Speed** | 34–100 cold Docker containers (~60–180s / task) | **`int`-bitmask + CELF `selector.py` (32×)** + **`WarmDockerPool` parallel `os.fork()` (20×–52×, auto cold fallback)** + zero-mutant `BranchCov-Reset` |
+| **Formal Guarantees & Rules** | Scattered magic constants, silent drift | Single declarative **`rules_registry.py`** + Gate 6 **`formal_verify.py` (29/29 invariants proved via exhaustive/Z3 checks)** |
 | **Private / No-Issue Repos** | Fails when GitHub Issues are missing | Optional `commit_issue_fallback` plugin with strict de-identification & provenance tags |
 | **Agent Sandboxing** | Full network access or hardwired to one CLI | `--network none --cap-drop ALL` + local dual-protocol proxy + **92% prompt cache** built-in agent |
 | **Reward-Hacking Defense** | Static tests stay broken forever | **Stage 4 Mill (`Author ↔ Solver ↔ Reviewer`)** + Mechanical Gate (`traps/` & `alternatives/`) auto-prunes brittle tests & catches escapes (**0% → 100%** live on `poetry #7088`) |
@@ -90,7 +91,7 @@ repoforge snapshot /path/to/local/repo --base-ref HEAD \
   --export-harbor ./harbor_tasks
 ```
 
-> **No Docker right now?** Run `repoforge verify` to execute the full 5-gate zero-network test suite (80+ unit & cross-stage integration tests) in seconds.
+> **No Docker right now?** Run `repoforge verify` to execute the full **6-gate** zero-network test suite (**85 unit/integration tests + 29/29 formal invariant proofs**) in ~2.6s on Linux (~7s on Windows).
 
 ---
 
@@ -268,7 +269,7 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 | `repoforge review --task-dir <dir>` | Run Context-Isolated Reviewer Mill + optional `--run-mechanical-gate` (`clean / usable / disputed / unsolvable`) |
 | `repoforge export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` (supports `--randomize-workspace`) or TRL/verl DPO JSONL |
 | `repoforge snapshot <local_repo>` | Package any local Git failure snapshot + fix diff into a replayable task (zero GitHub PR needed) |
-| `repoforge verify` | Run the 5-gate zero-network self-test suite (compile, AST & secret hygiene, 12 CLI smoke, configs, 80+ tests) |
+| `repoforge verify` | Run the **6-gate** zero-network self-test suite (compile, AST & secret hygiene, 12 CLI smoke, 4 profiles + `rules_registry`, 85 tests, **29/29 formal invariant proofs**) |
 
 ---
 

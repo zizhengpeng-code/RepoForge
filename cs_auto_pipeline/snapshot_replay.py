@@ -164,7 +164,7 @@ def capture_workspace_snapshot(
         files_sha["reproduce_issue.py"] = sha256_file(repro_path)
 
     manifest = validate_task_manifest({
-        "task_id": eff_task_id, "version": "2.2.2-snapshot", "created_at": utc_now(),
+        "task_id": eff_task_id, "version": "3.0.0-snapshot", "created_at": utc_now(),
         "runner_image": runner_image, "source_repository": str(repo_dir), "commit_sha": fix_sha,
         "baseline_commit": base_sha, "pythonpath_rel": exec_spec.get("pythonpath_rel", ["."]),
         "protected_rel": list(PROTECTED_PATH_PREFIXES), "bucket": bucket, "issue_source": "workspace_snapshot",

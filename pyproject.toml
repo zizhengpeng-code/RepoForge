@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "repoforge"
-version = "2.2.2"
+version = "3.0.0"
 description = "Turn any Python repository into verified Docker coding tasks, blind test verifiers, and RLVR/DPO training data."
 readme = "README.md"
 license = { text = "MIT" }
