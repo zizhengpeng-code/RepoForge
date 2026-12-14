@@ -220,7 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_sub(sub, "profiles", "List built-in profiles and all 4 external plugin slots", [("--json", {"action": "store_true", "help": "Output profiles and plugin catalog as JSON"})])
     _add_sub(sub, "mine", "Mine & package verified Docker tasks + blind tests from Python repos", [
         ("repos", {"nargs": "+", "help": "GitHub slugs (owner/repo), Git URLs, or local git repo paths"}), ("--run-id", {"default": None, "help": "Run folder name under cs_auto_pipeline/runs/"}),
-        ("--profile", {"default": "general_tiered", "help": "Profile: general_tiered | data_factory_tiered | code_sense"}), ("--bucket-mode", {"default": None, "choices": ["tiered_archive", "strict_reject"], "help": "Override profile bucket mode"}),
+        ("--profile", {"default": "general_tiered", "help": "Profile: general_tiered | data_factory_tiered | code_sense | code_sense_k24 | path/to/custom.json"}), ("--bucket-mode", {"default": None, "choices": ["tiered_archive", "strict_reject"], "help": "Override profile bucket mode"}),
         ("--base-env-profile", {"default": None, "choices": ["minimal", "web_async", "scientific", "legacy_21"], "help": "Override profile base env profile"}), ("--max-tasks", {"type": int, "default": 4, "help": "Max candidates to package in Stage 2"}),
         ("--workers", {"type": int, "default": 2, "help": "Concurrent Stage 2 worker threads"}), ("--depth", {"type": int, "default": 150, "help": "Git shallow clone depth"}),
         ("--allow-reused-repos", {"action": argparse.BooleanOptionalAction, "default": True, "help": "Allow re-mining repos while skipping already-frozen SHAs"}), ("--skip-eval", {"action": "store_true", "help": "Stop after Stage 2 task freeze & bucketing"}),

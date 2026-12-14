@@ -236,7 +236,10 @@ Strictly de-identified (zero file paths, zero code identifiers, zero diff leaks 
 | :--- | :--- | :--- | :--- | :---: |
 | **`general_tiered`** *(default)* | Everyday multi-repo mining + benchmark & RLVR data | `branchcov_reset_k16` (zero-mutant) | Tiered buckets + 1+1 model screen | Enabled (`commit_issue_fallback`) |
 | **`data_factory_tiered`** | High-throughput RLVR / GRPO task & verifier factory | `branchcov_reset_k8` (fast) | Skip Stage 3 model screen, direct tiered export | Enabled (`commit_issue_fallback`) |
-| **`code_sense`** | Strict leaderboard benchmark (independent GitHub Issues only) | `cs_k16_per_trap_cap` (Patch-AST v3) | Strict reject + strong/weak contrast | Disabled by default |
+| **`code_sense`** | Strict leaderboard benchmark (independent GitHub Issues only, `K=16`) | `cs_k16_per_trap_cap` (Patch-AST v3) | Strict reject + strong/weak contrast | Disabled by default |
+| **`code_sense_k24`** | High-density `K=24` benchmark w/ per-module quota + lazy-fix hard gate (`<=50%`) | `cs_k16_per_trap_cap` (`K=24`, auto-scaled pool) | Strict reject + `qwen < 60%` + strong/weak contrast | Disabled by default |
+
+> **Tuning Knobs (Equalizer Design)**: Copy any JSON in `cs_auto_pipeline/profiles/` and tune `k` (`8`/`16`/`24`/`32`, candidate pool auto-scales), `per_module_blind_quota`, `surface_lazy_hard_gate`, `qwen_max_pass_rate`, `--mining-mode cluster`, `--coevolution-rounds`, and `REPOFORGE_DOCKER_ISOLATION=warm-fork|cold`. See [docs/profiles_and_plugins.md](docs/profiles_and_plugins.md#4-tuning-knobs-equalizer-design--recipe-playbook) for the full 6-axis knob matrix and recipes.
 
 ---
 

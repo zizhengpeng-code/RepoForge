@@ -803,15 +803,46 @@ def _pack_phase(cand: dict, task_id: str, task_dir: Path, state_file: Path, run_
     return rec, True, ws_repo, sol_dir, instr_md, repro_py, parsed, sf_reverts, vreqs
 
 
-def _synth_blind_groups(cand: dict, local_repo: Path, ws_repo: Path, base_sha: str, repro_py: str, cache_dir: Path, vfunc_ctx: Any, vreg_ctx: Any, blobs_ctx: dict[str, str], vreqs: list[dict], opts: dict[str, Any], qwen_key: str | None) -> dict[str, str]:
+def resolve_blind_pool_sizing(params: dict[str, Any] | None = None, *, is_cluster: bool = False) -> dict[str, int]:
+    """Scale Stage 2 blind test candidate pool & selection limits cleanly with profile `k` (exact identity at k=16)."""
+    p = params or {}
+    k = max(1, int(p.get("k", DEFAULT_BLIND_UT_K)))
+    return {
+        "k": k,
+        "single": max(2, int(p.get("synth_single_n", max(26 if is_cluster else 24, int(round(k * 1.5)))))),
+        "pair": max(2, int(p.get("synth_pair_n", max(18, int(round(k * 1.125)))))),
+        "reg": max(2, int(p.get("synth_reg_n", max(10, int(round(k * 0.625)))))),
+        "func_limit": max(4, int(p.get("func_pool_limit", max(24, int(round(k * 1.5)))))),
+        "reg_limit": max(2, int(p.get("reg_pool_limit", max(10, int(round(k * 0.625)))))),
+    }
+
+
+def build_per_module_quota_hint(group: str, pub_paths: list[str] | None, target_n: int, *, enabled: bool) -> str:
+    """Strictly blind per-module quota directive using only `public_context_paths` (zero golden leakage)."""
+    if not enabled or group not in ("single", "pair") or not pub_paths:
+        return ""
+    mods = list(dict.fromkeys(str(p).strip() for p in pub_paths if str(p).strip().endswith(".py") and not is_test_path(str(p))))
+    if len(mods) < 2:
+        return ""
+    cap = max(2, int(round(target_n * 0.35)))
+    listed = ", ".join(mods[:8])
+    if group == "single":
+        return f"\nPER-MODULE QUOTA (ANTI-CLUSTERING): Distribute the {target_n} tests across ALL relevant baseline source modules ({listed}). Cap tests targeting only the reproducer entry path at <= {cap}; allocate remaining slots to sibling/downstream modules in the supplied baseline context."
+    return f"\nCROSS-MODULE QUOTA: Combine interactions spanning at least 2 distinct baseline source modules from ({listed}) per workflow test rather than repeating single-entry checks."
+
+
+def _synth_blind_groups(cand: dict, local_repo: Path, ws_repo: Path, base_sha: str, repro_py: str, cache_dir: Path, vfunc_ctx: Any, vreg_ctx: Any, blobs_ctx: dict[str, str], vreqs: list[dict], opts: dict[str, Any], qwen_key: str | None, *, prof_params: dict[str, Any] | None = None, pub_paths: list[str] | None = None) -> dict[str, str]:
     pfunc, preg = json.dumps(dict(issue=vfunc_ctx, baseline=blobs_ctx), ensure_ascii=False), json.dumps(dict(issue=vreg_ctx, baseline=blobs_ctx), ensure_ascii=False)
     pp_rel = normalize_pythonpath_rel(detect_repo_execution_spec(ws_repo)["pythonpath_rel"])
+    sizing = resolve_blind_pool_sizing(prof_params, is_cluster=bool(cand.get("is_cluster")))
+    use_mod_quota = bool((prof_params or {}).get("per_module_blind_quota", False))
 
     def _gen(g: str) -> tuple[str, str]:
         dst = cache_dir / f"raw_{g}.py"
         if dst.exists() and dst.stat().st_size > 200 and len(parse_group(dst.read_text(encoding="utf-8"), g, {})) >= 2:
             return g, "cached"
-        prompt = STRICT_POLICY[g].format(n={"single": 26 if cand.get("is_cluster") else 24, "pair": 18, "reg": 10}.get(g, COMPUT_COUNTS[g]))
+        target_n = sizing.get(g, COMPUT_COUNTS[g])
+        prompt = STRICT_POLICY[g].format(n=target_n) + build_per_module_quota_hint(g, pub_paths, target_n, enabled=use_mod_quota)
         if g == "single" and vreqs:
             prompt += f"\nMULTI-ISSUE COVERAGE REQUIREMENT: `issue.independent_issue_requirements` lists ALL de-identified independent end-user bug reports ({len(vreqs)} total) fixed together in this subsystem. Cover EVERY distinct requirement entry where the supplied baseline exhibits an unfixed defect (focus on the exact failing edge cases in the baseline code; if some naive sub-cases of an entry already pass on baseline, target the remaining failing edge cases of that entry and allocate the remaining test slots across all failing requirement entries). NEVER focus only on the single symptom shown in reproduce_script, and ALWAYS output runnable `def test_*()` functions (never refuse with comments only)."
         elif g == "pair" and vreqs:
@@ -886,9 +917,10 @@ def package_one_candidate(cand: dict, idx: int, run_dir: Path, astra_key: str, q
     rec["n_verifier_issue_requirements"] = len(vreqs)
     vfunc_ctx, vreg_ctx = build_split_verifier_contexts(pub_ctx, vreqs)
 
+    sizing = resolve_blind_pool_sizing(prof.params, is_cluster=bool(cand.get("is_cluster")))
     if phase in ("all", "synth"):
         try:
-            rec["synth_status"] = _synth_blind_groups(cand, local_repo, ws_repo, base_sha, repro_py, cache_dir, vfunc_ctx, vreg_ctx, blobs_ctx, vreqs, opts, qwen_key)
+            rec["synth_status"] = _synth_blind_groups(cand, local_repo, ws_repo, base_sha, repro_py, cache_dir, vfunc_ctx, vreg_ctx, blobs_ctx, vreqs, opts, qwen_key, prof_params=prof.params, pub_paths=pub_paths)
         except Exception as exc:
             rec["reject_reason"], rec["elapsed_sec"] = f"stage2_synth_failed:{type(exc).__name__}:{str(exc)[:200]}", round(time.time() - t0, 2); return rec
         if phase == "synth": rec["status"], rec["elapsed_sec"] = "SYNTH_OK", round(time.time() - t0, 2); write_json(state_file, rec); return rec
@@ -902,7 +934,7 @@ def package_one_candidate(cand: dict, idx: int, run_dir: Path, astra_key: str, q
             matched_suite, audit_data = comput_out / "structured_comp_matched.py", json.loads((comput_out / "audit.json").read_text(encoding="utf-8"))
         else:
             if comput_out.exists(): shutil.rmtree(comput_out)
-            matched_suite, audit_data = run_fast_blind_comput(runtime, local_repo, base_sha, cand["golden_patch"], cache_dir, comput_out, k=int(prof.params.get("k", DEFAULT_BLIND_UT_K)), func_limit=24, reg_limit=10, min_pair=int(prof.params.get("min_pair", 3)), alpha=float(prof.params.get("alpha", REG_QUOTA_ALPHA)), extra_func_mutants=extra_mut or None, blind_repair_ctx={"public": vfunc_ctx, "blobs": blobs_ctx, "opts": opts}, profile=prof)
+            matched_suite, audit_data = run_fast_blind_comput(runtime, local_repo, base_sha, cand["golden_patch"], cache_dir, comput_out, k=sizing["k"], func_limit=sizing["func_limit"], reg_limit=sizing["reg_limit"], min_pair=int(prof.params.get("min_pair", 3)), alpha=float(prof.params.get("alpha", REG_QUOTA_ALPHA)), extra_func_mutants=extra_mut or None, blind_repair_ctx={"public": vfunc_ctx, "blobs": blobs_ctx, "opts": opts}, profile=prof)
     except Exception as exc:
         rec["reject_reason"], rec["elapsed_sec"] = f"stage2_comput_failed:{type(exc).__name__}:{str(exc)[:200]}", round(time.time() - t0, 2); return rec
     if not matched_suite.exists(): rec["reject_reason"], rec["elapsed_sec"] = "stage2_comput_missing_suite", round(time.time() - t0, 2); return rec

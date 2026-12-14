@@ -173,12 +173,12 @@ def gate_profiles_and_configs() -> tuple[bool, str]:
     cfg_files = sorted((PIPELINE_DIR / "profiles").glob("*.json")) + [PIPELINE_DIR / "runtime.example.json"]
     for jf in cfg_files:
         json.loads(jf.read_text(encoding="utf-8"))
-    profs = {p: load_profile(p) for p in ("code_sense", "general_tiered", "data_factory_tiered")}
+    profs = {p: load_profile(p) for p in ("code_sense", "code_sense_k24", "general_tiered", "data_factory_tiered")}
     for k in ("stage1a_min_func_files", "stage1a_min_func_hunks", "stage1a_min_effective_churn", "stage1a_min_src_churn", "stage1a_min_test_churn"):
         df_v, gen_v = profs["data_factory_tiered"].params.get(k), profs["general_tiered"].params.get(k)
         if df_v is None or (gen_v is not None and df_v > gen_v):
             return False, f"profile strictness inversion on {k}: data_factory_tiered={df_v} > general_tiered={gen_v}"
-    return True, f"validated {len(cfg_files)} JSON configs, 3 profiles & rules_registry ({len(rules_registry.RULES_MANIFEST)} entries)"
+    return True, f"validated {len(cfg_files)} JSON configs, {len(profs)} profiles & rules_registry ({len(rules_registry.RULES_MANIFEST)} entries)"
 
 
 def gate_unit_and_integration_tests() -> tuple[bool, str]:

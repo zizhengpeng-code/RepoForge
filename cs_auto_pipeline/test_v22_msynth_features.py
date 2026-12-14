@@ -943,6 +943,40 @@ class RepoForgeV22Tests(unittest.TestCase):
             self.assertGreater(len(patches), 0)
             self.assertTrue(any(m["channel"] == "func" for m in meta.values()))
 
+    def test_tuning_knobs_k_scaling_per_module_quota_and_k24_profile(self):
+        import stage2_package_and_calibrate
+        from experience_plugins import load_profile
+
+        # 1. Built-in code_sense_k24 profile loads with strict high-density defaults
+        p24 = load_profile("code_sense_k24")
+        self.assertEqual(p24.params["k"], 24)
+        self.assertTrue(p24.params["per_module_blind_quota"])
+        self.assertTrue(p24.params["surface_lazy_probe_enabled"])
+        self.assertTrue(p24.params["surface_lazy_hard_gate"])
+        self.assertEqual(p24.params["qwen_max_pass_rate"], 0.60)
+        self.assertEqual(p24.params["bucket_mode"], "strict_reject")
+
+        # 2. Candidate pool sizing preserves exact k=16 identity & auto-scales for k=24 / k=32 + explicit overrides
+        s16 = stage2_package_and_calibrate.resolve_blind_pool_sizing({"k": 16})
+        self.assertEqual((s16["single"], s16["pair"], s16["reg"], s16["func_limit"], s16["reg_limit"]), (24, 18, 10, 24, 10))
+        s24 = stage2_package_and_calibrate.resolve_blind_pool_sizing({"k": 24})
+        self.assertEqual((s24["single"], s24["pair"], s24["reg"], s24["func_limit"], s24["reg_limit"]), (36, 27, 15, 36, 15))
+        s32 = stage2_package_and_calibrate.resolve_blind_pool_sizing({"k": 32})
+        self.assertEqual((s32["single"], s32["pair"], s32["reg"], s32["func_limit"], s32["reg_limit"]), (48, 36, 20, 48, 20))
+        s_ovr = stage2_package_and_calibrate.resolve_blind_pool_sizing({"k": 24, "synth_single_n": 40, "func_pool_limit": 42})
+        self.assertEqual((s_ovr["single"], s_ovr["func_limit"]), (40, 42))
+
+        # 3. Per-module quota hint activates only when enabled with >=2 non-test modules
+        mods = ["src/pkg/entry.py", "src/pkg/repo.py", "tests/test_existing.py"]
+        self.assertEqual(stage2_package_and_calibrate.build_per_module_quota_hint("single", mods, 36, enabled=False), "")
+        self.assertEqual(stage2_package_and_calibrate.build_per_module_quota_hint("reg", mods, 15, enabled=True), "")
+        h_single = stage2_package_and_calibrate.build_per_module_quota_hint("single", mods, 36, enabled=True)
+        self.assertIn("src/pkg/entry.py", h_single)
+        self.assertIn("src/pkg/repo.py", h_single)
+        self.assertNotIn("tests/test_existing.py", h_single)
+        h_pair = stage2_package_and_calibrate.build_per_module_quota_hint("pair", mods, 27, enabled=True)
+        self.assertIn("at least 2 distinct baseline source modules", h_pair)
+
 
 if __name__ == "__main__":
     unittest.main()

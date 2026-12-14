@@ -217,13 +217,16 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 
 ---
 
-## 三套开箱即用档位
+## 四套开箱即用档位（与自由调参旋钮）
 
 | 档位名称 | 适用场景 | 选测引擎 | 评测与分桶策略 | 无 Issue 仓支持 |
 | :--- | :--- | :--- | :--- | :---: |
 | **`general_tiered`** *（默认推荐）* | 跨仓日常批量挖题、基准建设与训练数据兼顾 | `branchcov_reset_k16`（零变异） | 难度分级分桶 + 强弱初筛 | 开启 |
 | **`data_factory_tiered`** | 高吞吐 RLVR / GRPO 训练任务与验证器工厂 | `branchcov_reset_k8`（极速） | 跳过 Stage 3 模型筛，直接分桶落库 | 开启 |
-| **`code_sense`** | 严格顶榜基准（只采独立 GitHub Issue） | `cs_k16_per_trap_cap`（Patch-AST v3） | 严格淘汰 + 强弱差值校验 | 默认关闭 |
+| **`code_sense`** | 严格顶榜基准（只采独立 GitHub Issue，`K=16`） | `cs_k16_per_trap_cap`（Patch-AST v3） | 严格淘汰 + 强弱差值校验 | 默认关闭 |
+| **`code_sense_k24`** | 高密度 `K=24` 硬核基准（子模块配额 + 偷懒修复硬拦截 `≤50%`） | `cs_k16_per_trap_cap`（`K=24` 候选池自动联动） | 严格淘汰 + `qwen < 60%` + 强弱差值校验 | 默认关闭 |
+
+> **自由旋钮设计（均衡器模式）**：复制 `cs_auto_pipeline/profiles/*.json` 为自定义 JSON 即可按需调节 **6 组核心旋钮**——题源深度与 `--mining-mode cluster` 复合大题、UT 密度 `k`（候选池自动随 `k` 缩放）与 `per_module_blind_quota` 反扎堆、`surface_lazy_hard_gate` 偷懒修复拦截、`qwen_max_pass_rate` 强弱区分度、Stage 4 `--coevolution-rounds` 共演化，以及 `REPOFORGE_DOCKER_ISOLATION=warm-fork|cold` 与 `REPOFORGE_MIN_PY_FILES`。完整旋钮对照表与 4 套配方见 [docs/profiles_and_plugins.md](docs/profiles_and_plugins.md#4-tuning-knobs-equalizer-design--recipe-playbook)。
 
 ---
 

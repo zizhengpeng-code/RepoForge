@@ -14,7 +14,8 @@ Profiles live in `cs_auto_pipeline/profiles/*.json`. Pick one with `--profile <n
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | `general_tiered` *(default)* | `branchcov_reset_k16` | `tiered_1plus1` | `tiered_archive` | Yes | Multi-repo benchmark + RLVR dataset generation |
 | `data_factory_tiered` | `branchcov_reset_k8` | `rlvr_skip_screen` | `tiered_archive` | Yes | High-throughput deterministic RLVR / GRPO data factory |
-| `code_sense` | `cs_k16_per_trap_cap` | `cheap_first_1plus1` | `strict_reject` | No | Strict contamination-free leaderboard benchmark |
+| `code_sense` | `cs_k16_per_trap_cap` | `cheap_first_1plus1` | `strict_reject` | No | Strict contamination-free leaderboard benchmark (`K=16`) |
+| `code_sense_k24` | `cs_k16_per_trap_cap` | `cheap_first_1plus1` | `strict_reject` | No | High-density `K=24` leaderboard benchmark w/ per-module quota + lazy-fix hard gate (`<=50%`) + `qwen < 60%` |
 
 ---
 
@@ -62,3 +63,45 @@ repoforge mine owner/repo \
 2. **Coding Agent Driver**: Set `REPOFORGE_AGENT_DRIVER` (`auto` | `builtin_python` | `claude_cli` | `codex_cli` | `custom_cmd`). For `custom_cmd`, set `CS_AGENT_CMD_JSON` to a JSON list of argv strings with `{model}`, `{max_turns}`, and `{instruction}` placeholders (for example: `["my-agent", "--model", "{model}", "--max-turns", "{max_turns}", "--prompt", "{instruction}"]`).
 3. **External Dependency Caches**: Point `REPOFORGE_WHEELHOUSE_DIR` to a local wheel directory and `REPOFORGE_UV_CACHE_DIR` to a host `uv` cache folder to accelerate Stage 1B builds with BuildKit cache mounts.
 4. **Blind Experience Bank**: Pass `--experience-bank path/to/experience_bank.jsonl` to `repoforge eval` (or `repoforge mine`) to inject de-identified cross-task checklists into Stage 3 solvers without leaking test-set oracles.
+
+---
+
+## 4. Tuning Knobs (Equalizer Design) & Recipe Playbook
+
+RepoForge is designed as a **tunable equalizer**: copy any JSON in `cs_auto_pipeline/profiles/` to `my_profile.json`, adjust the knobs below, and pass `--profile ./my_profile.json`. Every essential default and invariant lives in `cs_auto_pipeline/rules_registry.py` and is formally verified by Gate 6 (`cs_auto_pipeline/formal_verify.py`).
+
+### Knob Matrix (6 Control Axes)
+
+| Control Axis | Key Knobs (`profile.params` / CLI / Env) | Effect & Recommended Range |
+| :--- | :--- | :--- |
+| **1. Task Depth & Multi-PR Composition** | CLI `--mining-mode deep_single \| cluster \| hybrid`, `--cluster-size 2 \| 3`; Profile `stage1a_min_func_files`, `stage1a_min_func_hunks`, `min_distinct_basenames`, `stage1_min_unique_sigs`, `allow_commit_issue_fallback` | Controls whether mined tasks are high-yield single PRs (`min_func_files=2`) or hardcore multi-module / multi-PR composite traps (`min_distinct_basenames=3`, `allow_commit_issue_fallback=false`, or `--mining-mode cluster`). |
+| **2. Blind UT Density & Anti-Clustering** | `k` (`8`/`16`/`24`/`32`), `alpha` (`0.15`), `min_pair` (`3`–`5`), `per_trap_cap` (`3`–`4`), `strict_per_trap_cap`, `per_module_blind_quota` (`true`/`false`), optional `synth_single_n` / `synth_pair_n` / `synth_reg_n` / `func_pool_limit` / `reg_pool_limit` | Automatically scales blind candidate generation & pool limits with `k` (`1.5× / 1.125× / 0.625×` at `k>=16`). Enable `per_module_blind_quota: true` + `trap_diversity_hard_gate: true` (`min_distinct_trap_sigs: 3–4`, `max_single_trap_sig_ratio: 0.40–0.50`) so tests spread across downstream modules instead of clustering on the reproducer entry file. |
+| **3. Lazy-Fix Anti-Cheat Gate** | `surface_lazy_probe_enabled`, `surface_lazy_hard_gate`, `surface_lazy_max_ut_pass_rate` (`0.50`) | Runs a cheap Flash model to synthesize a minimal surface-only fix before freezing; rejects suites where a lazy patch passes `> 50%` of blind UTs (prevents partial-fix 90% score inflation). |
+| **4. Strong/Weak Discrimination & Bucketing** | `qwen_max_pass_rate` (`0.60`–`0.80`), `min_strong_weak_gap` (`0.15`), `astra_one_shot_max_turns` (`18`), `max_turns` (`55`), `bucket_mode` (`strict_reject` vs `tiered_archive`) | Tightening `qwen_max_pass_rate` (`0.60`) guarantees cheap partial fixes cannot short-circuit strong-model screening; `strict_reject` keeps only elite tasks while `tiered_archive` preserves medium/RLVR buckets cleanly. |
+| **5. Co-Evolution & Adversarial Review** | CLI `--coevolution-rounds 1..3 --coevolution-auto-augment --coevolution-apply-to-task`, `--enable-plugin reviewer_mill`, `--enable-plugin behavioral_penalty_filter`, `--failure-cards <path>` | Turns real solver failures into `traps/`, synthesizes gap tests within budget `|S| <= k` with rollback guard, filters degenerate trajectories, and feeds failure cards back into Stage 1A. |
+| **6. Execution Speed & Repo Eligibility** | Env `REPOFORGE_DOCKER_ISOLATION=warm-fork \| cold`, `REPOFORGE_MIN_PY_FILES=20` | `warm-fork` accelerates multi-patch Stage 2/4 evaluation (`20×–52×`) with automatic cold-container fallback on unexpected failures; `REPOFORGE_MIN_PY_FILES` lets small focused repos like `pallets/click` pass Stage 0. |
+
+### 4 Ready-to-Use Recipes
+
+1. **High-Throughput RLVR Data Factory** *(maximum yield, 0 Stage 3 LLM cost)*:
+   ```bash
+   repoforge mine pallets/click tiangolo/fastapi --profile data_factory_tiered --workers 2
+   ```
+2. **Everyday Multi-Repo Benchmark + Co-Evolution** *(balanced yield + DPO hard negatives)*:
+   ```bash
+   repoforge mine python-poetry/poetry robotframework/robotframework \
+     --profile general_tiered --coevolution-rounds 1 --coevolution-auto-augment --coevolution-apply-to-task \
+     --enable-plugin reviewer_mill --enable-plugin behavioral_penalty_filter
+   ```
+3. **Hardcore CodeSense `K=24` Leaderboard Benchmark** *(24 high-density UTs, lazy-fix hard gate `<=50%`, `qwen < 60%`)*:
+   ```bash
+   repoforge mine python-poetry/poetry tiangolo/fastapi \
+     --profile code_sense_k24 --coevolution-rounds 2 --coevolution-auto-augment --coevolution-apply-to-task \
+     --enable-plugin reviewer_mill --enable-plugin behavioral_penalty_filter
+   ```
+4. **Composite Multi-PR Boss Tasks (`cluster` mode)** *(2–3 orthogonal real PRs fused into one deep multi-trap task)*:
+   ```bash
+   repoforge mine python-poetry/poetry \
+     --profile code_sense_k24 --mining-mode cluster --cluster-size 2 \
+     --coevolution-rounds 2 --coevolution-auto-augment --coevolution-apply-to-task
+   ```
