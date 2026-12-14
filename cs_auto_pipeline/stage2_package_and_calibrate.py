@@ -887,7 +887,10 @@ def package_one_candidate(cand: dict, idx: int, run_dir: Path, astra_key: str, q
     vfunc_ctx, vreg_ctx = build_split_verifier_contexts(pub_ctx, vreqs)
 
     if phase in ("all", "synth"):
-        rec["synth_status"] = _synth_blind_groups(cand, local_repo, ws_repo, base_sha, repro_py, cache_dir, vfunc_ctx, vreg_ctx, blobs_ctx, vreqs, opts, qwen_key)
+        try:
+            rec["synth_status"] = _synth_blind_groups(cand, local_repo, ws_repo, base_sha, repro_py, cache_dir, vfunc_ctx, vreg_ctx, blobs_ctx, vreqs, opts, qwen_key)
+        except Exception as exc:
+            rec["reject_reason"], rec["elapsed_sec"] = f"stage2_synth_failed:{type(exc).__name__}:{str(exc)[:200]}", round(time.time() - t0, 2); return rec
         if phase == "synth": rec["status"], rec["elapsed_sec"] = "SYNTH_OK", round(time.time() - t0, 2); write_json(state_file, rec); return rec
 
     rec["status"] = "REJECT"; exec_spec = detect_repo_execution_spec(ws_repo)
@@ -1015,7 +1018,10 @@ def run_stage2(run_dir: Path, max_tasks: int = 3, phase: str = "all", only_idx: 
 
     def _one(item: tuple[int, dict]) -> tuple[int, dict]:
         idx, c = item; print(f"[STAGE2/{phase}] ({idx}/{len(chosen)}) {c['candidate_id']} ({c['repo']}): {c['subject'][:65]}", flush=True)
-        r = package_one_candidate(c, idx, run_dir, astra_key, qwen_key=qwen_key, phase=phase, min_files_caught=min_files_caught, profile=prof)
+        try:
+            r = package_one_candidate(c, idx, run_dir, astra_key, qwen_key=qwen_key, phase=phase, min_files_caught=min_files_caught, profile=prof)
+        except Exception as exc:
+            r = {"task_id": f"CS-ERR-{idx:02d}", "candidate_id": c.get("candidate_id"), "repo": c.get("repo"), "status": "REJECT", "reject_reason": f"stage2_unhandled_error:{type(exc).__name__}:{str(exc)[:200]}", "elapsed_sec": 0.0}
         print(f"  -> {r['status']} [bucket={r.get('bucket') or '-'}] | uts={r.get('n_blind_uts', 0)} (pair={r.get('n_pair_uts', 0)}, reg={r.get('n_reg_uts', 0)}) | files={len(r.get('multi_file_caught_by_blind_ut', []))} hunks={len(r.get('hunks_caught_by_blind_ut', []))}/{r.get('hunks_total', 0)} | surf={r.get('surface_partial_caught')} | {r.get('reject_reason') or r['status']} ({r.get('elapsed_sec', 0)}s)", flush=True)
         return idx, r
 

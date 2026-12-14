@@ -187,7 +187,7 @@ def call_llm(
     temperature: float = 0.2,
     max_tokens: int = 8192,
     timeout: int = 180,
-    retries: int = 2,
+    retries: int = 4,
     **_extra: Any,
 ) -> str:
     txt, _, _ = call_llm_unified(
