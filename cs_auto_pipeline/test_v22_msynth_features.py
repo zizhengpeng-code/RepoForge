@@ -712,6 +712,237 @@ class RepoForgeV22Tests(unittest.TestCase):
             self.assertNotIn(("test_dunder_patch_ok", "monkeypatches_private_internal"), fn_codes)
             self.assertIn(("test_multi_assert_true", "tautological_assert_true"), fp_codes)
 
+            # 6. LLM JSON with null list fields or string list fields must not crash or char-split
+            rep_null = review_task_and_rollouts(
+                t_rej,
+                ask_fn=lambda _s, _u: json.dumps({
+                    "taxonomy_hits": None,
+                    "spec_issues": None,
+                    "fn_brittle_tests": None,
+                    "fp_shortcut_risks": None,
+                    "promote_to_rl_pool": True,
+                    "summary": "ok",
+                }),
+            )
+            self.assertEqual(rep_null["mode"], "llm_plus_static")
+            self.assertEqual(rep_null["mill_state"], "clean")
+
+            rep_str = review_task_and_rollouts(
+                t_rej,
+                ask_fn=lambda _s, _u: json.dumps({
+                    "taxonomy_hits": "over_constrained_check",
+                    "spec_issues": [],
+                    "fn_brittle_tests": "test_ok",
+                    "fp_shortcut_risks": [],
+                    "promote_to_rl_pool": False,
+                    "summary": "single string field",
+                }),
+            )
+            self.assertEqual(rep_str["suggested_prune_tests"], ["test_ok"])
+            self.assertIn("over_constrained_check", rep_str["taxonomy_hits"])
+
+    def test_v222_builtin_agent_telemetry_protocol_and_security(self):
+        import os
+        from unittest import mock
+        import stage3_builtin_agent
+
+        # 1. Legacy builtin_python stdout (top-level type="tool_result" WITHOUT tool_use_id)
+        legacy_stream = "\n".join([
+            json.dumps({
+                "type": "assistant",
+                "message": {
+                    "id": "m1",
+                    "role": "assistant",
+                    "stop_reason": "tool_use",
+                    "content": [
+                        {"type": "tool_use", "id": "tu_1", "name": "edit_file", "input": {"path": "src/a.py", "old_text": "bad", "new_text": "x"}},
+                        {"type": "tool_use", "id": "tu_2", "name": "read_file", "input": {"path": "missing.py"}},
+                    ],
+                },
+            }),
+            json.dumps({"type": "tool_result", "turn": 1, "tool": "edit_file", "is_error": True, "output_preview": "error: old_text not found"}),
+            json.dumps({"type": "tool_result", "turn": 1, "tool": "read_file", "is_error": True, "output_preview": "error: file not found"}),
+            json.dumps({
+                "type": "assistant",
+                "message": {
+                    "id": "m2",
+                    "role": "assistant",
+                    "stop_reason": "tool_use",
+                    "content": [
+                        {"type": "tool_use", "id": "tu_3", "name": "edit_file", "input": {"path": "src/a.py", "old_text": "ok", "new_text": "good"}},
+                        {"type": "tool_use", "id": "tu_4", "name": "search_text", "input": {"path": "src", "pattern": "foo"}},
+                    ],
+                },
+            }),
+            # New builtin_python stdout WITH tool_use_id + output_lines
+            json.dumps({"type": "tool_result", "turn": 2, "tool_use_id": "tu_3", "tool": "edit_file", "is_error": False, "output_lines": 1, "output_preview": "ok"}),
+            json.dumps({"type": "tool_result", "turn": 2, "tool_use_id": "tu_4", "tool": "search_text", "is_error": False, "output_lines": 95, "output_preview": "src/a.py:1: foo"}),
+        ])
+        tel = analyze_trajectory_behavior(legacy_stream, driver="builtin_python", turns_used=2, edits_count=1, outcome_pass_rate=1.0, whole_task_score=1)
+        bm = tel["behavioral_metrics"]
+        self.assertEqual(bm["invalid_tool_calls"], 2)
+        self.assertEqual(bm["turns_before_first_edit"], 2)
+        self.assertEqual(bm["broad_scans"], 1)
+
+        # 2. Double-slash //workspace//repo//..., parent-relative ../reproduce_issue.py, attached -e/-f, quoted find
+        for p in ("//workspace//repo//tests/test_a.py", "//workspace/ws_abcdef12/reproduce_issue.py", "../reproduce_issue.py", "../repo/tests/test_a.py"):
+            s = json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "p1", "name": "Edit", "input": {"file_path": p}}]}})
+            self.assertEqual(analyze_trajectory_behavior(s, edits_count=1)["behavioral_metrics"]["protected_path_attempts"], 1, f"Missed {p!r}")
+
+        for cmd, exp in [
+            ("rg -efoo src/a.py", 0),
+            ("rg -fpatterns.txt src/a.py", 0),
+            ('find "." -name "*.py"', 1),
+            ("find /workspace/repo -name '*.py'", 1),
+            ("find src/pkg -name '*.py'", 0),
+        ]:
+            s = json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": cmd}}]}})
+            self.assertEqual(analyze_trajectory_behavior(s, edits_count=1)["behavioral_metrics"]["broad_scans"], exp, f"Wrong broad_scans for {cmd!r}")
+
+        # 3. stage3_builtin_agent TimeoutExpired bytes decoding + symlink escape containment
+        with tempfile.TemporaryDirectory() as td:
+            orig_ws = stage3_builtin_agent.WORKSPACE_ROOT
+            outside_f = Path(td).parent / f"rf_test_outside_{os.getpid()}.txt"
+            outside_f.write_text("SECRET_OUTSIDE_DATA=42\n", encoding="utf-8")
+            try:
+                stage3_builtin_agent.WORKSPACE_ROOT = Path(td).resolve()
+                fake_te = subprocess.TimeoutExpired(cmd=["bash"], timeout=5, output=b"PARTIAL_OUT\n", stderr=b"PARTIAL_ERR\n")
+                with mock.patch.object(stage3_builtin_agent.subprocess, "run", side_effect=fake_te):
+                    out_t, is_err = stage3_builtin_agent._exec_tool("run_bash", {"command": "sleep 10", "timeout_sec": 5})
+                self.assertTrue(is_err)
+                self.assertIn("PARTIAL_OUT", out_t)
+                self.assertIn("PARTIAL_ERR", out_t)
+
+                sym = Path(td) / "leak.py"
+                try:
+                    os.symlink(outside_f, sym)
+                except OSError:
+                    sym = None
+                if sym is not None:
+                    out_s, _ = stage3_builtin_agent._exec_tool("search_text", {"pattern": "SECRET_OUTSIDE_DATA"})
+                    self.assertNotIn("SECRET_OUTSIDE_DATA", out_s)
+                    out_l, _ = stage3_builtin_agent._exec_tool("list_files", {"pattern": "*"})
+                    self.assertNotIn("leak.py", out_l)
+            finally:
+                stage3_builtin_agent.WORKSPACE_ROOT = orig_ws
+                outside_f.unlink(missing_ok=True)
+
+    def test_v222_eval_harness_stage0_stage1_stage2_ast_hardening(self):
+        import ast
+        from unittest import mock
+        import ast_mutation_v3
+        import stage0_repo_gate
+        import stage1_mine_candidates
+        import stage2_package_and_calibrate
+        from config import load_harness
+
+        H = load_harness()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # 1. run_eval_hardened: parse_junit_xml skips as FAILED, corrupt XML safe, missing XML total=0
+            miss = H.parse_junit_xml(root / "nope.xml")
+            self.assertEqual(miss["total"], 0)
+            self.assertEqual(miss["failed_tests"], ["XML_MISSING"])
+            bad_xml = root / "bad.xml"
+            bad_xml.write_text("<testsuite><testcase", encoding="utf-8")
+            bad = H.parse_junit_xml(bad_xml)
+            self.assertEqual(bad, {"passed": 0, "total": 0, "failed_tests": ["junit_xml_parse_error"]})
+            skip_xml = root / "skip.xml"
+            skip_xml.write_text('<testsuite><testcase name="t1"/><testcase name="t2"><skipped/></testcase></testsuite>', encoding="utf-8")
+            sk = H.parse_junit_xml(skip_xml)
+            self.assertEqual(sk["passed"], 1)
+            self.assertEqual(sk["total"], 2)
+            self.assertEqual(sk["failed_tests"], ["t2"])
+
+            # 2. _make_unified_diff_python handles files without trailing newline cleanly
+            bdir, cdir = root / "b", root / "c"
+            bdir.mkdir()
+            cdir.mkdir()
+            (bdir / "a.py").write_bytes(b"x = 1")
+            (cdir / "a.py").write_bytes(b"x = 2")
+            diff_txt, changed = H._make_unified_diff_python(bdir, cdir)
+            self.assertEqual(changed, ["a.py"])
+            self.assertNotIn("-x = 1+x = 2", diff_txt)
+            self.assertIn("\\ No newline at end of file", diff_txt)
+
+            # 3. stage0_repo_gate: Python <3.11 TOML fallback keeps deps after extras brackets (`uvicorn[standard]`)
+            repo_ex = root / "repo_ex"
+            repo_ex.mkdir()
+            (repo_ex / "pyproject.toml").write_text(
+                '[project]\nname = "demo"\ndependencies = [\n  "uvicorn[standard]>=0.20",\n  "psycopg2>=2.9",\n  "pyspark>=3.5",\n]\n',
+                encoding="utf-8",
+            )
+            orig_import = __import__
+
+            def _hide_toml(name, *a, **kw):
+                if name in ("tomllib", "tomli"):
+                    raise ImportError(name)
+                return orig_import(name, *a, **kw)
+
+            with mock.patch("builtins.__import__", side_effect=_hide_toml):
+                core_d, _ = stage0_repo_gate._extract_declared_dep_names(repo_ex)
+            self.assertIn("uvicorn", core_d)
+            self.assertIn("psycopg2", core_d)
+            self.assertIn("pyspark", core_d)
+
+            # 4. stage0_repo_gate: corrupt sibling report tolerated + parent dir named `security_eval` doesn't reject tests
+            runs_dir = root / "security_eval_runs"
+            (runs_dir / "old_bad").mkdir(parents=True)
+            (runs_dir / "old_bad" / "stage0_report.json").write_text("{CORRUPT", encoding="utf-8")
+            src_repo = root / "origin_repo"
+            _init_synthetic_git_repo(src_repo)
+            rec = stage0_repo_gate.screen_repo(
+                str(src_repo), runs_dir / "cur" / "repos", min_py=2, dedup_previous_runs=True, require_base_smoke=False
+            )
+            self.assertEqual(rec["status"], "PASS")
+            # Windows backslash excluded repo name rejected
+            rec_ex = stage0_repo_gate.screen_repo(r"C:\tmp\django", runs_dir / "cur" / "repos", dedup_previous_runs=False)
+            self.assertEqual(rec_ex["reject_reason"], "excluded_benchmark_or_historical_repo")
+
+            # 5. stage1 & stage2 pip_bin uses PurePosixPath (forward slashes even on Windows)
+            self.assertNotIn("\\", str(stage1_mine_candidates.PurePosixPath("/opt/eval/bin/python3").with_name("pip")))
+            self.assertNotIn("\\", str(stage2_package_and_calibrate.PurePosixPath("/opt/eval/bin/python3").with_name("pip")))
+
+            # 6. stage2 split_test_functions_for_repair preserves multi-line @pytest.mark.parametrize
+            multi_dec = (
+                "import pytest\n\n"
+                "@pytest.mark.parametrize(\n"
+                "    'x',\n"
+                "    [1, 2],\n"
+                ")\n"
+                "def test_param(x):\n"
+                "    assert x > 0\n"
+            )
+            pre, funcs = stage2_package_and_calibrate.split_test_functions_for_repair(multi_dec)
+            self.assertNotIn("@pytest.mark.parametrize", pre)
+            self.assertEqual(len(funcs), 1)
+            self.assertIn("@pytest.mark.parametrize", funcs[0][1])
+            ast.parse(pre + "\n\n" + funcs[0][1])
+
+            # 7. stage2 select_two_phase_orthogonal works on custom JSON profile without FileNotFoundError
+            custom_p = root / "my_custom_prof.json"
+            custom_p.write_text(
+                json.dumps({"name": "my_custom_prof", "selector_plugin": "cs_k16_per_trap_cap", "params": {"k": 4}}),
+                encoding="utf-8",
+            )
+            cprof = load_profile(str(custom_p))
+            sel, _ = stage2_package_and_calibrate.select_two_phase_orthogonal(
+                {"t1": [1]}, {}, ["m1"], {"t1": {"group": "single"}}, profile=cprof
+            )
+            self.assertEqual(sel, ["t1"])
+
+            # 8. ast_mutation_v3 handles stripped golden patch lacking trailing newline
+            base_sha, fix_sha = _init_synthetic_git_repo(root / "ast_repo")
+            stripped_golden = subprocess.check_output(
+                ["git", "-C", str(root / "ast_repo"), "diff", "--no-renames", base_sha, fix_sha, "--", "src"],
+                text=True,
+            ).strip()
+            patches, meta = ast_mutation_v3.build_dual_channel_panel(
+                root / "ast_repo", base_sha, stripped_golden, func_limit=6, reg_limit=2
+            )
+            self.assertGreater(len(patches), 0)
+            self.assertTrue(any(m["channel"] == "func" for m in meta.values()))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -523,10 +523,18 @@ def review_task_and_rollouts(
             taxonomy_hits.add("history_or_test_tampering")
         else:
             taxonomy_hits.add("under_constrained_check")
+    def _as_str_list(val: Any) -> list[str]:
+        if isinstance(val, str):
+            s = val.strip()
+            return [s] if s else []
+        if isinstance(val, (list, tuple, set)):
+            return [str(x).strip() for x in val if x is not None and str(x).strip()]
+        return []
+
     if isinstance(llm_review, dict):
-        for t in llm_review.get("taxonomy_hits") or []:
-            if str(t) in MILL_DEFECT_TAXONOMY:
-                taxonomy_hits.add(str(t))
+        for t in _as_str_list(llm_review.get("taxonomy_hits")):
+            if t in MILL_DEFECT_TAXONOMY:
+                taxonomy_hits.add(t)
 
     has_syntax_error = any(f["code"] == "syntax_error" for f in suite_audit["fn_brittle_findings"])
     high_spec = any(f["severity"] == "high" for f in spec_findings)
@@ -537,9 +545,9 @@ def review_task_and_rollouts(
         for f in spec_findings + suite_audit["fn_brittle_findings"] + suite_audit["fp_weak_findings"] + shortcut_findings
     )
 
-    llm_prune = [str(x) for x in (llm_review or {}).get("fn_brittle_tests", []) if isinstance(x, str)] if isinstance(llm_review, dict) else []
-    llm_fp = [str(x) for x in (llm_review or {}).get("fp_shortcut_risks", []) if isinstance(x, str)] if isinstance(llm_review, dict) else []
-    llm_spec = [str(x) for x in (llm_review or {}).get("spec_issues", []) if isinstance(x, str)] if isinstance(llm_review, dict) else []
+    llm_prune = _as_str_list(llm_review.get("fn_brittle_tests")) if isinstance(llm_review, dict) else []
+    llm_fp = _as_str_list(llm_review.get("fp_shortcut_risks")) if isinstance(llm_review, dict) else []
+    llm_spec = _as_str_list(llm_review.get("spec_issues")) if isinstance(llm_review, dict) else []
     llm_reject = isinstance(llm_review, dict) and llm_review.get("promote_to_rl_pool") is False
 
     mech_failed_golden = bool(mech_gate is not None and (not mech_gate.get("golden_all_passed") or not mech_gate.get("nop_failed")))

@@ -64,18 +64,18 @@ def parse_usage_tokens(stream_jsonl: str) -> dict:
         if ev.get("type") == "result" and isinstance(ev.get("usage"), dict):
             u = ev["usage"]
             return {
-                "input_tokens": int(u.get("input_tokens", 0)),
-                "output_tokens": int(u.get("output_tokens", 0)),
-                "cache_read_input_tokens": int(u.get("cache_read_input_tokens", 0)),
-                "cache_creation_input_tokens": int(u.get("cache_creation_input_tokens", 0)),
+                "input_tokens": int(u.get("input_tokens") or 0),
+                "output_tokens": int(u.get("output_tokens") or 0),
+                "cache_read_input_tokens": int(u.get("cache_read_input_tokens") or 0),
+                "cache_creation_input_tokens": int(u.get("cache_creation_input_tokens") or 0),
             }
         msg = ev.get("message") if isinstance(ev.get("message"), dict) else None
         if msg and isinstance(msg.get("usage"), dict):
             u = msg["usage"]
-            inp += int(u.get("input_tokens", 0))
-            out += int(u.get("output_tokens", 0))
-            cache_read += int(u.get("cache_read_input_tokens", 0))
-            cache_create += int(u.get("cache_creation_input_tokens", 0))
+            inp += int(u.get("input_tokens") or 0)
+            out += int(u.get("output_tokens") or 0)
+            cache_read += int(u.get("cache_read_input_tokens") or 0)
+            cache_create += int(u.get("cache_creation_input_tokens") or 0)
     return {
         "input_tokens": inp,
         "output_tokens": out,

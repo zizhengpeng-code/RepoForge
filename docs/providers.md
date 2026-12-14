@@ -65,11 +65,14 @@ REPOFORGE_MODEL_FLASH=qwen2.5-coder:7b
 
 ---
 
-## Per-Role Cost Control (Optional)
+## Per-Role Cost Control & Runtime Overrides (Optional)
 
 You can split keys or override models for individual logical roles via environment variables or `runtime.json`:
 
-- `REPOFORGE_STRONG_API_KEY`, `REPOFORGE_CHEAP_API_KEY`, `REPOFORGE_FLASH_API_KEY`
-- `REPOFORGE_MODEL_PACKAGER`, `REPOFORGE_MODEL_VERIFIER_FUNC`, `REPOFORGE_MODEL_VERIFIER_REG`, `REPOFORGE_MODEL_PRECHECK`, `REPOFORGE_MODEL_DOMAIN_STEMS`, `REPOFORGE_MODEL_LAZY_PROBE`, `REPOFORGE_MODEL_REVIEWER`
-- For gateways using the OpenAI `/v1/responses` protocol instead of `/v1/chat/completions`, set `REPOFORGE_LLM_API_MODE=responses`.
-- Behind a corporate proxy? Keep `REPOFORGE_LLM_BYPASS_PROXY=false` (default). For direct LAN gateways, set `REPOFORGE_LLM_BYPASS_PROXY=true`.
+- **Unified key alias**: `REPOFORGE_API_KEY` can be used in place of `OPENAI_API_KEY` if you want a RepoForge-specific key isolated from other tools.
+- **Explicit runtime config path**: Set `REPOFORGE_CONFIG=/path/to/runtime.json` to load a custom `runtime.json` from any directory.
+- **Per-tier API keys**: `REPOFORGE_STRONG_API_KEY`, `REPOFORGE_CHEAP_API_KEY`, `REPOFORGE_FLASH_API_KEY`.
+- **Per-role model overrides**: `REPOFORGE_MODEL_PACKAGER`, `REPOFORGE_MODEL_VERIFIER_FUNC`, `REPOFORGE_MODEL_VERIFIER_REG`, `REPOFORGE_MODEL_PRECHECK`, `REPOFORGE_MODEL_DOMAIN_STEMS`, `REPOFORGE_MODEL_LAZY_PROBE`, `REPOFORGE_MODEL_REVIEWER`.
+- **Protocol & proxy**: For gateways using the OpenAI `/v1/responses` protocol instead of `/v1/chat/completions`, set `REPOFORGE_LLM_API_MODE=responses`. Behind a corporate proxy, keep `REPOFORGE_LLM_BYPASS_PROXY=false` (default); for direct LAN gateways, set `REPOFORGE_LLM_BYPASS_PROXY=true`.
+- **Docker platform (Apple Silicon)**: Defaults to `REPOFORGE_DOCKER_PLATFORM=linux/amd64`. On `arm64` hosts, either build with `docker build --platform linux/amd64 -t repoforge-base:v1 .` or set `REPOFORGE_DOCKER_PLATFORM=linux/arm64` alongside a native `arm64` build.
+- **CLI boolean toggles**: `repoforge mine` supports `--no-allow-reused-repos`, and `repoforge evolve` supports `--no-auto-augment` / `--no-regrade` to override default-on behavior.

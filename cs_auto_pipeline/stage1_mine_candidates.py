@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from config import (
     BASE_ENV_PROFILE,
@@ -658,17 +658,17 @@ def patch_repo_image_once(
     next_attempt = attempts_used + 1
     tag = f"{base_img}-dep{next_attempt}" if ":" in base_img else f"cs-auto-{safe_slug(repo_slug)}:v3-dep{next_attempt}"
     build_log_dir.mkdir(parents=True, exist_ok=True)
-    pip_bin = str(Path(CONTAINER_PYTHON_BIN).with_name("pip"))
+    pip_bin = str(PurePosixPath(CONTAINER_PYTHON_BIN).with_name("pip"))
     with tempfile.TemporaryDirectory() as tmp:
         td = Path(tmp)
-        (td / "extra_deps.txt").write_text("\n".join(missing_pkgs) + "\n", encoding="utf-8")
+        (td / "extra_deps.txt").write_text("\n".join(missing_pkgs) + "\n", encoding="utf-8", newline="\n")
         dockerfile = f"""FROM {base_img}
 USER root
 COPY extra_deps.txt /tmp/extra_deps.txt
 RUN if command -v uv >/dev/null 2>&1; then uv pip install --python "{CONTAINER_PYTHON_BIN}" -r /tmp/extra_deps.txt; else "{pip_bin}" install --no-cache-dir -r /tmp/extra_deps.txt; fi && rm -f /tmp/extra_deps.txt
 USER runner
 """
-        (td / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+        (td / "Dockerfile").write_text(dockerfile, encoding="utf-8", newline="\n")
         env = dict(os.environ)
         env["DOCKER_BUILDKIT"] = "1" if docker_buildkit_available() else "0"
         proc = subprocess.run(
@@ -690,7 +690,7 @@ USER runner
 
 _PROBE_SCRIPT = r"""
 import json, os, re, shlex, subprocess, sys, tempfile, time, xml.etree.ElementTree as ET
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 cfg = json.load(sys.stdin)
 source = "/host_repo"

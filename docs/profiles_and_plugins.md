@@ -51,7 +51,7 @@ repoforge mine owner/repo \
 - `tiered_1plus1` — Screens frozen tasks with cheap-first model contrast while archiving every clean task into difficulty buckets (`code_sense_hard_verified`, `code_sense_hard`, `code_sense_medium`, `rlvr_train`, `easy_or_single_trap`).
 - `rlvr_skip_screen` — Skips Stage 3 LLM screening completely and outputs tiered RLVR buckets directly from Stage 2.
 - `cheap_first_1plus1` / `formal_5x5_diversity` — Strict leaderboard screening (`cheap < 80%`, strong contrast, and formal multi-trial diversity evaluation).
-- `reviewer_mill` *(v2.2)* — Enables the context-isolated `Author ↔ Solver ↔ Reviewer` Mill with Agent-Free Mechanical Gate (`traps/` & `alternatives/`).
+- `reviewer_mill` *(v2.2)* — Runs the context-isolated `Author ↔ Solver ↔ Reviewer` static-AST audit after Stage 4 (`coevolution_rounds`) during `repoforge mine`; run `repoforge review --task-dir <dir> --run-mechanical-gate` to execute the full offline Docker Agent-Free Mechanical Gate (`traps/` & `alternatives/`).
 - `behavioral_penalty_filter` *(v2.2)* — Computes zero-LLM process penalties (`invalid_tool_calls`, `repeated_actions`, `broad_scans`, `protected_path_attempts`) and order-preserving `shaped_reward` across mixed agent harnesses (`--drivers`).
 
 ---

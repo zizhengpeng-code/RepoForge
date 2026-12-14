@@ -1,0 +1,21 @@
+# Enforce LF line endings across all platforms (prevents Windows core.autocrlf=true
+# from injecting CRLF into Dockerfiles, Makefiles, shell scripts, and CI workflows).
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.py text eol=lf
+Dockerfile text eol=lf
+Dockerfile.* text eol=lf
+Makefile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.svg text eol=lf
+
+*.png -text -diff
+*.jpg -text -diff
+*.jpeg -text -diff
+*.ico -text -diff
+*.pdf -text -diff

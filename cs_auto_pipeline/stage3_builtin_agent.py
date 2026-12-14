@@ -116,9 +116,10 @@ SYSTEM_PROMPT = (
 
 
 def _safe_resolve(rel_path: str) -> Path:
-    p = (WORKSPACE_ROOT / rel_path).resolve()
+    ws_root = WORKSPACE_ROOT.resolve()
+    p = (ws_root / rel_path).resolve()
     try:
-        p.relative_to(WORKSPACE_ROOT)
+        p.relative_to(ws_root)
     except ValueError as exc:
         raise ValueError(f"path escapes workspace root: {rel_path}") from exc
     return p
@@ -211,8 +212,10 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
                 res = f"exit_code={proc.returncode}\n{_truncate(out.strip())}"
                 return res, False
             except subprocess.TimeoutExpired as exc:
-                out = (exc.stdout or "") if isinstance(exc.stdout, str) else ""
-                return f"exit_code=124 (TIMEOUT after {t_sec}s)\n{_truncate(out)}", True
+                out_s = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+                err_s = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+                combined = out_s + (("\n[STDERR]\n" + err_s) if err_s else "")
+                return f"exit_code=124 (TIMEOUT after {t_sec}s)\n{_truncate(combined.strip())}", True
 
         if name == "read_file":
             p = _safe_resolve(str(args.get("path") or ""))
@@ -259,20 +262,26 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
             return f"ok: wrote {len(content)} chars to {args.get('path')}", False
 
         if name == "list_files":
+            ws_root = WORKSPACE_ROOT.resolve()
             target = _safe_resolve(str(args.get("path") or "."))
             pattern = str(args.get("pattern") or "*").strip() or "*"
             max_res = max(1, min(int(args.get("max_results") or 80), 200))
             skip_dirs = {".git", "__pycache__", ".pytest_cache", ".hypothesis", ".venv", "node_modules"}
             hits: list[str] = []
             if target.is_file():
-                hits.append(target.relative_to(WORKSPACE_ROOT).as_posix())
+                hits.append(target.relative_to(ws_root).as_posix())
             elif target.is_dir():
                 for fp in sorted(target.rglob("*")):
                     if not fp.is_file():
                         continue
                     if any(part in skip_dirs for part in fp.parts):
                         continue
-                    rel = fp.relative_to(WORKSPACE_ROOT).as_posix()
+                    try:
+                        if not fp.resolve().is_relative_to(ws_root):
+                            continue
+                    except OSError:
+                        continue
+                    rel = fp.relative_to(ws_root).as_posix()
                     if fnmatch.fnmatch(fp.name, pattern) or fnmatch.fnmatch(rel, pattern):
                         hits.append(rel)
                         if len(hits) >= max_res:
@@ -284,6 +293,7 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
             if not pattern:
                 return "error: empty pattern", True
             rx = re.compile(pattern)
+            ws_root = WORKSPACE_ROOT.resolve()
             target = _safe_resolve(str(args.get("path") or "."))
             max_res = max(1, min(int(args.get("max_results") or 40), 100))
             skip_dirs = {".git", "__pycache__", ".pytest_cache", ".hypothesis", ".venv", "node_modules"}
@@ -294,15 +304,21 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
                     continue
                 if any(part in skip_dirs for part in fp.parts):
                     continue
+                try:
+                    fp_res = fp.resolve()
+                    if not fp_res.is_relative_to(ws_root):
+                        continue
+                except OSError:
+                    continue
                 if fp.suffix.lower() in (".pyc", ".so", ".dll", ".png", ".jpg", ".gif", ".zip", ".tar", ".gz"):
                     continue
                 try:
-                    if fp.stat().st_size > 1_000_000:
+                    if fp_res.stat().st_size > 1_000_000:
                         continue
-                    text = fp.read_text(encoding="utf-8", errors="ignore")
+                    text = fp_res.read_text(encoding="utf-8", errors="ignore")
                 except Exception:
                     continue
-                rel = fp.relative_to(WORKSPACE_ROOT).as_posix()
+                rel = fp.relative_to(ws_root).as_posix()
                 for lineno, ln in enumerate(text.splitlines(), 1):
                     if rx.search(ln):
                         hits.append(f"{rel}:{lineno}: {ln.strip()[:220]}")
@@ -424,8 +440,10 @@ def run_agent(
                     {
                         "type": "tool_result",
                         "turn": turn,
+                        "tool_use_id": tu.get("id") or "",
                         "tool": tname,
                         "is_error": is_err,
+                        "output_lines": len([ln for ln in out_txt.splitlines() if ln.strip()]),
                         "output_preview": out_txt[:240],
                     },
                     ensure_ascii=False,

@@ -61,7 +61,7 @@ def _extract_git_archive_to(repo_dir: Path, ref: str, dest_dir: Path) -> None:
             if Path(raw_name).is_absolute() or posix_p.is_absolute() or win_p.is_absolute():
                 continue
             parts = posix_p.parts
-            if not parts or ":" in parts[0] or ".." in parts or ".." in Path(raw_name).parts:
+            if not parts or any(":" in pt for pt in parts) or ".." in parts or ".." in Path(raw_name).parts:
                 continue
             target = (dest_resolved / Path(*parts)).resolve()
             if not target.is_relative_to(dest_resolved):
@@ -124,6 +124,24 @@ def _build_default_instruction(query_text: str, *, deidentify: bool) -> tuple[st
     return md, warnings
 
 
+def _safe_snapshot_dest(out_dir: Path, task_id: str) -> Path:
+    """Resolve `<out_dir>/<task_id>` while strictly preventing path traversal outside `out_dir`."""
+    tid = str(task_id or "").strip()
+    if (
+        not tid
+        or tid in (".", "..")
+        or any(ch in tid for ch in ("/", "\\", ":", "\x00"))
+        or ".." in Path(tid).parts
+        or Path(tid).is_absolute()
+    ):
+        raise ValueError(f"Unsafe task_id for snapshot output: {task_id!r}")
+    out_root = Path(out_dir).resolve()
+    dest = (out_root / tid).resolve()
+    if dest == out_root or not dest.is_relative_to(out_root) or dest.parent != out_root:
+        raise ValueError(f"task_id escapes snapshot output directory: {task_id!r}")
+    return dest
+
+
 def capture_workspace_snapshot(
     repo_dir: Path,
     out_dir: Path,
@@ -148,6 +166,7 @@ def capture_workspace_snapshot(
     fix_sha = _git_text(repo_dir, "rev-parse", fix_ref).strip() if fix_ref else "working-tree"
     repo_name = safe_slug(repo_dir.name)
     eff_task_id = task_id or f"SNAP-{repo_name}-{base_sha[:8]}"
+    task_dir = _safe_snapshot_dest(out_dir, eff_task_id)
 
     golden_patch, orig_test_patch, src_files, test_files = _split_diff_by_test_flag(repo_dir, base_ref, fix_ref)
     if not golden_patch.strip():
@@ -161,7 +180,6 @@ def capture_workspace_snapshot(
         eff_query = _git_text(repo_dir, "show", "-s", "--format=%B", fix_ref).strip()
     instr_md, query_warnings = _build_default_instruction(eff_query, deidentify=deidentify_query)
 
-    task_dir = Path(out_dir).resolve() / eff_task_id
     if task_dir.exists():
         shutil.rmtree(task_dir)
     (task_dir / "solution").mkdir(parents=True)
@@ -237,7 +255,7 @@ def capture_workspace_snapshot(
 
     raw_manifest = {
         "task_id": eff_task_id,
-        "version": "2.2.0-snapshot",
+        "version": "2.2.2-snapshot",
         "created_at": utc_now(),
         "runner_image": runner_image,
         "source_repository": str(repo_dir),

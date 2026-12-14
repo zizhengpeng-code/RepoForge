@@ -22,13 +22,38 @@ BUNDLE_ROOT = PIPELINE_ROOT.parent
 
 
 def _parse_dotenv_value(raw_val: str) -> str:
-    """Parse a `.env` value: unwrap matching quotes or strip unquoted trailing `# comment`."""
+    """Parse a `.env` value: unwrap matching quotes (with `\\"` escapes in double quotes)
+    or strip unquoted trailing `# comment`."""
     v = raw_val.strip()
     if not v:
         return ""
-    if v[0] in ("'", '"'):
-        quote = v[0]
-        end_idx = v.find(quote, 1)
+    if v[0] == '"':
+        chars: list[str] = []
+        i = 1
+        while i < len(v):
+            ch = v[i]
+            if ch == "\\" and i + 1 < len(v):
+                nxt = v[i + 1]
+                if nxt == '"':
+                    chars.append('"')
+                elif nxt == "\\":
+                    chars.append("\\")
+                elif nxt == "n":
+                    chars.append("\n")
+                elif nxt == "t":
+                    chars.append("\t")
+                else:
+                    chars.append("\\")
+                    chars.append(nxt)
+                i += 2
+                continue
+            if ch == '"':
+                return "".join(chars)
+            chars.append(ch)
+            i += 1
+        return "".join(chars).strip()
+    if v[0] == "'":
+        end_idx = v.find("'", 1)
         if end_idx != -1:
             return v[1:end_idx]
         return v[1:].strip()
@@ -38,35 +63,42 @@ def _parse_dotenv_value(raw_val: str) -> str:
 
 
 def _load_dotenv_file(env_path: Path, target_env: dict[str, str] | os._Environ[str] | None = None) -> None:
-    """Load a single `.env` file into `target_env` (defaults to `os.environ`) without overriding existing keys."""
+    """Load a single `.env` file into `target_env` (defaults to `os.environ`) without overriding non-empty keys."""
     if not env_path.is_file():
         return
     dest = os.environ if target_env is None else target_env
     try:
-        for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for raw_line in env_path.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
-            if line.startswith("export "):
-                line = line[7:].strip()
+            line = re.sub(r"^export\s+", "", line)
             k, _, raw_v = line.partition("=")
             k = k.strip()
             v = _parse_dotenv_value(raw_v)
-            if k and k not in dest:
+            if k and not dest.get(k):
                 dest[k] = v
     except OSError:
         return
 
 
 def _load_dotenv_if_present() -> None:
-    """Zero-dependency `.env` loader (never overrides already-set process env vars).
-    Checks `REPOFORGE_CALLER_CWD/.env` first (when invoked via `repoforge` CLI from outside the repo),
-    then `Path.cwd()/.env`, `BUNDLE_ROOT/.env`, and `PIPELINE_ROOT/.env`."""
+    """Zero-dependency `.env` loader (never overrides already-set non-empty process env vars).
+    Precedence: `REPOFORGE_CALLER_CWD/.env` (or `Path.cwd()/.env` when not `PIPELINE_ROOT`),
+    then `BUNDLE_ROOT/.env`, then `PIPELINE_ROOT/.env`."""
     candidates: list[Path] = []
     caller_cwd = (os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
     if caller_cwd:
         candidates.append(Path(caller_cwd).expanduser() / ".env")
-    candidates.extend([Path.cwd() / ".env", BUNDLE_ROOT / ".env", PIPELINE_ROOT / ".env"])
+    else:
+        cwd_env = Path.cwd() / ".env"
+        try:
+            cwd_is_pipeline = cwd_env.resolve() == (PIPELINE_ROOT / ".env").resolve()
+        except OSError:
+            cwd_is_pipeline = False
+        if not cwd_is_pipeline:
+            candidates.append(cwd_env)
+    candidates.extend([BUNDLE_ROOT / ".env", PIPELINE_ROOT / ".env"])
     seen: set[str] = set()
     for env_path in candidates:
         try:
@@ -91,7 +123,15 @@ def _load_runtime_json() -> dict[str, Any]:
     caller_cwd = (os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
     if caller_cwd:
         candidates.append(Path(caller_cwd).expanduser() / "runtime.json")
-    candidates.extend([Path.cwd() / "runtime.json", BUNDLE_ROOT / "runtime.json", PIPELINE_ROOT / "runtime.json"])
+    else:
+        cwd_rt = Path.cwd() / "runtime.json"
+        try:
+            cwd_is_pipeline = cwd_rt.resolve() == (PIPELINE_ROOT / "runtime.json").resolve()
+        except OSError:
+            cwd_is_pipeline = False
+        if not cwd_is_pipeline:
+            candidates.append(cwd_rt)
+    candidates.extend([BUNDLE_ROOT / "runtime.json", PIPELINE_ROOT / "runtime.json"])
     for p in candidates:
         try:
             if p.is_file():

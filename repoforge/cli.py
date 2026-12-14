@@ -88,13 +88,38 @@ def _ensure_pipeline_on_path() -> None:
 
 
 def _parse_dotenv_value(raw_val: str) -> str:
-    """Parse a `.env` value: unwrap matching quotes or strip unquoted trailing `# comment`."""
+    """Parse a `.env` value: unwrap matching quotes (with `\\"` escapes in double quotes)
+    or strip unquoted trailing `# comment`."""
     v = raw_val.strip()
     if not v:
         return ""
-    if v[0] in ("'", '"'):
-        quote = v[0]
-        end_idx = v.find(quote, 1)
+    if v[0] == '"':
+        chars: list[str] = []
+        i = 1
+        while i < len(v):
+            ch = v[i]
+            if ch == "\\" and i + 1 < len(v):
+                nxt = v[i + 1]
+                if nxt == '"':
+                    chars.append('"')
+                elif nxt == "\\":
+                    chars.append("\\")
+                elif nxt == "n":
+                    chars.append("\n")
+                elif nxt == "t":
+                    chars.append("\t")
+                else:
+                    chars.append("\\")
+                    chars.append(nxt)
+                i += 2
+                continue
+            if ch == '"':
+                return "".join(chars)
+            chars.append(ch)
+            i += 1
+        return "".join(chars).strip()
+    if v[0] == "'":
+        end_idx = v.find("'", 1)
         if end_idx != -1:
             return v[1:end_idx]
         return v[1:].strip()
@@ -104,20 +129,19 @@ def _parse_dotenv_value(raw_val: str) -> str:
 
 
 def _load_dotenv_into_env(env_path: Path, env: dict[str, str]) -> None:
-    """Populate `env` from `env_path` without overriding already-set variables."""
+    """Populate `env` from `env_path` without overriding already-set non-empty variables."""
     if not env_path.is_file():
         return
     try:
-        for raw_line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for raw_line in env_path.read_text(encoding="utf-8-sig", errors="ignore").splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
-            if line.startswith("export "):
-                line = line[7:].strip()
+            line = re.sub(r"^export\s+", "", line)
             k, _, raw_v = line.partition("=")
             k = k.strip()
             v = _parse_dotenv_value(raw_v)
-            if k and k not in env:
+            if k and not env.get(k):
                 env[k] = v
     except OSError:
         return
@@ -126,8 +150,12 @@ def _load_dotenv_into_env(env_path: Path, env: dict[str, str]) -> None:
 def _build_subprocess_env(*, propagate_caller_env: bool = True) -> dict[str, str]:
     env = os.environ.copy()
     if propagate_caller_env:
-        caller_cwd = Path.cwd().resolve()
-        env.setdefault("REPOFORGE_CALLER_CWD", str(caller_cwd))
+        preset_cwd = (env.get("REPOFORGE_CALLER_CWD") or "").strip()
+        if preset_cwd:
+            caller_cwd = Path(preset_cwd).expanduser().resolve()
+        else:
+            caller_cwd = Path.cwd().resolve()
+            env["REPOFORGE_CALLER_CWD"] = str(caller_cwd)
         _load_dotenv_into_env(caller_cwd / ".env", env)
     return env
 
@@ -141,7 +169,11 @@ def _resolve_repo_arg(repo: str) -> str:
     if "://" in repo or repo.startswith("git@"):
         return repo
     cand = Path(repo).expanduser()
-    if cand.exists():
+    explicit_local = (
+        repo.startswith(("./", "../", ".\\", "..\\", "~", "/"))
+        or cand.is_absolute()
+    )
+    if explicit_local or cand.exists():
         return str(cand.resolve())
     return repo
 
@@ -294,11 +326,23 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     ep_flash = resolve_role_endpoint("precheck")
     strong_k = (ep_strong["api_key"] or "").strip()
     flash_k = (ep_flash["api_key"] or "").strip()
+    strong_ok = bool(strong_k) and not _is_placeholder_secret(strong_k)
+    flash_ok = bool(flash_k) and not _is_placeholder_secret(flash_k)
+    strong_placeholder = bool(strong_k) and _is_placeholder_secret(strong_k)
     raw_any_key = bool(strong_k or flash_k)
-    key_ok = (bool(strong_k) and not _is_placeholder_secret(strong_k)) or (
-        bool(flash_k) and not _is_placeholder_secret(flash_k)
-    )
-    if key_ok:
+    if strong_ok:
+        llm_status = "PASS"
+        llm_detail = (
+            f"configured (base={config.LLM_BASE_URL}, mode={config.LLM_API_MODE}, "
+            f"strong={config.MODEL_ASTRA}, cheap={config.MODEL_QWEN}, flash={config.MODEL_FLASH})"
+        )
+    elif strong_placeholder:
+        llm_status = "WARN"
+        llm_detail = (
+            "Placeholder strong API key detected (e.g. YOUR_*_API_KEY) -> replace OPENAI_API_KEY "
+            "or REPOFORGE_STRONG_API_KEY in .env with a real key before running LLM stages"
+        )
+    elif flash_ok:
         llm_status = "PASS"
         llm_detail = (
             f"configured (base={config.LLM_BASE_URL}, mode={config.LLM_API_MODE}, "
@@ -373,10 +417,17 @@ def cmd_init(args: argparse.Namespace) -> int:
         if not dockerfile.is_file():
             dockerfile = PIPELINE_DIR / "Dockerfile.base"
         img_tag = args.image_tag
+        build_cmd = ["docker", "build"]
+        platform = (
+            os.environ.get("REPOFORGE_DOCKER_PLATFORM")
+            or os.environ.get("CS_DOCKER_PLATFORM")
+            or ""
+        ).strip()
+        if platform:
+            build_cmd.extend(["--platform", platform])
+        build_cmd.extend(["-f", str(dockerfile), "-t", img_tag, str(REPO_ROOT)])
         print(f"[DOCKER] Building {img_tag} from {dockerfile}...")
-        rc = subprocess.run(
-            ["docker", "build", "-f", str(dockerfile), "-t", img_tag, str(REPO_ROOT)]
-        ).returncode
+        rc = subprocess.run(build_cmd).returncode
         if rc != 0:
             return int(rc)
         print(f"[OK] Built Docker base image: {img_tag}")

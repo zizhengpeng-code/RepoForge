@@ -86,6 +86,7 @@ class HarborAndSnapshotV221Tests(unittest.TestCase):
                 _add_file("src/safe.py", b"OK = 1\n")
                 _add_file(f"{dest.resolve()}_evil/pwned.txt", b"EVIL_SIBLING\n")
                 _add_file("C:drive_rel.txt", b"EVIL_DRIVE_REL\n")
+                _add_file("sub/foo:ads.txt", b"EVIL_NTFS_ADS\n")
                 _add_file("C:\\Windows\\evil.txt", b"EVIL_DRIVE_ABS\n")
                 _add_file("\\unc_or_root\\evil.txt", b"EVIL_BACKSLASH\n")
                 _add_file("/etc/evil.txt", b"EVIL_POSIX_ABS\n")
@@ -115,18 +116,29 @@ class HarborAndSnapshotV221Tests(unittest.TestCase):
             self.assertEqual(extracted_files, ["src/safe.py"])
 
     def test_dockerfiles_have_patch_workspace_and_logs_permissions_with_lf(self):
-        root_df = REPO_ROOT / "Dockerfile"
         base_df = PIPELINE_DIR / "Dockerfile.base"
-        for df in (root_df, base_df):
+        self.assertTrue(base_df.is_file(), f"Bundled Dockerfile.base missing at {base_df}")
+
+        def _check_df(df: Path) -> None:
             raw = df.read_bytes()
             self.assertNotIn(b"\r\n", raw, f"CRLF found in {df}")
             txt = raw.decode("utf-8")
             self.assertIn("patch", txt)
+            self.assertIn("pytest-timeout", txt)
+            self.assertIn("--default-timeout=120", txt)
+            self.assertIn("--retries 5", txt)
             self.assertIn("/workspace/repo", txt)
             self.assertIn("/logs/verifier", txt)
             self.assertIn("chown -R runner:runner /workspace /logs", txt)
             self.assertIn("chmod 1777 /logs /logs/verifier", txt)
             self.assertLess(txt.index("chown -R runner:runner"), txt.index("USER runner"))
+
+        _check_df(base_df)
+
+        root_df = REPO_ROOT / "Dockerfile"
+        if not root_df.is_file():
+            self.skipTest("Repo-root Dockerfile not present in non-editable wheel install")
+        _check_df(root_df)
 
         # Non-comment build instructions must stay in lockstep
         root_instr = [ln for ln in root_df.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
@@ -176,14 +188,27 @@ class HarborAndSnapshotV221Tests(unittest.TestCase):
             self.assertIn(f"inside {ws_dir} (not /workspace/repo_other)", instr_txt)
             self.assertNotIn("/workspace/repo/", instr_txt)
 
+            # Verify solve.sh uses --no-backup-if-mismatch on patch fallback
+            solve_txt = (hdir / "solution" / "solve.sh").read_text(encoding="utf-8")
+            self.assertIn("--no-backup-if-mismatch", solve_txt)
+
     def test_harbor_test_sh_hardening_and_fractional_nonzero_rc_cap(self):
         manifest = {"task_id": "T-SCORE", "runner_image": "repoforge-base:v1", "pythonpath_rel": ["src"]}
         test_sh = _render_test_sh(manifest, reward_mode="fractional", per_test_timeout=7, verifier_timeout_sec=120)
+        self.assertIn('rm -f "$JUNIT_XML" "$LOG_DIR/reward.txt" "$LOG_DIR/reward.json"', test_sh)
         self.assertIn("-o addopts=", test_sh)
         self.assertIn("-p no:cacheprovider", test_sh)
         self.assertIn("timeout -k 5", test_sh)
-        self.assertIn('PER_TEST_TIMEOUT="${PER_TEST_TIMEOUT:-7}"', test_sh)
+        self.assertIn('export PER_TEST_TIMEOUT="${PER_TEST_TIMEOUT:-7}"', test_sh)
+        self.assertIn('SUITE_TIMEOUT="${HARBOR_SUITE_TIMEOUT:-120}"', test_sh)
         self.assertIn("pytest_timeout", test_sh)
+        self.assertIn("_rf_timeout_plugin.py", test_sh)
+        self.assertIn("signal.SIGALRM", test_sh)
+
+        # Short verifier_timeout_sec must NOT be silently inflated to 15s
+        short_sh = _render_test_sh(manifest, reward_mode="binary", per_test_timeout=15, verifier_timeout_sec=3)
+        self.assertIn('SUITE_TIMEOUT="${HARBOR_SUITE_TIMEOUT:-3}"', short_sh)
+        self.assertIn('export PER_TEST_TIMEOUT="${PER_TEST_TIMEOUT:-3}"', short_sh)
 
         py_block = _extract_test_sh_python_block(test_sh)
         with tempfile.TemporaryDirectory() as td:
@@ -241,6 +266,63 @@ class HarborAndSnapshotV221Tests(unittest.TestCase):
             rtxt, rjson = _eval_block(mode="binary", rc=2, xml_p=xml_all_pass)
             self.assertEqual(rtxt, "0")
             self.assertFalse(rjson["all_passed"])
+
+            # Per-test timeout failure in XML sets timed_out=True
+            xml_per_test_to = log_dir / "per_test_timeout.xml"
+            xml_per_test_to.write_text(
+                '<testsuite><testcase name="test_hang"><failure message="TimeoutError: per-test timeout (3s) exceeded"/></testcase></testsuite>',
+                encoding="utf-8",
+            )
+            rtxt, rjson = _eval_block(mode="fractional", rc=1, xml_p=xml_per_test_to)
+            self.assertEqual(rtxt, "0.0")
+            self.assertTrue(rjson["timed_out"])
+            self.assertFalse(rjson["all_passed"])
+
+    def test_task_id_path_traversal_rejected_before_rmtree(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            out_dir = root / "out"
+            out_dir.mkdir()
+            innocent_sibling = root / "innocent_sibling"
+            innocent_sibling.mkdir()
+            sentinel = innocent_sibling / "keep.txt"
+            sentinel.write_text("DO_NOT_DELETE\n", encoding="utf-8")
+
+            bad_ids = ["", ".", "..", "../innocent_sibling", "a/b", "a\\b", "C:evil", "foo:ads"]
+
+            # 1. Harbor export must reject unsafe manifest task_id without touching sibling dir
+            for bad_id in bad_ids:
+                tdir = root / "valid_src_task"
+                _make_minimal_task(tdir)
+                man_p = tdir / "version_manifest.json"
+                man = json.loads(man_p.read_text(encoding="utf-8"))
+                man["task_id"] = bad_id
+                man_p.write_text(json.dumps(man), encoding="utf-8")
+                with self.assertRaises(Exception, msg=f"Harbor should reject task_id={bad_id!r}"):
+                    export_task_to_harbor(tdir, out_dir)
+                self.assertTrue(sentinel.is_file(), f"Sibling sentinel deleted for bad_id={bad_id!r}")
+
+            # 2. Snapshot replay must reject unsafe task_id without touching sibling dir
+            repo = root / "git_proj"
+            (repo / "src").mkdir(parents=True)
+            (repo / "src" / "a.py").write_text("X = 1\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=str(repo), check=True)
+            subprocess.run(["git", "config", "user.name", "T"], cwd=str(repo), check=True)
+            subprocess.run(["git", "config", "user.email", "t@local"], cwd=str(repo), check=True)
+            subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+            subprocess.run(["git", "commit", "-qm", "base"], cwd=str(repo), check=True)
+            (repo / "src" / "a.py").write_text("X = 2\n", encoding="utf-8")
+            for bad_id in bad_ids:
+                if bad_id == "":
+                    continue  # empty task_id falls back to auto SNAP-<repo>-<sha>
+                with self.assertRaises(ValueError, msg=f"Snapshot should reject task_id={bad_id!r}"):
+                    capture_workspace_snapshot(repo, out_dir, task_id=bad_id, base_ref="HEAD", fix_ref=None, query_text="Fix X.")
+                self.assertTrue(sentinel.is_file(), f"Sibling sentinel deleted by snapshot for bad_id={bad_id!r}")
+
+            # 3. Normal snapshot records version 2.2.2-snapshot
+            ok_snap = capture_workspace_snapshot(repo, out_dir, task_id="SAFE-SNAP-01", base_ref="HEAD", fix_ref=None, query_text="Fix X.")
+            ok_man = json.loads((Path(ok_snap["task_dir"]) / "version_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(ok_man["version"], "2.2.2-snapshot")
 
     def test_resolve_best_suite_cross_os_and_flat_coevolution_relocation(self):
         with tempfile.TemporaryDirectory() as td:

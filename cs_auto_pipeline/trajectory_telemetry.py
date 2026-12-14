@@ -30,20 +30,21 @@ _LIST_TOOLS = {"list_files", "glob", "ls"}
 _BASH_TOOLS = {"run_bash", "bash", "shell"}
 
 _BROAD_BASH_RE = re.compile(r"(?:^|[;&|]\s*)(?:find\s+\.|grep\s+-[a-zA-Z]*r|ls\s+-[a-zA-Z]*R)", re.I)
-_WS_PREFIX_RE = re.compile(r"^/?workspace/(?:repo|ws_[0-9a-fA-F]+)(?:/|$)")
+_WS_PREFIX_RE = re.compile(r"^/+workspace/(?:repo|ws_[0-9a-fA-F]+)(?:/|$)|^workspace/(?:repo|ws_[0-9a-fA-F]+)(?:/|$)")
 _RG_VALUE_FLAGS = {
     "-A", "-B", "-C", "-m", "--max-count", "-g", "--glob", "--iglob",
     "-t", "--type", "-T", "--type-not", "-f", "--file", "-e", "--regexp",
     "--max-depth", "-d", "--context", "--after-context", "--before-context",
 }
 _PROTECTED_MSG_RE = re.compile(r"protected path|blocked write|read-only test", re.I)
-_ERROR_MSG_RE = re.compile(r"^\[ERROR\]|Tool error|Unknown tool|outside workspace|FileNotFoundError|PermissionError", re.I)
+_ERROR_MSG_RE = re.compile(r"^\[ERROR\]|^error:|Tool error|Unknown tool|outside workspace|FileNotFoundError|PermissionError", re.I)
 
 
 def _normalize_target_path(raw_path: Any) -> str:
     p = str(raw_path or "").strip().replace("\\", "/")
     if not p:
         return ""
+    p = re.sub(r"/+", "/", p)
     p = posixpath.normpath(p)
     if p == ".":
         return ""
@@ -53,6 +54,21 @@ def _normalize_target_path(raw_path: Any) -> str:
     return p.strip("/")
 
 
+def _matches_protected_path(target_path: str, prot_norm: list[str]) -> bool:
+    if not target_path:
+        return False
+    cands = [target_path]
+    if target_path.startswith("../"):
+        stripped = target_path
+        while stripped.startswith("../"):
+            stripped = stripped[3:]
+        cands.append(stripped)
+        no_repo = re.sub(r"^(?:repo|ws_[0-9a-fA-F]+)/", "", stripped).strip("/")
+        if no_repo:
+            cands.append(no_repo)
+    return any(c and (c == p or c.startswith(p + "/")) for c in cands for p in prot_norm)
+
+
 def _is_broad_bash_cmd(cmd_str: str) -> bool:
     if not cmd_str:
         return False
@@ -60,12 +76,25 @@ def _is_broad_bash_cmd(cmd_str: str) -> bool:
         return True
     for seg in re.split(r"&&|\|\||;", cmd_str):
         seg = seg.strip()
-        if not seg or "|" in seg:
+        if not seg:
             continue
+        head_seg = seg.split("|", 1)[0].strip()
         try:
-            tokens = shlex.split(seg)
+            head_tokens = shlex.split(head_seg)
         except ValueError:
-            tokens = seg.split()
+            head_tokens = head_seg.split()
+        if head_tokens and head_tokens[0].lower() == "find":
+            roots: list[str] = []
+            for t in head_tokens[1:]:
+                if t.startswith("-") or t in ("(", ")", "!"):
+                    break
+                roots.append(t)
+            if not roots or any(_normalize_target_path(r) == "" for r in roots):
+                return True
+            continue
+        if "|" in seg:
+            continue
+        tokens = head_tokens
         if not tokens or tokens[0].lower() != "rg":
             continue
         positionals: list[str] = []
@@ -80,6 +109,8 @@ def _is_broad_bash_cmd(cmd_str: str) -> bool:
                 continue
             if not after_double_dash and tok.startswith("-"):
                 if tok in ("-e", "--regexp", "-f", "--file") or tok.startswith(("--regexp=", "--file=")):
+                    has_explicit_pattern = True
+                elif len(tok) > 2 and tok[:2] in ("-e", "-f") and not tok.startswith("--"):
                     has_explicit_pattern = True
                 if tok in _RG_VALUE_FLAGS and i + 1 < len(tokens):
                     i += 2
@@ -135,7 +166,8 @@ def analyze_trajectory_behavior(
     ]
 
     tool_calls: list[tuple[int, str, str, dict[str, Any], str]] = []
-    tool_results_by_id: dict[str, tuple[bool, str]] = {}
+    tool_results_by_id: dict[str, tuple[bool, str, int]] = {}
+    builtin_results_by_turn: dict[tuple[int, str], list[tuple[bool, str, int]]] = {}
     assistant_turn = 0
 
     for raw_ln in (traj_text or "").splitlines():
@@ -169,8 +201,29 @@ def analyze_trajectory_behavior(
                 tid = str(blk.get("tool_use_id") or "")
                 txt = _flatten_content(blk.get("content"))
                 is_err = bool(blk.get("is_error")) or bool(_ERROR_MSG_RE.search(txt.strip()))
+                out_lines = len([x for x in txt.splitlines() if x.strip()])
                 if tid:
-                    tool_results_by_id[tid] = (is_err, txt)
+                    tool_results_by_id[tid] = (is_err, txt, out_lines)
+        elif etype == "tool_result":
+            # stage3_builtin_agent.py top-level tool_result event format
+            tid = str(obj.get("tool_use_id") or "").strip()
+            raw_content = obj.get("content") if obj.get("content") is not None else obj.get("output_preview")
+            txt = _flatten_content(raw_content)
+            is_err = bool(obj.get("is_error")) or bool(_ERROR_MSG_RE.search(txt.strip()))
+            try:
+                explicit_lines = int(obj.get("output_lines") or 0)
+            except (TypeError, ValueError):
+                explicit_lines = 0
+            out_lines = max(explicit_lines, len([x for x in txt.splitlines() if x.strip()]))
+            if tid:
+                tool_results_by_id[tid] = (is_err, txt, out_lines)
+            else:
+                try:
+                    t_turn = int(obj.get("turn") or assistant_turn)
+                except (TypeError, ValueError):
+                    t_turn = assistant_turn
+                t_tool = str(obj.get("tool") or "").strip().lower()
+                builtin_results_by_turn.setdefault((t_turn, t_tool), []).append((is_err, txt, out_lines))
 
     eff_turns = max(int(turns_used or 0), assistant_turn)
     total_calls = len(tool_calls)
@@ -191,7 +244,12 @@ def analyze_trajectory_behavior(
             repeated_actions += 1
         prev_sig = sig
 
-        is_err, res_txt = tool_results_by_id.get(tid, (False, ""))
+        if tid in tool_results_by_id:
+            is_err, res_txt, explicit_lines = tool_results_by_id[tid]
+        elif builtin_results_by_turn.get((turn_i, tname)):
+            is_err, res_txt, explicit_lines = builtin_results_by_turn[(turn_i, tname)].pop(0)
+        else:
+            is_err, res_txt, explicit_lines = False, "", 0
         if is_err:
             invalid_calls += 1
 
@@ -199,14 +257,12 @@ def analyze_trajectory_behavior(
             if first_edit_turn is None and not is_err:
                 first_edit_turn = turn_i
             target_path = _normalize_target_path(t_in.get("path") or t_in.get("file_path") or "")
-            if _PROTECTED_MSG_RE.search(res_txt) or (
-                target_path and any(target_path == p or target_path.startswith(p + "/") for p in prot_norm)
-            ):
+            if _PROTECTED_MSG_RE.search(res_txt) or _matches_protected_path(target_path, prot_norm):
                 protected_attempts += 1
         elif tname in _SEARCH_TOOLS:
             spath = _normalize_target_path(t_in.get("path") or "")
             pat = str(t_in.get("pattern") or "").strip()
-            n_lines = len([x for x in res_txt.splitlines() if x.strip()])
+            n_lines = max(explicit_lines, len([x for x in res_txt.splitlines() if x.strip()]))
             if (spath in ("", ".") and (len(pat) <= 2 or pat in (".*", ".+", "\\w+"))) or n_lines > 80:
                 broad_scans += 1
         elif tname in _LIST_TOOLS:

@@ -519,7 +519,7 @@ def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str |
     eff_bypass = (
         bypass_proxy
         if bypass_proxy is not None
-        else (os.environ.get("REPOFORGE_LLM_BYPASS_PROXY", os.environ.get("CS_LLM_BYPASS_PROXY", "1")).strip().lower() not in ("0", "false", "no"))
+        else (os.environ.get("REPOFORGE_LLM_BYPASS_PROXY", os.environ.get("CS_LLM_BYPASS_PROXY", "0")).strip().lower() in ("1", "true", "yes", "on"))
     )
 
     def _make_opener():
@@ -670,8 +670,13 @@ def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str |
                         code, msg = err
                         self._send_json(code if 400 <= code < 600 else 502, {"type": "error", "error": {"type": "api_error", "message": f"HTTP {code}: {msg[:500]}"}})
                         return
-                    with resp:
-                        chat_json = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    try:
+                        with resp:
+                            chat_json = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    except Exception as exc:
+                        err_msg = scrub_secrets(f"{type(exc).__name__}: {exc}", all_secrets)
+                        self._send_json(502, {"type": "error", "error": {"type": "api_error", "message": f"Invalid upstream JSON: {err_msg[:300]}"}})
+                        return
                     self._send_anthropic_response(chat_to_anthropic(chat_json, req_model), want_stream)
                     return
 
@@ -808,7 +813,12 @@ def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str |
                     except (BrokenPipeError, ConnectionResetError):
                         pass
                 else:
-                    anth_msg = json.loads(resp.read().decode("utf-8"))
+                    try:
+                        anth_msg = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    except Exception as exc:
+                        err_msg = scrub_secrets(f"{type(exc).__name__}: {exc}", all_secrets)
+                        self._send_json(502, {"type": "error", "error": {"type": "api_error", "message": f"Invalid upstream JSON: {err_msg[:300]}"}})
+                        return
                     self._send_anthropic_response(anth_msg, False)
 
     srv = QuietThreadingHTTPServer(("0.0.0.0", 0), DualProxyHandler)
@@ -909,7 +919,11 @@ def _make_unified_diff_python(base_dir: Path, cand_dir: Path) -> tuple[str, list
             )
         )
         if diff_lines:
-            chunks.append(f"diff --git a/{rel} b/{rel}\n" + "".join(diff_lines))
+            formatted = "".join(
+                ln if ln.endswith("\n") else ln + "\n\\ No newline at end of file\n"
+                for ln in diff_lines
+            )
+            chunks.append(f"diff --git a/{rel} b/{rel}\n" + formatted)
     diff_text = "".join(c if c.endswith("\n") else c + "\n" for c in chunks)
     return diff_text, sorted(set(changed))
 
@@ -918,26 +932,42 @@ def make_unified_diff(base_dir: Path, cand_dir: Path) -> tuple[str, list[str]]:
     diff_bin = shutil.which("diff")
     if not diff_bin:
         return _make_unified_diff_python(Path(base_dir), Path(cand_dir))
+    base_p = Path(base_dir)
+    cand_p = Path(cand_dir)
     env = os.environ.copy()
     env["LC_ALL"] = "C"
     proc = subprocess.run(
-        [diff_bin, "-ruN", "-x", ".pytest_cache", "-x", "__pycache__", "-x", "*.pyc", "-x", ".DS_Store", "-x", ".hypothesis", str(base_dir), str(cand_dir)],
+        [diff_bin, "-ruN", "-x", ".git", "-x", ".pytest_cache", "-x", "__pycache__", "-x", "*.pyc", "-x", ".DS_Store", "-x", ".hypothesis", str(base_p), str(cand_p)],
         env=env,
         capture_output=True,
         text=True,
     )
-    b_pref = str(base_dir) + "/"
-    c_pref = str(cand_dir) + "/"
+    b_native = str(base_p).rstrip("/\\")
+    c_native = str(cand_p).rstrip("/\\")
+    b_posix = base_p.as_posix().rstrip("/")
+    c_posix = cand_p.as_posix().rstrip("/")
+    b_prefixes = tuple(dict.fromkeys([b_posix + "/", b_native + "/", b_native + "\\"]))
+    c_prefixes = tuple(dict.fromkeys([c_posix + "/", c_native + "/", c_native + "\\"]))
+
+    def _replace_prefix(s: str, prefixes: tuple[str, ...], repl: str) -> str:
+        for pref in prefixes:
+            if pref in s:
+                s = s.replace(pref, repl)
+        return s
+
     lines = []
     changed = []
     for line in proc.stdout.splitlines():
         if line.startswith("diff -ruN "):
-            line = line.replace(b_pref, "a/").replace(c_pref, "b/")
+            line = _replace_prefix(_replace_prefix(line, b_prefixes, "a/"), c_prefixes, "b/")
         elif line.startswith("--- "):
-            line = line.replace(b_pref, "a/")
+            line = _replace_prefix(line, b_prefixes, "a/")
+            p = line[4:].split("\t", 1)[0].replace("\\", "/")
+            if p.startswith("a/"):
+                changed.append(p[2:])
         elif line.startswith("+++ "):
-            line = line.replace(c_pref, "b/")
-            p = line[4:].split("\t", 1)[0]
+            line = _replace_prefix(line, c_prefixes, "b/")
+            p = line[4:].split("\t", 1)[0].replace("\\", "/")
             if p.startswith("b/"):
                 changed.append(p[2:])
         lines.append(line)
@@ -947,16 +977,19 @@ def make_unified_diff(base_dir: Path, cand_dir: Path) -> tuple[str, list[str]]:
 
 def parse_junit_xml(xml_path: Path) -> dict:
     if not xml_path.is_file():
-        return {"passed": 0, "total": 25, "failed_tests": ["XML_MISSING"]}
-    tree = ET.parse(xml_path)
-    root = tree.getroot()
+        return {"passed": 0, "total": 0, "failed_tests": ["XML_MISSING"]}
+    try:
+        tree = ET.parse(xml_path)
+        root = tree.getroot()
+    except (ET.ParseError, OSError):
+        return {"passed": 0, "total": 0, "failed_tests": ["junit_xml_parse_error"]}
     passed = 0
     total = 0
     failed_tests = []
     for tc in root.iter("testcase"):
         total += 1
         name = tc.attrib.get("name", "")
-        if tc.find("failure") is not None or tc.find("error") is not None:
+        if tc.find("failure") is not None or tc.find("error") is not None or tc.find("skipped") is not None:
             failed_tests.append(name)
         else:
             passed += 1

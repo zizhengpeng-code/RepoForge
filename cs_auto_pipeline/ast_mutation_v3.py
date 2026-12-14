@@ -158,7 +158,8 @@ def build_dual_channel_panel(
             return subprocess.run(["git", *a], cwd=repo, env=env, input=data, stdout=subprocess.PIPE, check=True).stdout
 
         git("read-tree", base)
-        git("apply", "--cached", "--whitespace=nowarn", "-", data=golden.encode("utf-8"))
+        norm_golden = (golden.rstrip("\n") + "\n") if golden.strip() else ""
+        git("apply", "--cached", "--whitespace=nowarn", "-", data=norm_golden.encode("utf-8"))
         dif = git("diff", "--cached", "--no-renames", "--binary", base).decode("utf-8", errors="replace")
         chunks = re.split(r"(?m)(?=^diff --git )", dif)
 

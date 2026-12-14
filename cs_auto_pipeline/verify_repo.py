@@ -7,7 +7,7 @@ Run after ANY edit before shipping or committing:
        - Blocks bare `.read_text()` / `.write_text()` without explicit `encoding=` (Windows GBK safety).
        - Blocks unescaped `%` in `argparse` `help=` strings (`ValueError: incomplete format` safety).
        - Blocks hardcoded `docker run` list literals missing `--platform`.
-       - Blocks leaked personal paths (`/Users/`, `C:\\Users\\`) or real `sk-...` API keys across `.py` and `.json`/`.md`/`.yaml`/`.yml`/`.toml`/`.env.example` files.
+       - Blocks leaked personal paths (`/Users/`, `C:\\Users\\`) or real `sk-...` / `ghp_...` / `AKIA...` / PEM keys across `.py` and tracked `.json`/`.md`/`.yaml`/`.yml`/`.toml`/`.sh`/`Dockerfile*`/`Makefile`/`.env.example` files.
   3. CLI `--help` smoke check across all 12 runnable entry points.
   4. Profile & runtime config JSON schema check.
   5. Full unit + cross-stage integration test suite.
@@ -55,7 +55,13 @@ TEST_MODULES = [
 # Unescaped single `%` that is neither `%%` nor argparse `%(...)s` interpolation
 _UNESCAPED_PCT_RE = re.compile(r"(?<!%)%(?!%|(?:\([^)]+\)[a-zA-Z]))")
 _SECRET_OR_PATH_RE = re.compile(
-    r"(?:/Users/[A-Za-z0-9._-]+|C:\\Users\\[A-Za-z0-9._-]+|(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}|10\.0\.2\.203|192\.243\.112\.186|\.openmausbot)"
+    r"(?:/Users/[A-Za-z0-9._-]+"
+    r"|C:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[A-Za-z0-9._-]+"
+    r"|(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}"
+    r"|(?<![A-Za-z0-9_-])gh[po]_[A-Za-z0-9]{20,}"
+    r"|(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}\b"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|10\.0\.2\.203|192\.243\.112\.186|\.openmausbot)"
 )
 
 _HYGIENE_SKIP_DIRS = {
@@ -70,33 +76,80 @@ _HYGIENE_SKIP_DIRS = {
     ".ruff_cache",
     "node_modules",
 }
-_HYGIENE_TEXT_EXTS = {".json", ".md", ".yaml", ".yml", ".toml"}
-_RUNTIME_RUN_PREFIXES = ("forge_", "live_", "gen_", "demo_", "pilot_")
+_HYGIENE_TEXT_EXTS = {".json", ".md", ".yaml", ".yml", ".toml", ".sh"}
+_HYGIENE_EXACT_NAMES = {".env.example", "Dockerfile", "Dockerfile.base", "Makefile"}
+_KNOWN_FIXTURE_RUN_DIRS = {
+    "abl1_memo_pyomo_20261209",
+    "abl3_fullhunk_ut_pyomo_20261209",
+    "cluster_b8c149_20261208",
+    "crossrepo_v2_narwhals_20261209",
+    "crossrepo_v2_tortoise_20261209",
+    "sprint_20261210_pyomo_f95d11",
+    "stage2_v2c769bc_tortoise_8adcf8_20261210",
+    "stage2_v848ee2a_tortoise_8adcf8_20261210",
+}
+COMP_UT_SRC_DIR = BUNDLE_DIR / "external_deps" / "comp_ut_src"
+
+
+def _is_hygiene_text_file(fp: Path) -> bool:
+    name = fp.name
+    if name in ("runtime.json", ".env") or name.startswith(".env.") and name != ".env.example":
+        return False
+    return fp.suffix.lower() in _HYGIENE_TEXT_EXTS or name in _HYGIENE_EXACT_NAMES or name.startswith("Dockerfile.")
+
+
+def _iter_git_tracked_files() -> list[Path] | None:
+    """Return tracked repo files via `git ls-files` when inside a Git checkout, else `None`."""
+    if not (BUNDLE_DIR / ".git").exists():
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(BUNDLE_DIR), "ls-files", "-z"],
+            capture_output=True,
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            return None
+        rels = [p for p in proc.stdout.decode("utf-8", errors="ignore").split("\0") if p]
+        return [BUNDLE_DIR / rel for rel in rels if (BUNDLE_DIR / rel).is_file()]
+    except Exception:
+        return None
 
 
 def _iter_hygiene_text_files() -> list[Path]:
-    """Return workspace `.json`/`.md`/`.yaml`/`.yml`/`.toml`/`.env.example` files to scan for leaked paths/secrets."""
+    """Return non-Python config/doc/script/fixture files to scan for leaked paths/secrets.
+
+    Inside a Git checkout, scans tracked files from `git ls-files` so gitignored/untracked
+    runtime outputs (`./harbor_tasks/`, `runtime.json`, custom `runs/<id>/`, `.env`) never
+    cause false positives. Outside Git (e.g., wheel installed in `site-packages/`), scans
+    only RepoForge's own package directories — never walking `site-packages/`.
+    """
+    tracked = _iter_git_tracked_files()
+    if tracked is not None:
+        return sorted(fp for fp in tracked if _is_hygiene_text_file(fp))
+
     out: list[Path] = []
     runs_dir = PIPELINE_DIR / "runs"
-    top_runs = BUNDLE_DIR / "runs"
-    for root, dirs, filenames in os.walk(BUNDLE_DIR):
-        root_p = Path(root)
-        kept_dirs: list[str] = []
-        for d in sorted(dirs):
-            if d in _HYGIENE_SKIP_DIRS or d.endswith(".egg-info"):
-                continue
-            cand = root_p / d
-            if cand == top_runs:
-                continue
-            if root_p == runs_dir and (d == "snapshots" or d.startswith(_RUNTIME_RUN_PREFIXES)):
-                continue
-            kept_dirs.append(d)
-        dirs[:] = kept_dirs
-        for fn in sorted(filenames):
-            fp = root_p / fn
-            if fp.suffix.lower() in _HYGIENE_TEXT_EXTS or fn == ".env.example":
-                out.append(fp)
-    return out
+    scan_roots = [
+        d for d in (PIPELINE_DIR, BUNDLE_DIR / "repoforge", BUNDLE_DIR / "external_deps")
+        if d.is_dir()
+    ]
+    for base in scan_roots:
+        for root, dirs, filenames in os.walk(base):
+            root_p = Path(root)
+            kept_dirs: list[str] = []
+            for d in sorted(dirs):
+                if d in _HYGIENE_SKIP_DIRS or d.endswith((".egg-info", ".dist-info")):
+                    continue
+                if root_p == runs_dir and d not in _KNOWN_FIXTURE_RUN_DIRS:
+                    continue
+                kept_dirs.append(d)
+            dirs[:] = kept_dirs
+            for fn in sorted(filenames):
+                fp = root_p / fn
+                if _is_hygiene_text_file(fp):
+                    out.append(fp)
+    return sorted(out)
 
 
 def _iter_source_py_files() -> list[Path]:
@@ -109,6 +162,15 @@ def _iter_source_py_files() -> list[Path]:
         files.extend(sorted(ex_dir.glob("*.py")))
     if HARNESS_PATH.is_file():
         files.append(HARNESS_PATH)
+    tracked = _iter_git_tracked_files()
+    if tracked is not None:
+        for fp in sorted(tracked):
+            if fp.suffix == ".py" and fp.parent == COMP_UT_SRC_DIR and fp not in files:
+                files.append(fp)
+    elif COMP_UT_SRC_DIR.is_dir():
+        for fp in sorted(COMP_UT_SRC_DIR.glob("*.py")):
+            if fp not in files:
+                files.append(fp)
     return files
 
 
@@ -137,33 +199,35 @@ def gate_ast_hygiene() -> tuple[bool, str]:
             violations.append(f"{fp.name}:{exc.lineno}: SyntaxError {exc.msg}")
             continue
 
-        for node in ast.walk(tree):
-            # 1. Require explicit encoding= on .read_text() / .write_text()
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if node.func.attr in ("read_text", "write_text"):
-                    kw_names = {kw.arg for kw in node.keywords if kw.arg}
-                    if "encoding" not in kw_names:
-                        violations.append(f"{fp.name}:{node.lineno}: .{node.func.attr}() missing encoding='utf-8'")
+        is_vendored = fp.parent == COMP_UT_SRC_DIR
+        if not is_vendored:
+            for node in ast.walk(tree):
+                # 1. Require explicit encoding= on .read_text() / .write_text()
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    if node.func.attr in ("read_text", "write_text"):
+                        kw_names = {kw.arg for kw in node.keywords if kw.arg}
+                        if "encoding" not in kw_names:
+                            violations.append(f"{fp.name}:{node.lineno}: .{node.func.attr}() missing encoding='utf-8'")
 
-                # 2. Catch unescaped `%` in argparse add_argument(..., help="...")
-                if node.func.attr == "add_argument":
-                    for kw in node.keywords:
-                        if kw.arg == "help" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
-                            if _UNESCAPED_PCT_RE.search(kw.value.value):
-                                violations.append(
-                                    f"{fp.name}:{node.lineno}: unescaped '%' in argparse help={kw.value.value!r}"
-                                )
+                    # 2. Catch unescaped `%` in argparse add_argument(..., help="...")
+                    if node.func.attr == "add_argument":
+                        for kw in node.keywords:
+                            if kw.arg == "help" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                                if _UNESCAPED_PCT_RE.search(kw.value.value):
+                                    violations.append(
+                                        f"{fp.name}:{node.lineno}: unescaped '%' in argparse help={kw.value.value!r}"
+                                    )
 
-            # 3. Catch hardcoded ["docker", "run", ...] lists missing "--platform" (skip docker_exec builder)
-            if isinstance(node, ast.List) and fp.name != "docker_exec.py" and len(node.elts) >= 2:
-                e0, e1 = node.elts[0], node.elts[1]
-                if (
-                    isinstance(e0, ast.Constant) and e0.value == "docker"
-                    and isinstance(e1, ast.Constant) and e1.value == "run"
-                ):
-                    str_lits = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
-                    if "--platform" not in str_lits:
-                        violations.append(f"{fp.name}:{node.lineno}: hardcoded `docker run` list missing '--platform'")
+                # 3. Catch hardcoded ["docker", "run", ...] lists missing "--platform" (skip docker_exec builder)
+                if isinstance(node, ast.List) and fp.name != "docker_exec.py" and len(node.elts) >= 2:
+                    e0, e1 = node.elts[0], node.elts[1]
+                    if (
+                        isinstance(e0, ast.Constant) and e0.value == "docker"
+                        and isinstance(e1, ast.Constant) and e1.value == "run"
+                    ):
+                        str_lits = [e.value for e in node.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+                        if "--platform" not in str_lits:
+                            violations.append(f"{fp.name}:{node.lineno}: hardcoded `docker run` list missing '--platform'")
 
         # 4. Catch personal paths or real API keys in code literals (allow explicit negative tests in test_*.py & comments)
         if not fp.name.startswith("test_"):

@@ -2,9 +2,10 @@
 """Stage 0: Automated 4-Hard-Gate Repo Screening (Exclusion, Clone, License Audit, >.300 .py)."""
 from __future__ import annotations
 
-import os
 import argparse
 import concurrent.futures as cf
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -110,6 +111,9 @@ def _extract_declared_dep_names(repo_dir: Path) -> tuple[set[str], set[str]]:
             buf_key = None
             buf_lines: list[str] = []
 
+            def _unquoted(s: str) -> str:
+                return re.sub(r"'(?:\\.|[^'])*'|\"(?:\\.|[^\"])*\"", "", s)
+
             def _flush_buf():
                 nonlocal buf_key, buf_lines
                 if not buf_key:
@@ -132,13 +136,13 @@ def _extract_declared_dep_names(repo_dir: Path) -> tuple[set[str], set[str]]:
                 if not ln:
                     continue
                 m_sec = re.match(r"^\[([^\]]+)\]$", ln)
-                if m_sec:
+                if m_sec and not buf_key:
                     _flush_buf()
                     sec = m_sec.group(1).strip().strip('"').strip("'")
                     continue
                 if buf_key:
                     buf_lines.append(ln)
-                    if "]" in ln:
+                    if "]" in _unquoted(ln):
                         _flush_buf()
                     continue
                 m_kv = re.match(r"^([A-Za-z0-9_.-]+)\s*=\s*(.+)$", ln)
@@ -148,7 +152,7 @@ def _extract_declared_dep_names(repo_dir: Path) -> tuple[set[str], set[str]]:
                 if v_part.startswith("["):
                     buf_key = k_name
                     buf_lines = [v_part]
-                    if "]" in v_part:
+                    if "]" in _unquoted(v_part):
                         _flush_buf()
                 elif sec == "tool.poetry.dependencies" and k_name.lower() != "python" and "optional = true" not in v_part.lower():
                     core_deps.add(k_name.lower())
@@ -342,31 +346,38 @@ def screen_repo(
         "local_path": None,
         "elapsed_sec": 0.0,
     }
-    name = slug.rstrip("/").split("/")[-1].removesuffix(".git").lower()
+    norm_slug = slug.replace("\\", "/").rstrip("/")
+    name = norm_slug.split("/")[-1].removesuffix(".git").lower()
     ex_repos = SWEBENCH_12 if excluded_repos is None else {r.lower() for r in excluded_repos}
     ex_names = HISTORICAL_EXCLUDED_NAMES if excluded_names is None else {n.lower() for n in excluded_names}
     previous: set[str] = set()
     if dedup_previous_runs:
-        previous = {
-            r["repo"].lower()
-            for f in repos_root.parent.parent.glob("*/stage0_report.json")
-            for r in __import__("json").loads(f.read_text(encoding="utf-8")).get("repos", [])
-            if f.parent != repos_root.parent
-            and (
-                r.get("head_sha")
-                or r.get("status") == "PASS"
-                or not str(r.get("reject_reason")).startswith(
-                    ("git_clone_failed", "excluded_benchmark_or_historical_repo", "exception:TimeoutExpired")
-                )
-            )
-            and r.get("status") != "RETRY"
-        }
-    if slug.lower() in previous or slug.lower() in ex_repos or name in ex_names:
+        for f in repos_root.parent.parent.glob("*/stage0_report.json"):
+            if f.parent == repos_root.parent:
+                continue
+            try:
+                rep_data = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, ValueError):
+                continue
+            if not isinstance(rep_data, dict):
+                continue
+            for r in rep_data.get("repos") or []:
+                if not isinstance(r, dict) or not r.get("repo"):
+                    continue
+                if (
+                    r.get("head_sha")
+                    or r.get("status") == "PASS"
+                    or not str(r.get("reject_reason")).startswith(
+                        ("git_clone_failed", "excluded_benchmark_or_historical_repo", "exception:TimeoutExpired")
+                    )
+                ) and r.get("status") != "RETRY":
+                    previous.add(str(r["repo"]).lower())
+    if slug.lower() in previous or norm_slug.lower() in previous or slug.lower() in ex_repos or name in ex_names:
         rec["reject_reason"] = "excluded_benchmark_or_historical_repo"
         rec["elapsed_sec"] = round(time.time() - t0, 2)
         return rec
 
-    dest = repos_root / safe_slug(slug)
+    dest = repos_root / safe_slug(norm_slug)
     valid_clone = False
     if dest.exists() and (dest / ".git").exists():
         chk = subprocess.run(["git", "-C", str(dest), "rev-parse", "--verify", "HEAD"], capture_output=True, text=True)
@@ -445,7 +456,16 @@ def screen_repo(
     # Discover core unit tests; under a clean zero-pollution `minimal` base image (which does not pre-install
     # arbitrary repo deps), defer pytest execution to Stage 1B after the repo's declared deps are installed.
     from config import BASE_ENV_PROFILE, BASE_RUNNER_IMAGE, CONTAINER_PYTHON_BIN, DOCKER_PLATFORM
-    tests=sorted((p.relative_to(dest).as_posix() for p in dest.rglob('*.py') if (p.name.startswith('test_') or p.name.endswith('_test.py')) and is_test_py(p.relative_to(dest)) and not re.search('integration|network|security|vuln|exploit',str(p),re.I)), key=lambda p: (not bool(re.search('unit|model|core|array|parser|format',p)),p))[:3]
+    tests = sorted(
+        (
+            p.relative_to(dest).as_posix()
+            for p in dest.rglob("*.py")
+            if (p.name.startswith("test_") or p.name.endswith("_test.py"))
+            and is_test_py(p.relative_to(dest))
+            and not re.search("integration|network|security|vuln|exploit", p.relative_to(dest).as_posix(), re.I)
+        ),
+        key=lambda p: (not bool(re.search("unit|model|core|array|parser|format", p)), p),
+    )[:3]
     if not tests: rec['reject_reason']='no_core_tests'; return rec
     if require_base_smoke is None:
         env_sm = (os.environ.get("CS_STAGE0_BASE_SMOKE") or "").strip().lower()

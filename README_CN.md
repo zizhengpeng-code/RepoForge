@@ -49,7 +49,8 @@
 git clone https://github.com/zizhengpeng-code/RepoForge.git
 cd RepoForge
 pip install -e .
-docker build -t repoforge-base:v1 .
+docker build --platform linux/amd64 -t repoforge-base:v1 .
+# Apple Silicon (arm64)：保留上面的 `--platform linux/amd64`，或构建原生 arm64 并在 `.env` 中设置 `REPOFORGE_DOCKER_PLATFORM=linux/arm64`。
 ```
 
 ### 2. 接入任意大模型（OpenAI / DeepSeek / OpenRouter / 通义千问 / 本地 Ollama / vLLM）
@@ -89,7 +90,7 @@ repoforge snapshot /path/to/local/repo --base-ref HEAD \
   --export-harbor ./harbor_tasks
 ```
 
-> **手头暂时没装 Docker？** 直接运行 `repoforge verify`，几秒内就能零网络跑完 5 重工程门禁（字节码编译 + AST 安全扫描 + CLI 冒烟 + 配置校验 + 55+ 项单元与跨阶段集成测试）。
+> **手头暂时没装 Docker？** 直接运行 `repoforge verify`，几秒内就能零网络跑完 5 重工程门禁（字节码编译 + AST 与密钥安全扫描 + CLI 冒烟 + 配置校验 + 80+ 项单元与跨阶段集成测试）。
 
 ---
 
@@ -245,13 +246,13 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 | `repoforge doctor` | 3 秒体检 Python、Git、Docker、基础镜像、API Key 与 GitHub Token |
 | `repoforge init --provider <名>` | 一键生成 `.env` 配置模板（支持 `--build-image` 顺手构建镜像） |
 | `repoforge profiles` | 列出全部档位及 4 大外挂槽位里的所有外挂 |
-| `repoforge mine <仓库...>` | 对 GitHub 仓、Git URL 或本地仓库路径一键跑全链路 |
+| `repoforge mine <仓库...>` | 对 GitHub 仓、Git URL 或本地仓库路径一键跑全链路（支持 `--no-allow-reused-repos` 关闭复挖） |
 | `repoforge eval --run-dir <目录>` | 在断网容器内评测任意模型/Agent（支持 `--drivers` 多 Harness 混合、`--experience-bank` 与过程行为惩罚统计） |
-| `repoforge evolve --task-dir <目录>` | 在 `train_build` 上跑 Stage 4 协同飞轮（同步生成 `traps/` 与 `alternatives/` 证明补丁） |
+| `repoforge evolve --task-dir <目录>` | 在 `train_build` 上跑 Stage 4 协同飞轮（支持 `--no-auto-augment` / `--no-regrade`；同步生成 `traps/` 与 `alternatives/`） |
 | `repoforge review --task-dir <目录>` | 运行上下文隔离的 Reviewer Mill + 可选 `--run-mechanical-gate` 四态审校 |
 | `repoforge export --format harbor\|dpo-jsonl` | 一键导出标准 Harbor 任务目录（支持 `--randomize-workspace`）或 DPO JSONL |
 | `repoforge snapshot <本地仓>` | 把任意本地 Git 翻车现场 + 修复 diff 封装为可回放任务（零 GitHub PR 依赖） |
-| `repoforge verify` | 零网络运行 5 重质量门禁（编译、AST 扫描、12 个 CLI 冒烟、配置校验、55+ 项测试） |
+| `repoforge verify` | 零网络运行 5 重质量门禁（编译、AST 与密钥扫描、12 个 CLI 冒烟、配置校验、80+ 项测试） |
 
 ---
 

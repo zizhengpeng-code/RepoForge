@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from config import (
     CONTAINER_PYTHON_BIN,
@@ -142,7 +142,7 @@ def build_task_runner_image(task_id: str, base_image: str, workspace_repo: Path,
     if not needs_task_editable_image(workspace_repo):
         return base_image
     tag = f"cs-auto-task-{re.sub(r'[^a-z0-9_.-]', '-', task_id.lower())}:v0"
-    pip_bin = str(Path(CONTAINER_PYTHON_BIN).with_name("pip"))
+    pip_bin = str(PurePosixPath(CONTAINER_PYTHON_BIN).with_name("pip"))
     with tempfile.TemporaryDirectory() as tmp:
         td = Path(tmp)
         shutil.copytree(workspace_repo, td / "repo")
@@ -153,7 +153,7 @@ RUN "{pip_bin}" install --no-deps --no-build-isolation -e /workspace/repo 2>/dev
 RUN rm -rf /workspace/repo
 USER runner
 """
-        (td / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+        (td / "Dockerfile").write_text(dockerfile, encoding="utf-8", newline="\n")
         env = dict(os.environ)
         env["DOCKER_BUILDKIT"] = "1" if docker_buildkit_available() else "0"
         proc = subprocess.run(
@@ -210,7 +210,7 @@ def verify_reproducer_in_docker(
 ) -> dict:
     script = r"""
 import json, os, subprocess, sys, tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 cfg = json.load(sys.stdin)
 root = Path("/tmp/repro_check")
 root.mkdir(parents=True, exist_ok=True)
@@ -234,7 +234,7 @@ os.environ["PYTHONPATH"] = os.pathsep.join(pp)
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 tracer_code = r'''
 import json, os, runpy, sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 root_str = str(Path("/tmp/repro_check").resolve()) + os.sep
 skip_dirs = {"test", "tests", "testing", "docs", "doc", "examples", "benchmarks"}
 last_seq = {}
@@ -478,20 +478,27 @@ def parse_blind_nop_diagnostic(group: str, out: str) -> dict | None:
 
 def split_test_functions_for_repair(raw_code: str) -> tuple[str, list[tuple[str, str]]]:
     """Split a generated test module into (preamble, [(func_name, func_code), ...]) at top-level
-    test_* function boundaries (keeping immediately preceding decorators attached) without
-    dropping or truncating any function body."""
+    test_* function boundaries (keeping single- or multi-line decorators attached via AST line spans)
+    without dropping or truncating any function body."""
     lines = (raw_code or "").splitlines(keepends=True)
-    def_re = re.compile(r"^(?:async\s+)?def\s+(test_\w+)\s*\(")
-    dec_re = re.compile(r"^@[A-Za-z_]")
     starts: list[tuple[int, str]] = []
-    for idx, ln in enumerate(lines):
-        m = def_re.match(ln)
-        if not m:
-            continue
-        start = idx
-        while start > 0 and dec_re.match(lines[start - 1]):
-            start -= 1
-        starts.append((start, m.group(1)))
+    try:
+        tree = ast.parse(raw_code or "")
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                first_line = min([node.lineno] + [d.lineno for d in node.decorator_list])
+                starts.append((max(0, first_line - 1), node.name))
+    except SyntaxError:
+        def_re = re.compile(r"^(?:async\s+)?def\s+(test_\w+)\s*\(")
+        dec_re = re.compile(r"^@[A-Za-z_]")
+        for idx, ln in enumerate(lines):
+            m = def_re.match(ln)
+            if not m:
+                continue
+            start = idx
+            while start > 0 and dec_re.match(lines[start - 1]):
+                start -= 1
+            starts.append((start, m.group(1)))
     if not starts:
         return (raw_code or "").strip(), []
     preamble = "".join(lines[: starts[0][0]]).strip()
@@ -1547,12 +1554,17 @@ def select_two_phase_orthogonal(
     col_trap_groups: dict[str, str] | None = None,
 ) -> tuple[list[str], dict]:
     """Backwards-compatible wrapper delegating UT selection to the configured Code Sense selector plugin."""
-    prof = profile or load_profile("code_sense", param_overrides={"k": k, "alpha": alpha, "min_pair": min_pair})
-    if profile is not None:
-        prof = load_profile(
-            prof.name,
-            enable_plugins=[*prof.candidate_plugins, *prof.prompt_plugins, prof.selector_plugin, prof.eval_plugin],
-            param_overrides={**prof.params, "k": k, "alpha": alpha, "min_pair": min_pair},
+    if profile is None:
+        prof = load_profile("code_sense", param_overrides={"k": k, "alpha": alpha, "min_pair": min_pair})
+    else:
+        prof = ExperienceProfile(
+            name=profile.name,
+            description=profile.description,
+            candidate_plugins=list(profile.candidate_plugins),
+            prompt_plugins=list(profile.prompt_plugins),
+            selector_plugin=profile.selector_plugin,
+            eval_plugin=profile.eval_plugin,
+            params={**profile.params, "k": k, "alpha": alpha, "min_pair": min_pair},
         )
     return select_tests_with_plugin(
         prof,
@@ -2130,7 +2142,7 @@ def package_one_candidate(cand: dict, idx: int, run_dir: Path, astra_key: str, q
             or >50% baseline failures on `reg` tests) before spending mutation-panel budget."""
             check_script = r"""
 import json, os, re, subprocess, sys, tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 cfg = json.load(sys.stdin)
 root = Path("/tmp/blind_nop_chk")
 root.mkdir(parents=True, exist_ok=True)

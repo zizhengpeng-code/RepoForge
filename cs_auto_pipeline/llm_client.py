@@ -46,12 +46,36 @@ def load_secret_key(
             if not path.is_file():
                 continue
             txt = path.read_text(encoding="utf-8", errors="ignore")
+            stripped = txt.strip()
+            if stripped.startswith("{"):
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, dict):
+                        for field in (
+                            "api_key", "apiKey", "OPENAI_API_KEY", "REPOFORGE_API_KEY",
+                            "key", "token", "access_token", "auth_token", "secret",
+                        ):
+                            val = parsed.get(field)
+                            if isinstance(val, str) and val.strip():
+                                return val.strip()
+                        for sub in parsed.values():
+                            if isinstance(sub, dict):
+                                for field in (
+                                    "api_key", "apiKey", "OPENAI_API_KEY", "REPOFORGE_API_KEY",
+                                    "key", "token", "access_token", "auth_token",
+                                ):
+                                    val = sub.get(field)
+                                    if isinstance(val, str) and val.strip():
+                                        return val.strip()
+                        continue
+                except json.JSONDecodeError:
+                    pass
             m = re.search(r"(sk-[A-Za-z0-9_-]{12,})", txt)
             if m:
                 return m.group(1)
             for ln in txt.splitlines():
                 s = ln.strip()
-                if s and not s.startswith("#"):
+                if s and not s.startswith("#") and s not in ("{", "}", "[", "]"):
                     return s
         except OSError:
             continue
@@ -113,6 +137,99 @@ def resolve_role_endpoint(
         "bypass_proxy": LLM_BYPASS_PROXY,
         "thinking_budget": FLASH_THINKING_BUDGET if is_flash else None,
     }
+
+
+def _flatten_message_content(content: Any) -> str:
+    """Flatten string or OpenAI-compatible content-block list (`[{"type": "text", "text": "..."}]`) into text."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for blk in content:
+            if isinstance(blk, str):
+                parts.append(blk)
+            elif isinstance(blk, dict):
+                btype = str(blk.get("type") or "")
+                if btype in ("", "text", "output_text") and isinstance(blk.get("text"), str):
+                    parts.append(blk["text"])
+                elif isinstance(blk.get("content"), str) and not btype:
+                    parts.append(blk["content"])
+        return "".join(parts)
+    return ""
+
+
+def _extract_usage(raw_u: Any) -> dict[str, int]:
+    if not isinstance(raw_u, dict):
+        return {"input_tokens": 0, "output_tokens": 0}
+    return {
+        "input_tokens": int(raw_u.get("input_tokens") or raw_u.get("prompt_tokens") or 0),
+        "output_tokens": int(raw_u.get("output_tokens") or raw_u.get("completion_tokens") or 0),
+    }
+
+
+def _extract_responses_json_text(resp_obj: dict[str, Any]) -> str:
+    direct = resp_obj.get("output_text")
+    if isinstance(direct, str) and direct.strip():
+        return direct
+    parts: list[str] = []
+    for item in resp_obj.get("output", []) or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "message":
+            for c in item.get("content", []) or []:
+                if isinstance(c, dict) and c.get("type") in ("output_text", "text") and isinstance(c.get("text"), str):
+                    parts.append(c["text"])
+        elif item.get("type") in ("output_text", "text") and isinstance(item.get("text"), str):
+            parts.append(item["text"])
+    return "".join(parts)
+
+
+def _parse_sse_lines(raw_lines, *, api_mode: str) -> tuple[str, dict[str, int]]:
+    deltas: list[str] = []
+    final_text = ""
+    usage = {"input_tokens": 0, "output_tokens": 0}
+    for raw in raw_lines:
+        line = (raw.decode("utf-8", errors="ignore") if isinstance(raw, (bytes, bytearray)) else str(raw)).strip()
+        if not line.startswith("data:"):
+            continue
+        ds = line[5:].lstrip()
+        if not ds:
+            continue
+        if ds == "[DONE]":
+            break
+        try:
+            ev = json.loads(ds)
+        except Exception:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        etype = ev.get("type", "")
+        if etype == "response.output_text.delta":
+            deltas.append(str(ev.get("delta") or ""))
+        elif etype in ("response.completed", "response.done"):
+            resp_obj = ev.get("response") if isinstance(ev.get("response"), dict) else ev
+            usage = _extract_usage(resp_obj.get("usage"))
+            extracted = _extract_responses_json_text(resp_obj)
+            if extracted:
+                final_text = extracted
+        elif isinstance(ev.get("choices"), list) and ev["choices"]:
+            choice0 = ev["choices"][0] if isinstance(ev["choices"][0], dict) else {}
+            delta_obj = choice0.get("delta") if isinstance(choice0.get("delta"), dict) else {}
+            chunk = _flatten_message_content(delta_obj.get("content"))
+            if chunk:
+                deltas.append(chunk)
+            elif isinstance(choice0.get("message"), dict):
+                msg_chunk = _flatten_message_content(choice0["message"].get("content"))
+                if msg_chunk:
+                    final_text = msg_chunk
+            if isinstance(ev.get("usage"), dict):
+                usage = _extract_usage(ev["usage"])
+        elif isinstance(ev.get("usage"), dict):
+            usage = _extract_usage(ev["usage"])
+    text = (final_text or "".join(deltas)).strip()
+    if not text:
+        raise RuntimeError(f"Empty SSE response from /{api_mode}")
+    return text, usage
 
 
 def call_llm_unified(
@@ -184,49 +301,32 @@ def call_llm_unified(
             req = urllib.request.Request(url, data=req_bytes, headers=headers, method="POST")
             with opener.open(req, timeout=timeout) as resp:
                 ctype = (resp.headers.get("Content-Type") or "").lower()
-                if api_mode == "responses" or "text/event-stream" in ctype:
-                    deltas: list[str] = []
-                    final_text = ""
-                    usage = {"input_tokens": 0, "output_tokens": 0}
-                    for raw in resp:
-                        line = raw.decode("utf-8", errors="ignore").strip()
-                        if not line.startswith("data: "):
-                            continue
-                        ds = line[6:].strip()
-                        if ds == "[DONE]":
-                            break
-                        try:
-                            ev = json.loads(ds)
-                        except Exception:
-                            continue
-                        etype = ev.get("type", "")
-                        if etype == "response.output_text.delta":
-                            deltas.append(ev.get("delta", ""))
-                        elif etype in ("response.completed", "response.done"):
-                            resp_obj = ev.get("response") or ev
-                            u = resp_obj.get("usage") or {}
-                            usage = {
-                                "input_tokens": int(u.get("input_tokens", u.get("prompt_tokens", 0)) or 0),
-                                "output_tokens": int(u.get("output_tokens", u.get("completion_tokens", 0)) or 0),
-                            }
-                            for item in resp_obj.get("output", []) or []:
-                                if item.get("type") == "message":
-                                    for c in item.get("content", []) or []:
-                                        if c.get("type") in ("output_text", "text"):
-                                            final_text += c.get("text", "")
-                    text = (final_text or "".join(deltas)).strip()
-                    if not text:
-                        raise RuntimeError("Empty SSE response from /responses")
+                if "text/event-stream" in ctype:
+                    text, usage = _parse_sse_lines(resp, api_mode=api_mode)
                     return text, usage, round(time.time() - t0, 2)
 
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-                content = (data["choices"][0]["message"].get("content") or "").strip()
-                raw_u = data.get("usage") or {}
-                usage = {
-                    "input_tokens": int(raw_u.get("prompt_tokens", raw_u.get("input_tokens", 0)) or 0),
-                    "output_tokens": int(raw_u.get("completion_tokens", raw_u.get("output_tokens", 0)) or 0),
-                }
-                return content, usage, round(time.time() - t0, 2)
+                raw_body = resp.read().decode("utf-8", errors="replace")
+                if raw_body.lstrip().startswith("data:"):
+                    text, usage = _parse_sse_lines(raw_body.splitlines(), api_mode=api_mode)
+                    return text, usage, round(time.time() - t0, 2)
+
+                data = json.loads(raw_body)
+                if isinstance(data, dict) and isinstance(data.get("choices"), list) and data["choices"]:
+                    choice0 = data["choices"][0] if isinstance(data["choices"][0], dict) else {}
+                    msg = choice0.get("message") if isinstance(choice0.get("message"), dict) else {}
+                    content = _flatten_message_content(msg.get("content")).strip()
+                    usage = _extract_usage(data.get("usage"))
+                    return content, usage, round(time.time() - t0, 2)
+
+                if isinstance(data, dict):
+                    resp_obj = data.get("response") if isinstance(data.get("response"), dict) else data
+                    content = _extract_responses_json_text(resp_obj).strip()
+                    if not content:
+                        raise RuntimeError(f"Empty JSON response from /{api_mode}")
+                    usage = _extract_usage(resp_obj.get("usage") or data.get("usage"))
+                    return content, usage, round(time.time() - t0, 2)
+
+                raise RuntimeError(f"Unexpected JSON response payload from /{api_mode}")
         except Exception as exc:
             last_err = exc
             if attempt + 1 < max(1, retries):

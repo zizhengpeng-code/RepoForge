@@ -18,7 +18,12 @@ if str(REPO_ROOT) not in sys.path:
 
 import config
 import experience_plugins
+import http.server
+import llm_client
 import run_pipeline
+import shutil
+import stage3_screen_models
+import threading
 from llm_client import resolve_role_endpoint
 from repoforge import __version__
 from repoforge import cli as rf_cli
@@ -376,9 +381,325 @@ class RepoForgeCLITests(unittest.TestCase):
         llm_src = (REPO_ROOT / "cs_auto_pipeline" / "llm_client.py").read_text(encoding="utf-8")
         self.assertNotIn(".codex-sub2api-astra", llm_src)
 
-        pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        pyproject_p = REPO_ROOT / "pyproject.toml"
+        if not pyproject_p.is_file():
+            self.skipTest("pyproject.toml not present in non-editable wheel install")
+        pyproject_txt = pyproject_p.read_text(encoding="utf-8")
         self.assertIn("runs/*/*.json", pyproject_txt)
         self.assertIn("runs/*/*/*.md", pyproject_txt)
+
+    def test_dotenv_bom_escapes_tab_export_empty_env_and_precedence(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # UTF-8 BOM + export\t + escaped quotes + empty env fallback
+            env_p = root / ".env"
+            env_p.write_bytes(
+                (
+                    "\ufeffOPENAI_API_KEY=bom-key-ok\n"
+                    "export\tTAB_KEY=tab-val\n"
+                    'ESCAPED_VAL="say \\"hello\\" # kept" # trailing\n'
+                    "EMPTY_FALLBACK=populated-from-dotenv\n"
+                ).encode("utf-8")
+            )
+            dst_cfg = {"EMPTY_FALLBACK": "", "NON_EMPTY": "keep-me"}
+            config._load_dotenv_file(env_p, dst_cfg)
+            self.assertEqual(dst_cfg.get("OPENAI_API_KEY"), "bom-key-ok")
+            self.assertEqual(dst_cfg.get("TAB_KEY"), "tab-val")
+            self.assertEqual(dst_cfg.get("ESCAPED_VAL"), 'say "hello" # kept')
+            self.assertEqual(dst_cfg.get("EMPTY_FALLBACK"), "populated-from-dotenv")
+            self.assertEqual(dst_cfg.get("NON_EMPTY"), "keep-me")
+
+            dst_cli = {"EMPTY_FALLBACK": ""}
+            rf_cli._load_dotenv_into_env(env_p, dst_cli)
+            self.assertEqual(dst_cli.get("OPENAI_API_KEY"), "bom-key-ok")
+            self.assertEqual(dst_cli.get("TAB_KEY"), "tab-val")
+            self.assertEqual(dst_cli.get("ESCAPED_VAL"), 'say "hello" # kept')
+            self.assertEqual(dst_cli.get("EMPTY_FALLBACK"), "populated-from-dotenv")
+
+            # Precedence: BUNDLE_ROOT/.env beats PIPELINE_ROOT/.env even when subprocess cwd == PIPELINE_ROOT
+            fake_repo = root / "fake_repo"
+            fake_pipe = fake_repo / "cs_auto_pipeline"
+            fake_pipe.mkdir(parents=True)
+            shutil.copy2(REPO_ROOT / "cs_auto_pipeline" / "config.py", fake_pipe / "config.py")
+            (fake_repo / ".env").write_text("REPOFORGE_BASE_IMAGE=bundle-wins:v1\n", encoding="utf-8")
+            (fake_pipe / ".env").write_text("REPOFORGE_BASE_IMAGE=pipeline-loses:v2\n", encoding="utf-8")
+            outside = root / "outside"
+            outside.mkdir()
+            clean_env = {
+                k: v for k, v in os.environ.items()
+                if len(v) < 8192 and not any(k.startswith(p) for p in ("REPOFORGE_", "CS_", "SUB2API_", "OPENAI_"))
+            }
+            sub_env = dict(clean_env, REPOFORGE_CALLER_CWD=str(outside))
+            probe = "import sys; sys.path.insert(0, sys.argv[1]); import config; print(config.BASE_RUNNER_IMAGE)"
+            p_sub = subprocess.run(
+                [sys.executable, "-c", probe, str(fake_pipe)],
+                cwd=str(fake_pipe),
+                env=sub_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(p_sub.stdout.strip(), "bundle-wins:v1")
+
+            # _build_subprocess_env respects pre-set REPOFORGE_CALLER_CWD consistently
+            caller_a = root / "caller_a"
+            caller_b = root / "caller_b"
+            caller_a.mkdir()
+            caller_b.mkdir()
+            (caller_a / ".env").write_text("REPOFORGE_BASE_IMAGE=from-a:v1\n", encoding="utf-8")
+            (caller_b / ".env").write_text("REPOFORGE_BASE_IMAGE=from-b:v2\n", encoding="utf-8")
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(caller_b)
+                with mock.patch.dict(os.environ, {"REPOFORGE_CALLER_CWD": str(caller_a)}, clear=False):
+                    os.environ.pop("REPOFORGE_BASE_IMAGE", None)
+                    built = rf_cli._build_subprocess_env(propagate_caller_env=True)
+            finally:
+                os.chdir(orig_cwd)
+            self.assertEqual(built.get("REPOFORGE_BASE_IMAGE"), "from-a:v1")
+
+    def test_doctor_warns_placeholder_strong_key_repo_arg_and_build_platform(self):
+        # Strong placeholder + real flash key -> doctor must WARN
+        clean_env = {
+            k: v for k, v in os.environ.items()
+            if len(v) < 8192 and not any(k.startswith(p) for p in ("REPOFORGE_", "CS_", "SUB2API_", "OPENAI_", "GITHUB_TOKEN", "GH_TOKEN"))
+        }
+        clean_env["OPENAI_API_KEY"] = "YOUR_OPENAI_API_KEY"
+        clean_env["REPOFORGE_FLASH_API_KEY"] = "real-flash-only-token"
+        with (
+            mock.patch.dict(os.environ, clean_env, clear=True),
+            mock.patch.object(config, "DEFAULT_GITHUB_TOKEN_FILE", Path("/nonexistent_rf_tok")),
+        ):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = rf_cli.main(["doctor", "--json"])
+            self.assertEqual(rc, 0)
+            chks = {c["name"]: c for c in json.loads(buf.getvalue())["checks"]}
+            self.assertEqual(chks["LLM API key"]["status"], "WARN")
+            self.assertIn("Placeholder strong", chks["LLM API key"]["detail"])
+
+        # Explicit ./ and ../ non-existent local repo paths resolve against caller CWD; GitHub slug stays raw
+        with tempfile.TemporaryDirectory() as td:
+            caller = Path(td).resolve()
+            orig_cwd = os.getcwd()
+            try:
+                os.chdir(caller)
+                self.assertEqual(rf_cli._resolve_repo_arg("./missing_repo"), str((caller / "missing_repo").resolve()))
+                self.assertEqual(rf_cli._resolve_repo_arg("../sibling_repo"), str((caller / "../sibling_repo").resolve()))
+                self.assertEqual(rf_cli._resolve_repo_arg("owner/repo"), "owner/repo")
+                self.assertEqual(rf_cli._resolve_repo_arg("https://github.com/a/b.git"), "https://github.com/a/b.git")
+            finally:
+                os.chdir(orig_cwd)
+
+        # init --build-image honors REPOFORGE_DOCKER_PLATFORM when set
+        with tempfile.TemporaryDirectory() as td:
+            env_out = Path(td) / ".env"
+            built_cmds: list[list[str]] = []
+
+            def _fake_subproc(cmd, **_kw):
+                built_cmds.append(list(cmd))
+                return mock.Mock(returncode=0)
+
+            with (
+                mock.patch.dict(os.environ, {"REPOFORGE_DOCKER_PLATFORM": "linux/arm64"}, clear=False),
+                mock.patch.object(rf_cli.subprocess, "run", side_effect=_fake_subproc),
+                redirect_stdout(io.StringIO()),
+            ):
+                rc_b = rf_cli.main(["init", "--provider", "openai", "--output", str(env_out), "--build-image"])
+            self.assertEqual(rc_b, 0)
+            self.assertEqual(len(built_cmds), 1)
+            self.assertIn("--platform", built_cmds[0])
+            self.assertIn("linux/arm64", built_cmds[0])
+
+    def test_llm_client_json_responses_sse_chat_list_content_and_json_key_file(self):
+        # 1. load_secret_key on JSON auth files (non-sk token and empty dict must not return "{")
+        with tempfile.TemporaryDirectory() as td:
+            key_ok = Path(td) / "auth.json"
+            key_ok.write_text(json.dumps({"api_key": "or-custom-token-999"}), encoding="utf-8")
+            key_empty = Path(td) / "empty.json"
+            key_empty.write_text("{\n  \"other\": 123\n}\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(llm_client.load_secret_key(env_vars=(), default_key_files=(key_ok,)), "or-custom-token-999")
+                self.assertEqual(llm_client.load_secret_key(env_vars=(), default_key_files=(key_empty,)), "")
+
+        # 2. call_llm_unified protocol matrix via local mock HTTP server
+        mode_state = {"case": ""}
+
+        class _MockHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                _ = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                case = mode_state["case"]
+                if case == "responses_json":
+                    body = json.dumps({
+                        "output": [{"type": "message", "content": [{"type": "output_text", "text": "resp-json-ok"}]}],
+                        "usage": {"input_tokens": 11, "output_tokens": 7},
+                    }).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif case == "chat_sse_nospace":
+                    sse = (
+                        'data:{"choices":[{"delta":{"content":"hello "}}]}\n\n'
+                        'data:{"choices":[{"delta":{"content":"world"}}],"usage":{"prompt_tokens":5,"completion_tokens":3}}\n\n'
+                        "data:[DONE]\n\n"
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(sse)
+                elif case == "chat_list_content":
+                    body = json.dumps({
+                        "choices": [{"message": {"content": [{"type": "text", "text": "part1-"}, {"type": "text", "text": "part2"}]}}],
+                        "usage": {"prompt_tokens": 9, "completion_tokens": 4},
+                    }).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MockHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        base_url = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+        try:
+            mode_state["case"] = "responses_json"
+            txt1, u1, _ = llm_client.call_llm_unified(
+                "sys", "usr", base_url=base_url, api_key="k", model="m", api_mode="responses", bypass_proxy=True, retries=1,
+            )
+            self.assertEqual(txt1, "resp-json-ok")
+            self.assertEqual(u1, {"input_tokens": 11, "output_tokens": 7})
+
+            mode_state["case"] = "chat_sse_nospace"
+            txt2, u2, _ = llm_client.call_llm_unified(
+                "sys", "usr", base_url=base_url, api_key="k", model="m", api_mode="chat", bypass_proxy=True, retries=1,
+            )
+            self.assertEqual(txt2, "hello world")
+            self.assertEqual(u2, {"input_tokens": 5, "output_tokens": 3})
+
+            mode_state["case"] = "chat_list_content"
+            txt3, u3, _ = llm_client.call_llm_unified(
+                "sys", "usr", base_url=base_url, api_key="k", model="m", api_mode="chat", bypass_proxy=True, retries=1,
+            )
+            self.assertEqual(txt3, "part1-part2")
+            self.assertEqual(u3, {"input_tokens": 9, "output_tokens": 4})
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_v222_pipeline_hooks_plugin_disable_and_null_usage_tokens(self):
+        # 1. disable_plugins reverts eval_plugin and selector_plugin enabled via enable_plugins
+        p_rev = experience_plugins.load_profile(
+            "code_sense",
+            enable_plugins=["rlvr_skip_screen", "branchcov_reset_k8"],
+            disable_plugins=["rlvr_skip_screen", "branchcov_reset_k8"],
+        )
+        self.assertEqual(p_rev.eval_plugin, "cheap_first_1plus1")
+        self.assertEqual(p_rev.selector_plugin, "cs_k16_per_trap_cap")
+        self.assertEqual(p_rev.params["panel_mode"], "patch_ast_v3")
+        self.assertEqual(p_rev.params["k"], 16)
+
+        # 2. evaluate_stage3_strong_gate safely handles non-numeric behavioral_penalty
+        prof_bf = experience_plugins.load_profile("general_tiered", enable_plugins=["behavioral_penalty_filter"])
+        st, rsn, _ = experience_plugins.evaluate_stage3_strong_gate(
+            prof_bf,
+            {
+                "infra_error": False, "integrity_violations": [], "whole_task_score": 1,
+                "ut_pass_rate": 1.0, "turns_used": 25, "trajectory_quality": "degenerate",
+                "behavioral_penalty": "not-a-float",
+            },
+            qr=None,
+        )
+        self.assertEqual(st, "REJECT")
+        self.assertIn("penalty=0.00", rsn)
+
+        # 3. parse_usage_tokens handles None token fields without TypeError
+        stream = "\n".join([
+            json.dumps({"type": "assistant", "message": {"usage": {"input_tokens": None, "output_tokens": 12}}}),
+            json.dumps({"type": "result", "usage": {"input_tokens": 50, "output_tokens": None, "cache_read_input_tokens": None}}),
+        ])
+        parsed_u = stage3_screen_models.parse_usage_tokens(stream)
+        self.assertEqual(parsed_u["input_tokens"], 50)
+        self.assertEqual(parsed_u["output_tokens"], 0)
+        self.assertEqual(parsed_u["cache_read_input_tokens"], 0)
+
+        # 4. apply_behavioral_penalty_filter syncs bucket_index.json, includes already-rejected tasks, skips bad entries
+        with tempfile.TemporaryDirectory() as td:
+            rdir = Path(td)
+            (rdir / "stage3_report.json").write_text(
+                json.dumps({
+                    "decisions": [
+                        None,
+                        {
+                            "task_id": "T_DEMOTE",
+                            "status": "PASS_STAGE3",
+                            "final_bucket": "code_sense_hard",
+                            "rlvr_eligible": True,
+                            "astra": {"trajectory_quality": "degenerate", "behavioral_penalty": "bad"},
+                        },
+                        {
+                            "task_id": "T_ALREADY",
+                            "status": "REJECT",
+                            "reason": "behavioral_penalty_filter(degenerate, penalty=0.40)",
+                            "final_bucket": "code_sense_medium",
+                            "rlvr_eligible": True,
+                            "astra": {"trajectory_quality": "degenerate", "behavioral_penalty": 0.40},
+                        },
+                    ],
+                    "bucket_counts": {"code_sense_hard": 1, "code_sense_medium": 1},
+                    "stage3_survived_count": 1,
+                }),
+                encoding="utf-8",
+            )
+            (rdir / "bucket_index.json").write_text(
+                json.dumps({
+                    "stage": "stage3",
+                    "bucket_counts": {"code_sense_hard": 1, "code_sense_medium": 1},
+                    "tasks": [
+                        {"task_id": "T_DEMOTE", "final_bucket": "code_sense_hard", "rlvr_eligible": True},
+                        {"task_id": "T_ALREADY", "final_bucket": "code_sense_medium", "rlvr_eligible": True},
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            bf_res = run_pipeline.apply_behavioral_penalty_filter(rdir, prof_bf)
+            self.assertEqual(bf_res["filtered_degenerate_tasks"], ["T_DEMOTE", "T_ALREADY"])
+            self.assertEqual(bf_res["stage3_survived_count"], 0)
+            s3_after = json.loads((rdir / "stage3_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(s3_after["bucket_counts"], {"rejected": 2})
+            bidx_after = json.loads((rdir / "bucket_index.json").read_text(encoding="utf-8"))
+            self.assertEqual(bidx_after["bucket_counts"], {"rejected": 2})
+            self.assertTrue(all(x["final_bucket"] == "rejected" and not x["rlvr_eligible"] for x in bidx_after["tasks"]))
+
+            # 5. run_reviewer_mill_stage resolves relative task_dir and isolates corrupt manifests
+            t_bad = rdir / "tasks" / "T_BAD"
+            t_bad.mkdir(parents=True)
+            (t_bad / "version_manifest.json").write_text("{CORRUPT", encoding="utf-8")
+            t_good = rdir / "tasks" / "T_GOOD"
+            (t_good / "tests").mkdir(parents=True)
+            (t_good / "instruction.md").write_text(
+                "Return an empty list on empty sequence input instead of raising an error.",
+                encoding="utf-8",
+            )
+            (t_good / "tests" / "test_suite.py").write_text("def test_ok():\n    assert len([]) == 0\n", encoding="utf-8")
+            (rdir / "stage2_report.json").write_text(
+                json.dumps({
+                    "tasks": [
+                        {"task_id": "T_BAD", "task_dir": "tasks/T_BAD"},
+                        {"task_id": "T_GOOD", "task_dir": "tasks/T_GOOD"},
+                    ]
+                }),
+                encoding="utf-8",
+            )
+            prof_rm = experience_plugins.load_profile("general_tiered", enable_plugins=["reviewer_mill"])
+            with redirect_stderr(io.StringIO()):
+                rm_res = run_pipeline.run_reviewer_mill_stage(rdir, prof_rm)
+            self.assertEqual(rm_res["tasks_reviewed"], 2)
+            self.assertEqual(rm_res["error_count"], 1)
+            self.assertEqual(rm_res["promoted_count"], 1)
 
 
 if __name__ == "__main__":

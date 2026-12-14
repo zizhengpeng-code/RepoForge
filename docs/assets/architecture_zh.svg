@@ -210,7 +210,7 @@
     <rect x="652" y="558" width="6" height="80" rx="3" fill="#D97706"/>
     <text x="670" y="582" class="font-sans card-h">外挂 3 · 任意模型与 Agent</text>
     <text x="670" y="604" class="font-sans body">接 OpenAI / DeepSeek / 通义 / 本地模型，</text>
-    <text x="670" y="623" class="font-sans body">自由换内置 Agent 或 Claude / Codex CLI</text>
+    <text x="670" y="623" class="font-sans body">内置 / Claude / Codex 或自定义 CLI</text>
   </g>
 
   <g filter="url(#shadow)">

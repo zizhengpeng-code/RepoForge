@@ -14,8 +14,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m venv /opt/eval \
-    && /opt/eval/bin/pip install --no-cache-dir --upgrade pip wheel setuptools \
-    && /opt/eval/bin/pip install --no-cache-dir uv pytest pytest-socket coverage \
+    && /opt/eval/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 --upgrade pip wheel setuptools \
+    && /opt/eval/bin/pip install --no-cache-dir --default-timeout=120 --retries 5 uv pytest pytest-socket pytest-timeout coverage \
     && ln -sf /opt/eval/bin/uv /usr/local/bin/uv
 
 RUN useradd -m -s /bin/bash runner \

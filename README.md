@@ -49,7 +49,8 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 git clone https://github.com/zizhengpeng-code/RepoForge.git
 cd RepoForge
 pip install -e .
-docker build -t repoforge-base:v1 .
+docker build --platform linux/amd64 -t repoforge-base:v1 .
+# Apple Silicon (arm64): keep `--platform linux/amd64` above, or build native arm64 and set `REPOFORGE_DOCKER_PLATFORM=linux/arm64` in `.env`.
 ```
 
 ### 2. Connect Any LLM Provider (OpenAI, OpenRouter, DeepSeek, Qwen, vLLM, Ollama)
@@ -89,7 +90,7 @@ repoforge snapshot /path/to/local/repo --base-ref HEAD \
   --export-harbor ./harbor_tasks
 ```
 
-> **No Docker right now?** Run `repoforge verify` to execute the full 5-gate zero-network test suite (55+ unit & cross-stage integration tests) in seconds.
+> **No Docker right now?** Run `repoforge verify` to execute the full 5-gate zero-network test suite (80+ unit & cross-stage integration tests) in seconds.
 
 ---
 
@@ -258,13 +259,13 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 | `repoforge doctor` | Preflight check for Python, Git, Docker, base image, LLM API key, and GitHub token |
 | `repoforge init --provider <name>` | Generate `.env` from a provider preset (`openai`, `openrouter`, `deepseek`, `qwen`, `ollama`, `custom`; optional `--build-image`) |
 | `repoforge profiles` | Display all built-in profiles and every external plug-in across the 4 slots |
-| `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos |
+| `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos (`--no-allow-reused-repos` disables repo reuse) |
 | `repoforge eval --run-dir <dir>` | Evaluate agents in `--network none` containers (`--drivers` multi-harness mixing, `--experience-bank`, `behavioral_penalty` & `shaped_reward`) |
-| `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (also emits `traps/` & `alternatives/`) |
+| `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (`--no-auto-augment` / `--no-regrade` to disable; emits `traps/` & `alternatives/`) |
 | `repoforge review --task-dir <dir>` | Run Context-Isolated Reviewer Mill + optional `--run-mechanical-gate` (`clean / usable / disputed / unsolvable`) |
 | `repoforge export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` (supports `--randomize-workspace`) or TRL/verl DPO JSONL |
 | `repoforge snapshot <local_repo>` | Package any local Git failure snapshot + fix diff into a replayable task (zero GitHub PR needed) |
-| `repoforge verify` | Run the 5-gate zero-network self-test suite (compile, AST hygiene, 12 CLI smoke, configs, 55+ tests) |
+| `repoforge verify` | Run the 5-gate zero-network self-test suite (compile, AST & secret hygiene, 12 CLI smoke, configs, 80+ tests) |
 
 ---
 

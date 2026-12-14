@@ -14,6 +14,7 @@ to support strict single-variable ablations without mutating pipeline core code.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sys
@@ -174,6 +175,11 @@ def load_profile(
     else:
         raise FileNotFoundError(f"Unknown experience profile: {profile_name}")
 
+    orig_selector = prof.selector_plugin
+    orig_eval = prof.eval_plugin
+    orig_panel_mode = prof.params.get("panel_mode")
+    orig_k = prof.params.get("k")
+
     for pl in enable_plugins or []:
         pl = pl.strip()
         if not pl:
@@ -262,6 +268,18 @@ def load_profile(
             prof.params["allow_commit_issue_fallback"] = False
         if pl == "trap_diversity_gate":
             prof.params["trap_diversity_hard_gate"] = False
+        if pl in KNOWN_EVAL_PLUGINS and pl == prof.eval_plugin:
+            prof.eval_plugin = orig_eval if orig_eval != pl else "cheap_first_1plus1"
+        if pl in KNOWN_SELECTOR_PLUGINS and pl == prof.selector_plugin:
+            if orig_selector != pl:
+                prof.selector_plugin = orig_selector
+                if orig_panel_mode is not None:
+                    prof.params["panel_mode"] = orig_panel_mode
+                if orig_k is not None:
+                    prof.params["k"] = orig_k
+            else:
+                prof.selector_plugin = "cs_k16_per_trap_cap"
+                prof.params["panel_mode"] = "patch_ast_v3"
 
     if param_overrides:
         for k, v in param_overrides.items():
@@ -1032,7 +1050,13 @@ def evaluate_stage3_strong_gate(
     if ar.get("integrity_violations"):
         return "REJECT", f"astra_integrity_violation:{ar['integrity_violations']}", gap
     if bool(profile.params.get("behavioral_penalty_filter_enabled", False)) and str(ar.get("trajectory_quality") or "") == "degenerate":
-        bpen = float(ar.get("behavioral_penalty") or 0.0)
+        raw_bpen = ar.get("behavioral_penalty")
+        try:
+            bpen = 0.0 if (raw_bpen is None or isinstance(raw_bpen, bool)) else float(raw_bpen)
+            if not math.isfinite(bpen):
+                bpen = 0.0
+        except (TypeError, ValueError):
+            bpen = 0.0
         return "REJECT", f"behavioral_penalty_filter(degenerate, penalty={bpen:.2f})", gap
     if ar.get("whole_task_score") == 1 and int(ar.get("turns_used", 0)) <= one_shot_max:
         return "REJECT", f"astra_one_shot_kill(100%_in_{ar['turns_used']}_turns)", gap

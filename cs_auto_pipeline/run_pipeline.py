@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -180,6 +182,27 @@ def write_markdown_report(run_dir: Path, wall_sec: float) -> Path:
     return out_md
 
 
+def _safe_float(val, default: float = 0.0) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        out = float(val)
+    except (TypeError, ValueError):
+        return default
+    return out if math.isfinite(out) else default
+
+
+def _resolve_task_dir(raw_tdir: str, run_dir: Path) -> Path:
+    cand = Path(str(raw_tdir))
+    if cand.is_absolute():
+        return cand
+    for base in (run_dir, PIPELINE_ROOT):
+        resolved = (base / cand).resolve()
+        if resolved.is_dir():
+            return resolved
+    return cand
+
+
 def run_reviewer_mill_stage(
     run_dir: Path,
     profile,
@@ -198,22 +221,36 @@ def run_reviewer_mill_stage(
     s2_rep = json.loads(s2_path.read_text(encoding="utf-8"))
     reviews = []
     for t in s2_rep.get("tasks") or []:
-        tdir = Path(t["task_dir"]) if t.get("task_dir") else None
-        if not tdir or not tdir.is_dir():
+        if not isinstance(t, dict) or not t.get("task_dir"):
             continue
-        rep = review_task_and_rollouts(
-            tdir,
-            use_llm=use_llm,
-            run_mechanical_gate=run_mechanical_gate,
-        )
-        reviews.append({
-            "task_id": rep.get("task_id", t.get("task_id")),
-            "task_dir": str(tdir),
-            "mill_state": rep.get("mill_state"),
-            "mill_verdict": rep.get("mill_verdict"),
-            "promote_to_rl_pool": bool(rep.get("promote_to_rl_pool")),
-            "taxonomy_hits": rep.get("taxonomy_hits", []),
-        })
+        tdir = _resolve_task_dir(str(t["task_dir"]), run_dir)
+        if not tdir.is_dir():
+            continue
+        try:
+            rep = review_task_and_rollouts(
+                tdir,
+                use_llm=use_llm,
+                run_mechanical_gate=run_mechanical_gate,
+            )
+            reviews.append({
+                "task_id": rep.get("task_id", t.get("task_id")),
+                "task_dir": str(tdir),
+                "mill_state": rep.get("mill_state"),
+                "mill_verdict": rep.get("mill_verdict"),
+                "promote_to_rl_pool": bool(rep.get("promote_to_rl_pool")),
+                "taxonomy_hits": rep.get("taxonomy_hits", []),
+            })
+        except Exception as exc:
+            print(f"[WARN] Reviewer Mill skipped {tdir}: {exc}", file=sys.stderr)
+            reviews.append({
+                "task_id": t.get("task_id", tdir.name),
+                "task_dir": str(tdir),
+                "mill_state": "error",
+                "mill_verdict": "REVIEW_ERROR",
+                "promote_to_rl_pool": False,
+                "taxonomy_hits": [],
+                "error": str(exc)[:300],
+            })
     summary = {
         "stage": "reviewer_mill",
         "generated_at": utc_now(),
@@ -223,6 +260,7 @@ def run_reviewer_mill_stage(
         "usable_count": sum(1 for r in reviews if r["mill_state"] == "usable"),
         "disputed_count": sum(1 for r in reviews if r["mill_state"] == "disputed"),
         "unsolvable_count": sum(1 for r in reviews if r["mill_state"] == "unsolvable"),
+        "error_count": sum(1 for r in reviews if r["mill_state"] == "error"),
         "tasks": reviews,
     }
     write_json(run_dir / "reviewer_mill_report.json", summary)
@@ -230,7 +268,7 @@ def run_reviewer_mill_stage(
 
 
 def apply_behavioral_penalty_filter(run_dir: Path, profile) -> dict | None:
-    """Apply `behavioral_penalty_filter` plugin to `stage3_report.json` decisions when enabled."""
+    """Apply `behavioral_penalty_filter` plugin to `stage3_report.json` decisions (and `bucket_index.json`) when enabled."""
     if not bool(profile.params.get("behavioral_penalty_filter_enabled", False)):
         return None
     s3_path = run_dir / "stage3_report.json"
@@ -238,22 +276,74 @@ def apply_behavioral_penalty_filter(run_dir: Path, profile) -> dict | None:
         return None
     s3 = json.loads(s3_path.read_text(encoding="utf-8"))
     filtered_tasks: list[str] = []
-    for dec in s3.get("decisions") or []:
+    filtered_set: set[str] = set()
+    decisions = s3.get("decisions") or []
+    for dec in decisions:
+        if not isinstance(dec, dict):
+            continue
+        tid = str(dec.get("task_id") or "")
         astra = dec.get("astra")
-        if (
+        already_bf_rejected = (
+            dec.get("status") == "REJECT"
+            and str(dec.get("reason") or "").startswith("behavioral_penalty_filter(")
+        )
+        is_degen_pass = (
             isinstance(astra, dict)
             and str(astra.get("trajectory_quality") or "") == "degenerate"
             and dec.get("status") in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL")
-        ):
-            bpen = float(astra.get("behavioral_penalty") or 0.0)
+        )
+        if is_degen_pass:
+            bpen = _safe_float(astra.get("behavioral_penalty"), 0.0)
             dec["status"] = "REJECT"
             dec["reason"] = f"behavioral_penalty_filter(degenerate, penalty={bpen:.2f})"
             dec["rlvr_eligible"] = False
-            filtered_tasks.append(str(dec.get("task_id") or ""))
+            dec["final_bucket"] = "rejected"
+            if tid and tid not in filtered_set:
+                filtered_set.add(tid)
+                filtered_tasks.append(tid)
+        elif already_bf_rejected:
+            dec["rlvr_eligible"] = False
+            dec["final_bucket"] = "rejected"
+            if tid and tid not in filtered_set:
+                filtered_set.add(tid)
+                filtered_tasks.append(tid)
+
+    # Sync bucket_index.json and recompute bucket_counts when present
+    bidx_path = run_dir / "bucket_index.json"
+    if bidx_path.is_file():
+        try:
+            bidx = json.loads(bidx_path.read_text(encoding="utf-8"))
+            if isinstance(bidx, dict) and isinstance(bidx.get("tasks"), list):
+                new_counts: dict[str, int] = {}
+                for item in bidx["tasks"]:
+                    if not isinstance(item, dict):
+                        continue
+                    if str(item.get("task_id") or "") in filtered_set:
+                        item["final_bucket"] = "rejected"
+                        item["rlvr_eligible"] = False
+                        item["note"] = "filtered_by_behavioral_penalty_filter"
+                    fb = item.get("final_bucket")
+                    if fb:
+                        new_counts[str(fb)] = new_counts.get(str(fb), 0) + 1
+                bidx["bucket_counts"] = new_counts
+                write_json(bidx_path, bidx)
+                s3["bucket_counts"] = new_counts
+        except (OSError, json.JSONDecodeError):
+            pass
+    elif isinstance(s3.get("bucket_counts"), dict):
+        recomputed: dict[str, int] = {}
+        for dec in decisions:
+            if isinstance(dec, dict) and dec.get("final_bucket"):
+                fb = str(dec["final_bucket"])
+                recomputed[fb] = recomputed.get(fb, 0) + 1
+        s3["bucket_counts"] = recomputed
+
     s3["behavioral_penalty_filter_applied"] = True
     s3["filtered_degenerate_tasks"] = filtered_tasks
     s3["stage3_survived_count"] = sum(
-        1 for d in (s3.get("decisions") or []) if d.get("status") in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL")
+        1
+        for d in decisions
+        if isinstance(d, dict) and d.get("status") in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL")
     )
     write_json(s3_path, s3)
     return {
@@ -356,7 +446,6 @@ def main():
             experience_top_k=a.experience_top_k,
         )
         apply_behavioral_penalty_filter(run_dir, prof)
-    run_reviewer_mill_stage(run_dir, prof)
     if a.coevolution_rounds > 0 and not a.skip_stage3:
         bank_dir = run_dir / "coevolution"
         s2_rep = json.loads((run_dir / "stage2_report.json").read_text(encoding="utf-8")) if (run_dir / "stage2_report.json").is_file() else {}
@@ -390,6 +479,7 @@ def main():
                 "tasks": [{k: v for k, v in x.items() if k != "rounds"} for x in coevo_tasks],
             },
         )
+    run_reviewer_mill_stage(run_dir, prof)
 
     wall = round(time.time() - t0, 2)
     md = write_markdown_report(run_dir, wall)
