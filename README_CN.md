@@ -17,7 +17,7 @@
 ---
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" alt="RepoForge 流水线架构与外置外挂全景图" width="100%" />
+  <img src="docs/assets/architecture_zh.svg" alt="RepoForge 流水线架构与外置外挂全景图" width="100%" />
 </p>
 
 ## 为什么做 RepoForge？
