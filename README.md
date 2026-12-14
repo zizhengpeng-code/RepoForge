@@ -36,7 +36,8 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 | **Test Selection Speed** | 34–100 AST mutants (~60–180s / task) | **`BranchCov-Reset`** C-tracer single pass (**~9s**, 3× diff-arc weight, zero mutants) |
 | **Private / No-Issue Repos** | Fails when GitHub Issues are missing | Optional `commit_issue_fallback` plugin with strict de-identification & provenance tags |
 | **Agent Sandboxing** | Full network access or hardwired to one CLI | `--network none --cap-drop ALL` + local dual-protocol proxy + **92% prompt cache** built-in agent |
-| **Reward-Hacking Defense** | Static tests stay broken forever | **Stage 4 Co-Evolution Flywheel** auto-prunes brittle tests & synthesizes gap tests (**0% → 100%** verified live on `poetry #7088`) |
+| **Reward-Hacking Defense** | Static tests stay broken forever | **Stage 4 Mill (`Author ↔ Solver ↔ Reviewer`)** + Mechanical Gate (`traps/` & `alternatives/`) auto-prunes brittle tests & catches escapes (**0% → 100%** live on `poetry #7088`) |
+| **Ecosystem Interop & Local Replay** | Custom internal folder format; GitHub PRs only | **`repoforge export --format harbor \| dpo-jsonl`** (Terminal-Bench / Harbor / verl drop-in) + **`repoforge snapshot`** (zero-PR local workspace replay) + **`--failure-cards`** targeted mining loop |
 
 ---
 
@@ -68,9 +69,24 @@ repoforge mine python-poetry/poetry --profile data_factory_tiered --skip-eval --
 # B) Contamination-Free Benchmark — mine multi-trap tasks, freeze 3x zero-FNR suites, and eval agents
 repoforge mine pallets/click --profile general_tiered --max-tasks 4 --workers 2
 
-# C) Self-Evolving Verifier & DPO Hard Negatives — catch reward hacking on Stage 3 rollouts
+# C) Self-Evolving Verifier, Reviewer Mill & DPO Hard Negatives
 repoforge evolve --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> \
   --max-rounds 2 --split train_build --auto-augment --regrade
+repoforge review --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> --run-mechanical-gate
+
+# D) Close the Data-Driven Loop: Feed Failure Cards Back Into Stage 1A Targeted Mining
+repoforge mine python-poetry/poetry \
+  --failure-cards cs_auto_pipeline/runs/<run_id>/coevolution/experience_bank.jsonl \
+  --enable-plugin failure_pattern_targeting
+
+# E) Export Standard Harbor Tasks (Terminal-Bench / Harbor / verl) or TRL DPO JSONL
+repoforge export --format harbor --run-dir cs_auto_pipeline/runs/<run_id> --out ./harbor_tasks --randomize-workspace
+repoforge export --format dpo-jsonl --run-dir cs_auto_pipeline/runs/<run_id> --out ./dpo_pairs.jsonl
+
+# F) Local Workspace Snapshot Replay (Zero GitHub PR Required!)
+repoforge snapshot /path/to/local/repo --base-ref HEAD \
+  --query "Empty input crashes parser; return [] without changing non-empty behavior." \
+  --export-harbor ./harbor_tasks
 ```
 
 > **No Docker right now?** Run `repoforge verify` to execute the full 5-gate zero-network test suite (47+ unit & cross-stage integration tests) in seconds.
@@ -89,10 +105,10 @@ Toggle any plug-in per run via `--enable-plugin <name>` / `--disable-plugin <nam
 
 | Slot | Where It Hooks In | Built-in External Plug-ins | What Problem It Solves |
 | :--- | :--- | :--- | :--- |
-| **Slot 1 · `candidate`** | Stage 1A / 1A.5 (Mining) | `deep_single_pr`<br>`anti_symmetry` / `anti_symmetry_v2_gate`<br>`weakness_hunter`<br>`issue_diff_precheck` / `issue_diff_precheck_gate` | Mines multi-file / multi-hunk bugfix PRs, scores structural asymmetry, and drops mismatched Issue↔PR pairs *before* paying Docker build cost. |
+| **Slot 1 · `candidate`** | Stage 1A / 1A.5 (Mining) | `deep_single_pr`<br>`anti_symmetry` / `anti_symmetry_v2_gate`<br>`weakness_hunter`<br>`failure_pattern_targeting` *(v2.2)*<br>`issue_diff_precheck` / `issue_diff_precheck_gate` | Mines multi-file / multi-hunk bugfix PRs, dynamically boosts commits matching Stage 4 `--failure-cards`, and drops mismatched Issue↔PR pairs *before* Docker build. |
 | **Slot 2 · `prompt_repro`** | Stage 2 (Packaging) | `commit_issue_fallback`<br>`dynamic_blind_stems`<br>`abl1_onduty_memo`<br>`surface_decouple_gate`<br>`surface_lazy_hard_gate` | Enables private/no-issue repos via de-identified commits (`issue_source` tagged), auto-extracts domain stems from `base_sha`, and blocks surface-patch shortcuts. |
 | **Slot 3 · `selector`** | Stage 2 & 4 (Test Panel) | `branchcov_reset_k16` *(default)*<br>`branchcov_reset_k8`<br>`cs_k16_per_trap_cap` / `trap_diversity_gate` | Selects compact `K`-test blind verifiers via zero-mutant `coverage.py` branch arcs (3× weight on modified functions) or legacy Patch-AST v3 mutants. |
-| **Slot 4 · `eval`** | Stage 3 (Screening & Buckets) | `tiered_1plus1` *(default)*<br>`rlvr_skip_screen`<br>`cheap_first_1plus1` / `formal_5x5_diversity` | Routes frozen tasks into difficulty buckets (`code_sense_hard`, `code_sense_medium`, `rlvr_train`, `easy_or_single_trap`) or skips eval for pure data factories. |
+| **Slot 4 · `eval`** | Stage 3 & 4 (Screening & Mill) | `tiered_1plus1` *(default)*<br>`rlvr_skip_screen`<br>`reviewer_mill` *(v2.2)*<br>`cheap_first_1plus1` / `formal_5x5_diversity` | Routes frozen tasks into difficulty buckets, skips eval for pure data factories, or activates the context-isolated Reviewer Mill (`clean / usable / disputed / unsolvable`). |
 
 ```bash
 # Example: enable commit fallback on a strict benchmark profile, or switch to fast K=8 RLVR selector
@@ -229,6 +245,7 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 - [`examples/02_fresh_benchmark.sh`](examples/02_fresh_benchmark.sh) — Build a contamination-free coding benchmark with concurrent Stage 2 workers.
 - [`examples/03_evolve_verifier.sh`](examples/03_evolve_verifier.sh) — Run Stage 4 co-evolution to catch reward hacking and export DPO pairs + experience checklists.
 - [`examples/04_branchcov_selector.py`](examples/04_branchcov_selector.py) — Use `BranchCov-Reset` directly as a fast zero-mutant Python library.
+- [`examples/05_harbor_snapshot_and_reviewer.py`](examples/05_harbor_snapshot_and_reviewer.py) — Offline end-to-end demo: `snapshot` → `Reviewer Mill` → randomized `Harbor Task` export in <1s.
 
 ---
 
@@ -241,8 +258,11 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 | `repoforge profiles` | Display all built-in profiles and every external plug-in across the 4 slots |
 | `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos |
 | `repoforge eval --run-dir <dir>` | Evaluate models/agents in `--network none` containers (supports `--experience-bank`) |
-| `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts |
-| `repoforge verify` | Run the 5-gate zero-network self-test suite (compile, AST hygiene, CLI smoke, configs, tests) |
+| `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (also emits `traps/` & `alternatives/`) |
+| `repoforge review --task-dir <dir>` | Run Context-Isolated Reviewer Mill + optional `--run-mechanical-gate` (`clean / usable / disputed / unsolvable`) |
+| `repoforge export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` or TRL/verl DPO JSONL |
+| `repoforge snapshot <local_repo>` | Package any local Git failure snapshot + fix diff into a replayable task (zero GitHub PR needed) |
+| `repoforge verify` | Run the 5-gate zero-network self-test suite (compile, AST hygiene, 12 CLI smoke, configs, 55+ tests) |
 
 ---
 

@@ -44,12 +44,11 @@ RepoForge is organized into **4 sequential pipeline stages** (Stages 0–3), a *
 - Runs either the zero-dependency built-in agent (`stage3_builtin_agent.py` — with `list_files`, `protected_rel` write-guards, sliding-window compaction, and Anthropic `cache_control` checkpoints) or an external CLI driver (`claude_cli`, `codex_cli`, `custom_cmd`).
 - Optionally injects de-identified cross-task checklists from `--experience-bank experience_bank.jsonl` (safe on `held_out_eval`).
 
-### Stage 4 · Bidirectional Verifier–Solver Co-Evolution (`coevolution_flywheel.py`)
+### Stage 4 · `Author ↔ Solver ↔ Reviewer` Mill & Closed Loop (`coevolution_flywheel.py`, `reviewer_mill.py`, `failure_cards.py`)
 - Runs strictly on `split="train_build"`.
-- Audits Stage 3 patches against the repo's official F2P tests (`orig_test.patch`) inside offline Docker to partition rollouts into 4 quadrants (`TP_CORRECT`, `TN_CAUGHT`, `FP_BRITTLE_REJECTION`, `FN_ESCAPED_DEFECT`).
-- **Verifier Evolution**:
-  - `Prune`: removes brittle blind tests that falsely reject valid patches.
-  - `Augment`: synthesizes targeted L2/L3 gap tests for escaped defects, verifies them in offline Docker, collects real `coverage.py` branch arcs (`collect_augmented_branch_rows_in_docker`), appends `rollout_fail:*` columns, and re-runs `BranchCov-Reset` with a non-regression rollback guard.
-- **Solver & RLVR Data Factory**:
-  - Distills de-identified L1/L2/L3 checklists into `experience_bank.jsonl`.
-  - Exports high-gradient on-policy preference pairs (`previously_escaped_newly_caught`, `L1_passed_L3_regressed`, `L1_passed_L2_boundary_missed`) into `hard_negatives.jsonl`.
+- **Oracle 4-Quadrant Audit + Proof Artifacts**: Grades Stage 3 patches against `orig_test.patch` in offline Docker and materializes verified `alternatives/*.patch` (valid fixes) and `traps/*.patch` (buggy/escaped fixes).
+- **Agent-Free Mechanical Gate** (`run_mechanical_gate_in_docker`): Verifies repeated `golden.patch` passes, `nop` failure, 100% `traps/` rejection (`FP ↓`), and 100% `alternatives/` acceptance (`FN ↓`) in one offline container run.
+- **Context-Isolated Reviewer Mill** (`repoforge review`): Audits executed Query, Verifier, and Solver rollouts (strictly blind to `traps/` and `alternatives/`) across a 6-category defect/shortcut taxonomy (`unsolvable_spec`, `spec_leakage`, `broken_or_flaky_verifier`, `over_constrained_check`, `under_constrained_check`, `history_or_test_tampering`) and classifies each task into 4 Mill states: `clean`, `usable`, `disputed`, or `unsolvable` (inspired by MiniMax-M4's MSynth/Mill architecture, arXiv:2612.11484).
+- **Standard Harbor & DPO Export** (`harbor_export.py`): Exports frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` directories (with `/logs/verifier/reward.txt` and optional `--randomize-workspace`) or TRL/verl `dpo.jsonl`.
+- **Closed Data-Driven Feedback Loop** (`failure_cards.py`): Feeds Stage 4 `experience_bank.jsonl` and `hard_negatives.jsonl` directly back into Stage 1A (`--failure-cards`) to boost mining of commits matching historical weak categories and failure modes.
+- **Workspace Snapshot Replay** (`snapshot_replay.py`): Packages any local Git working-tree or commit failure snapshot directly into a clean RepoForge / Harbor task with zero GitHub PR dependency.

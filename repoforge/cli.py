@@ -8,6 +8,9 @@ Subcommands:
   repoforge mine       Mine & freeze verified Docker tasks + blind tests from Python repos
   repoforge eval       Evaluate coding agents in --network none Docker containers
   repoforge evolve     Run Stage 4 Verifier-Solver Co-Evolution Flywheel on agent rollouts
+  repoforge export     Export frozen tasks to Harbor Task or TRL/verl DPO JSONL format
+  repoforge snapshot   Package any local Git workspace failure + fix diff into a replayable task
+  repoforge review     Run Oracle-Free Adversarial Reviewer Mill (Spec / FN / FP audit)
   repoforge verify     Run the 5-gate zero-network self-test suite
 """
 from __future__ import annotations
@@ -298,6 +301,8 @@ def cmd_mine(args: argparse.Namespace, passthrough: list[str]) -> int:
             cmd.append("--coevolution-apply-to-task")
     if args.experience_bank:
         cmd.extend(["--experience-bank", args.experience_bank])
+    for fc in args.failure_cards:
+        cmd.extend(["--failure-cards", str(Path(fc).resolve())])
     for pl in args.enable_plugin:
         cmd.extend(["--enable-plugin", pl])
     for pl in args.disable_plugin:
@@ -345,6 +350,76 @@ def cmd_evolve(args: argparse.Namespace, passthrough: list[str]) -> int:
     return _run_subprocess(cmd)
 
 
+def cmd_export(args: argparse.Namespace, passthrough: list[str]) -> int:
+    cmd = [
+        sys.executable,
+        str(PIPELINE_DIR / "harbor_export.py"),
+        "--format", args.format,
+        "--out", str(Path(args.out).resolve()),
+    ]
+    if args.task_dir:
+        cmd.extend(["--task-dir", str(Path(args.task_dir).resolve())])
+    if args.run_dir:
+        cmd.extend(["--run-dir", str(Path(args.run_dir).resolve())])
+    if args.source:
+        cmd.extend(["--source", str(Path(args.source).resolve())])
+    if args.format == "harbor":
+        cmd.extend(["--reward-mode", args.reward_mode])
+        if args.no_evolved:
+            cmd.append("--no-evolved")
+        if args.no_copy_workspace:
+            cmd.append("--no-copy-workspace")
+        if args.randomize_workspace:
+            cmd.append("--randomize-workspace")
+        for b in args.bucket:
+            cmd.extend(["--bucket", b])
+    cmd.extend(passthrough)
+    return _run_subprocess(cmd)
+
+
+def cmd_snapshot(args: argparse.Namespace, passthrough: list[str]) -> int:
+    cmd = [
+        sys.executable,
+        str(PIPELINE_DIR / "snapshot_replay.py"),
+        str(Path(args.repo_dir).resolve()),
+        "--out-dir", str(Path(args.out_dir).resolve()),
+        "--base-ref", args.base_ref,
+        "--bucket", args.bucket,
+    ]
+    if args.task_id:
+        cmd.extend(["--task-id", args.task_id])
+    if args.fix_ref:
+        cmd.extend(["--fix-ref", args.fix_ref])
+    if args.query:
+        cmd.extend(["--query", args.query])
+    if args.query_file:
+        cmd.extend(["--query-file", str(Path(args.query_file).resolve())])
+    if args.test_file:
+        cmd.extend(["--test-file", str(Path(args.test_file).resolve())])
+    if args.repro_file:
+        cmd.extend(["--repro-file", str(Path(args.repro_file).resolve())])
+    if args.deidentify_query:
+        cmd.append("--deidentify-query")
+    if args.export_harbor:
+        cmd.extend(["--export-harbor", str(Path(args.export_harbor).resolve())])
+    cmd.extend(passthrough)
+    return _run_subprocess(cmd)
+
+
+def cmd_review(args: argparse.Namespace, passthrough: list[str]) -> int:
+    cmd = [
+        sys.executable,
+        str(PIPELINE_DIR / "reviewer_mill.py"),
+        "--task-dir", str(Path(args.task_dir).resolve()),
+    ]
+    if args.use_llm:
+        cmd.append("--use-llm")
+    if args.run_mechanical_gate:
+        cmd.append("--run-mechanical-gate")
+    cmd.extend(passthrough)
+    return _run_subprocess(cmd)
+
+
 def cmd_verify(_args: argparse.Namespace) -> int:
     return _run_subprocess([sys.executable, str(PIPELINE_DIR / "verify_repo.py")])
 
@@ -388,6 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mine.add_argument("--coevolution-auto-augment", action="store_true", help="Auto-synthesize gap tests for escaped defects in Stage 4")
     p_mine.add_argument("--coevolution-apply-to-task", action="store_true", help="Promote converged evolved suite into task tests/test_suite.py")
     p_mine.add_argument("--experience-bank", default=None, help="Path to experience_bank.jsonl for blind Solver injection in Stage 3")
+    p_mine.add_argument("--failure-cards", action="append", default=[], help="JSON/JSONL failure-pattern cards (e.g. experience_bank.jsonl) to guide targeted Stage 1A mining")
     p_mine.add_argument("--enable-plugin", action="append", default=[], help="Enable an external plugin by name (repeatable)")
     p_mine.add_argument("--disable-plugin", action="append", default=[], help="Disable an external plugin by name (repeatable)")
 
@@ -409,6 +485,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_evo.add_argument("--apply-to-task", action="store_true", help="Overwrite tests/test_suite.py once converged")
     p_evo.add_argument("--bank-dir", default=None, help="Directory to store experience_bank.jsonl and hard_negatives.jsonl")
 
+    p_exp = sub.add_parser("export", help="Export frozen tasks to standard Harbor Task or DPO JSONL format")
+    p_exp.add_argument("--format", choices=["harbor", "dpo-jsonl"], default="harbor")
+    p_exp.add_argument("--task-dir", default=None, help="Single frozen task directory")
+    p_exp.add_argument("--run-dir", default=None, help="Pipeline run directory (batch export)")
+    p_exp.add_argument("--source", default=None, help="Source hard_negatives.jsonl or run_dir (for dpo-jsonl)")
+    p_exp.add_argument("--out", required=True, help="Output directory (harbor) or .jsonl file (dpo-jsonl)")
+    p_exp.add_argument("--reward-mode", choices=["binary", "fractional"], default="binary")
+    p_exp.add_argument("--no-evolved", action="store_true", help="Ignore Stage 4 evolved suite and export Stage 2 suite")
+    p_exp.add_argument("--no-copy-workspace", action="store_true", help="Skip copying workspace/repo")
+    p_exp.add_argument("--randomize-workspace", action="store_true", help="Use randomized container path (/workspace/ws_<hash>) to prevent path overfitting")
+    p_exp.add_argument("--bucket", action="append", default=[], help="Filter by bucket name when batch-exporting")
+
+    p_snap = sub.add_parser("snapshot", help="Package a local Git workspace failure snapshot + fix diff into a replayable task")
+    p_snap.add_argument("repo_dir", help="Path to local Git repository")
+    p_snap.add_argument("--out-dir", default="runs/snapshots", help="Destination directory for <task_id>/")
+    p_snap.add_argument("--task-id", default=None, help="Custom task ID")
+    p_snap.add_argument("--base-ref", default="HEAD", help="Baseline Git ref before the fix (e.g. HEAD or HEAD~1)")
+    p_snap.add_argument("--fix-ref", default=None, help="Fixed Git ref (omit to capture working-tree diff)")
+    p_snap.add_argument("--query", default="", help="Natural-language problem description")
+    p_snap.add_argument("--query-file", default=None, help="Read problem description from a file")
+    p_snap.add_argument("--test-file", default=None, help="Custom pytest verifier file to bundle")
+    p_snap.add_argument("--repro-file", default=None, help="Optional reproduce_issue.py script")
+    p_snap.add_argument("--bucket", default="rlvr_train")
+    p_snap.add_argument("--deidentify-query", action="store_true")
+    p_snap.add_argument("--export-harbor", default=None, help="Also export directly to Harbor format in this directory")
+
+    p_rev = sub.add_parser("review", help="Run Oracle-Free Adversarial Reviewer Mill on a task (Spec / FN / FP audit)")
+    p_rev.add_argument("--task-dir", required=True, help="Frozen or snapshot task directory")
+    p_rev.add_argument("--use-llm", action="store_true", help="Enable optional LLM Reviewer pass alongside static AST audit")
+    p_rev.add_argument("--run-mechanical-gate", action="store_true", help="Run Agent-Free Mechanical Gate in Docker (golden 2x, nop, traps/, alternatives/)")
+
     sub.add_parser("verify", help="Run the 5-gate zero-network self-test suite")
     return p
 
@@ -428,6 +535,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_eval(args, passthrough)
     if args.command == "evolve":
         return cmd_evolve(args, passthrough)
+    if args.command == "export":
+        return cmd_export(args, passthrough)
+    if args.command == "snapshot":
+        return cmd_snapshot(args, passthrough)
+    if args.command == "review":
+        return cmd_review(args, passthrough)
     if args.command == "verify":
         return cmd_verify(args)
     parser.error(f"Unknown command: {args.command}")

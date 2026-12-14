@@ -42,6 +42,7 @@ KNOWN_CANDIDATE_PLUGINS = {
     "anti_symmetry_v2_diagnostic",
     "anti_symmetry_v2_gate",
     "weakness_hunter",
+    "failure_pattern_targeting",
     "issue_diff_precheck",
     "issue_diff_precheck_gate",
 }
@@ -60,7 +61,7 @@ KNOWN_SELECTOR_PLUGINS = {
     "branchcov_reset_k16",
     "branchcov_reset_k8",
 }
-KNOWN_EVAL_PLUGINS = {"cheap_first_1plus1", "tiered_1plus1", "formal_5x5_diversity", "rlvr_skip_screen"}
+KNOWN_EVAL_PLUGINS = {"cheap_first_1plus1", "tiered_1plus1", "formal_5x5_diversity", "rlvr_skip_screen", "reviewer_mill"}
 
 
 @dataclass
@@ -171,6 +172,8 @@ def load_profile(
             elif pl == "issue_diff_precheck_gate":
                 prof.params["issue_diff_precheck_enabled"] = True
                 prof.params["issue_diff_precheck_hard_gate"] = True
+            elif pl == "failure_pattern_targeting":
+                prof.params["failure_pattern_targeting_enabled"] = True
         elif pl in KNOWN_PROMPT_PLUGINS:
             if pl not in prof.prompt_plugins:
                 prof.prompt_plugins.append(pl)
@@ -197,6 +200,8 @@ def load_profile(
                     prof.params["k"] = 16
             elif pl == "cs_k16_per_trap_cap":
                 prof.params["panel_mode"] = "patch_ast_v3"
+        elif pl == "reviewer_mill":
+            prof.params["reviewer_mill_enabled"] = True
         elif pl in KNOWN_EVAL_PLUGINS:
             prof.eval_plugin = pl
         else:
@@ -213,6 +218,10 @@ def load_profile(
         if pl == "issue_diff_precheck":
             prof.params["issue_diff_precheck_enabled"] = False
             prof.params["issue_diff_precheck_hard_gate"] = False
+        if pl == "failure_pattern_targeting":
+            prof.params["failure_pattern_targeting_enabled"] = False
+        if pl == "reviewer_mill":
+            prof.params["reviewer_mill_enabled"] = False
         if pl == "issue_diff_precheck_gate":
             prof.params["issue_diff_precheck_hard_gate"] = False
         if pl in prof.prompt_plugins:

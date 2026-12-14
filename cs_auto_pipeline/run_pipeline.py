@@ -195,6 +195,7 @@ def main():
     ap.add_argument("--allow-reused-repos", action="store_true", help="Allow re-running repos seen in prior runs (commit-level dedup still skips already-frozen SHAs)")
     ap.add_argument("--stage2-workers", type=int, default=1, help="Concurrent candidate workers in Stage 2 (1=serial)")
     ap.add_argument("--experience-bank", default=None, help="Optional experience_bank.jsonl injected blindly into Stage 3 Solver")
+    ap.add_argument("--failure-cards", action="append", default=[], help="Optional experience_bank/hard_negatives/failure-card JSONL fed back into Stage 1A targeted mining")
     ap.add_argument("--experience-top-k", type=int, default=5)
     ap.add_argument("--split", choices=("train_build", "held_out_eval"), default="train_build")
     ap.add_argument("--coevolution-rounds", type=int, default=0, help="If >0 on split=train_build, run Stage 4 Verifier-Solver coevolution loop")
@@ -239,6 +240,7 @@ def main():
         anchor_sha=a.anchor_sha,
         mining_mode=a.mining_mode,
         profile=prof,
+        failure_cards_paths=a.failure_cards or None,
     )
     run_stage2(
         run_dir,

@@ -33,6 +33,7 @@ from env_deps import (
     render_repo_dockerfile,
     resolve_base_env_packages,
 )
+from failure_cards import load_failure_cards, score_candidate_against_failure_cards
 from experience_plugins import (
     ExperienceProfile,
     evaluate_candidate_plugins,
@@ -191,6 +192,7 @@ def mine_repo_commits_static(
     profile: ExperienceProfile | None = None,
     anchor_sha: str | None = None,
     skip_commits: set[str] | None = None,
+    failure_cards: list[dict] | None = None,
 ) -> dict:
     prof = profile or load_profile("code_sense")
     repo_path = Path(repo_rec["local_path"])
@@ -334,6 +336,18 @@ def mine_repo_commits_static(
         has_issue_or_pr_ref = bool(re.search(r"#\d+", effective_subject + "\n" + body[:800]))
         has_explicit_issue_ref = bool(re.search(r"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed))\s*:?\s*#\d+", effective_subject + "\n" + body[:800]))
 
+        fc_bonus = 0.0
+        fc_meta: dict = {}
+        if failure_cards and prof.params.get("failure_pattern_targeting_enabled", True):
+            fc_bonus, fc_meta = score_candidate_against_failure_cards(
+                failure_cards,
+                src_files=func_files,
+                n_func_hunks=len(func_hunks),
+                src_diff=src_diff,
+                subject=effective_subject,
+                commit_body=body,
+            )
+
         score = (
             3.0 * len(func_files)
             + 2.0 * min(len(func_hunks), 10)
@@ -341,6 +355,7 @@ def mine_repo_commits_static(
             + 2.0 * min(inv_hits, 6)
             + (4.5 if has_explicit_issue_ref else (2.0 if has_issue_or_pr_ref else 0.0))
             + plug_bonus
+            + fc_bonus
             - (10.0 if is_feat_like else 0.0)
             - 2.0 * new_pub_defs
         )
@@ -371,6 +386,7 @@ def mine_repo_commits_static(
                 "inv_hits": inv_hits,
                 "has_explicit_issue_ref": has_explicit_issue_ref,
                 "plugin_meta": plug_meta,
+                "failure_card_meta": fc_meta,
                 "static_score": round(score, 2),
                 "golden_patch": src_diff,
                 "test_patch": test_diff,
@@ -1117,10 +1133,14 @@ def run_stage1(
     anchor_sha: str | None = None,
     mining_mode: str = "deep_single",
     profile: ExperienceProfile | None = None,
+    failure_cards_paths: list[Path | str] | None = None,
 ) -> dict:
     from stage1_cluster_synth import mine_repo_pr_clusters_static, probe_cluster_in_docker
 
     prof = profile or load_profile("code_sense")
+    loaded_cards = load_failure_cards(failure_cards_paths)
+    if loaded_cards:
+        print(f"[STAGE1A-TARGETED] Loaded {len(loaded_cards)} failure-pattern card(s) for targeted weakness mining.", flush=True)
     if cluster_mode and mining_mode == "deep_single":
         mining_mode = "cluster"
 
@@ -1156,6 +1176,7 @@ def run_stage1(
                 profile=prof,
                 anchor_sha=anchor_sha,
                 skip_commits=repo_skip_shas,
+                failure_cards=loaded_cards,
             )
             if mining_mode == "hybrid" and not sr["selected_for_exec"]:
                 print(f"  -> 0 deep single-PRs in {r['repo']}, falling back to PR-cluster mining (size={cluster_size})...", flush=True)
@@ -1423,6 +1444,7 @@ def main():
     ap.add_argument("--enable-plugin", action="append", default=[])
     ap.add_argument("--disable-plugin", action="append", default=[])
     ap.add_argument("--github-token-file", default=None)
+    ap.add_argument("--failure-cards", action="append", default=[], help="JSON/JSONL failure-pattern cards (e.g. experience_bank.jsonl) for targeted Stage 1A mining")
     ap.add_argument("--merge", action="store_true")
     a = ap.parse_args()
     if a.github_token_file:
@@ -1443,6 +1465,7 @@ def main():
             anchor_sha=a.anchor_sha,
             mining_mode=a.mining_mode,
             profile=prof,
+            failure_cards_paths=a.failure_cards or None,
         )
 
 

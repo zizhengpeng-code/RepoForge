@@ -1615,6 +1615,8 @@ def run_coevolution_round(
     bank_root = Path(bank_dir) if bank_dir else (task_dir / "coevolution")
     _append_jsonl(bank_root / "experience_bank.jsonl", exp_rules, dedup_key="rule_id")
     _append_jsonl(bank_root / "hard_negatives.jsonl", hard_negs, dedup_key="pair_id")
+    from reviewer_mill import export_rollouts_to_proof_artifacts
+    export_rollouts_to_proof_artifacts(task_dir, distill_rollouts)
 
     report = {
         "task_id": manifest["task_id"],

@@ -36,7 +36,8 @@
 | **盲测筛选速度** | 跑 34～100 个 AST 变异体（60～180 秒/题） | **`BranchCov-Reset`** C 级分支覆盖单次追踪（**实测 ~9 秒**，修改函数 3 倍权重，零变异体） |
 | **私仓 / 无 Issue 仓库** | 没有 GitHub Issue 直接报废 | 开启 `commit_issue_fallback` 外挂即可严格脱敏兜底，并自动打 `issue_source` 溯源标 |
 | **隔离 Agent 评测** | 裸机直跑不安全，或绑定某一家私有 CLI | `--network none --cap-drop ALL` 断网沙箱 + 双协议本地代理 + 内置零依赖 Agent（**实测 92.2% 提示缓存命中**） |
-| **防 Reward Hacking** | 静态测试集有漏洞永远发现不了 | **Stage 4 双向协同飞轮**自动删误杀测试、补写逃逸缺口测试（`poetry #7088` 实测准确率 **0% → 100%**） |
+| **防 Reward Hacking** | 静态测试集有漏洞永远发现不了 | **Stage 4 三角 Mill（`Author ↔ Solver ↔ Reviewer`）** + Mechanical Gate（`traps/` 全挂、`alternatives/` 全过），`poetry #7088` 实测准确率 **0% → 100%** |
+| **生态直通 & 本地回放** | 私有目录结构、只能挖 GitHub PR | **`repoforge export --format harbor \| dpo-jsonl`**（直通 Harbor / Terminal-Bench / verl）+ **`repoforge snapshot`**（零 PR 本地快照打包）+ **`--failure-cards`** 弱项定向回流挖新题 |
 
 ---
 
@@ -68,9 +69,24 @@ repoforge mine python-poetry/poetry --profile data_factory_tiered --skip-eval --
 # 场景 B：自建防污染编程基准（并发打包 + 3x 零误杀冻结 + 难度分桶 + 隔离模型评测）
 repoforge mine pallets/click --profile general_tiered --max-tasks 4 --workers 2
 
-# 场景 C：抓 Agent 的 Reward Hacking + 自动强化盲测 + 导出 DPO 难负例与避坑经验库
+# 场景 C：抓 Reward Hacking + 机械门禁/Reviewer 审校 + 导出 DPO 难负例
 repoforge evolve --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> \
   --max-rounds 2 --split train_build --auto-augment --regrade
+repoforge review --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> --run-mechanical-gate
+
+# 场景 D：把失败模式卡片反向喂回 Stage 1A，定向挖掘弱项新题（完整大闭环）
+repoforge mine python-poetry/poetry \
+  --failure-cards cs_auto_pipeline/runs/<run_id>/coevolution/experience_bank.jsonl \
+  --enable-plugin failure_pattern_targeting
+
+# 场景 E：一键导出标准 Harbor 任务（Terminal-Bench / Harbor / verl 直用）或 DPO JSONL
+repoforge export --format harbor --run-dir cs_auto_pipeline/runs/<run_id> --out ./harbor_tasks --randomize-workspace
+repoforge export --format dpo-jsonl --run-dir cs_auto_pipeline/runs/<run_id> --out ./dpo_pairs.jsonl
+
+# 场景 F：本地工作区快照回放（不依赖 GitHub PR，把私仓翻车现场一键变成可回放任务）
+repoforge snapshot /path/to/local/repo --base-ref HEAD \
+  --query "空输入会导致解析器崩溃，应返回空列表且不影响非空输入。" \
+  --export-harbor ./harbor_tasks
 ```
 
 > **手头暂时没装 Docker？** 直接运行 `repoforge verify`，几秒内就能零网络跑完 5 重工程门禁（字节码编译 + AST 安全扫描 + CLI 冒烟 + 配置校验 + 47+ 项单元与跨阶段集成测试）。
@@ -85,10 +101,10 @@ RepoForge 刻意把**“不可妥协的安全/验证内核”**与**“可随业
 
 | 外挂槽位 | 挂载阶段 | 内置外置外挂清单 | 解决什么实际问题 |
 | :--- | :--- | :--- | :--- |
-| **Slot 1 · `candidate`**<br>候选挖掘外挂 | Stage 1A / 1A.5 | `deep_single_pr`<br>`anti_symmetry` / `anti_symmetry_v2_gate`<br>`weakness_hunter`<br>`issue_diff_precheck` / `issue_diff_precheck_gate` | 挖掘跨文件/多 hunk 真实修复提交、识别非对称陷阱，并在**构建 Docker 之前**低成本拦截 Issue 与 PR 错配的脏样本。 |
+| **Slot 1 · `candidate`**<br>候选挖掘外挂 | Stage 1A / 1A.5 | `deep_single_pr`<br>`anti_symmetry` / `anti_symmetry_v2_gate`<br>`weakness_hunter`<br>`failure_pattern_targeting` *（v2.2）*<br>`issue_diff_precheck` / `issue_diff_precheck_gate` | 挖掘跨文件/多 hunk 真实修复提交、读取 Stage 4 `--failure-cards` 动态加权弱项提交，并在构建 Docker 前拦截 Issue-PR 错配。 |
 | **Slot 2 · `prompt_repro`**<br>题面与复现外挂 | Stage 2 | `commit_issue_fallback`<br>`dynamic_blind_stems`<br>`abl1_onduty_memo`<br>`surface_decouple_gate`<br>`surface_lazy_hard_gate` | 让无 Issue 的开源直推仓/企业私仓也能用（严格脱敏 commit 文案）；从 `base_sha` 动态提领域词干；拦截“只改入口特判”的浅修捷径。 |
 | **Slot 3 · `selector`**<br>盲测面板选测外挂 | Stage 2 & 4 | `branchcov_reset_k16` *（默认）*<br>`branchcov_reset_k8`<br>`cs_k16_per_trap_cap` / `trap_diversity_gate` | 用 `coverage.py` C 级分支弧单次追踪 + 饱和重置贪心选出精简 `K` 测（改动函数 3 倍权重，~9s）；也可随时切回 Patch-AST v3 变异体面板。 |
-| **Slot 4 · `eval`**<br>评测与分桶外挂 | Stage 3 | `tiered_1plus1` *（默认）*<br>`rlvr_skip_screen`<br>`cheap_first_1plus1` / `formal_5x5_diversity` | 把通过 3x 零误杀的任务按难度分桶沉淀到 `buckets/`（`hard / medium / rlvr_train / easy`），不再一刀切浪费；数据工厂档位可直接跳过模型筛。 |
+| **Slot 4 · `eval`**<br>评测与审校外挂 | Stage 3 & 4 | `tiered_1plus1` *（默认）*<br>`rlvr_skip_screen`<br>`reviewer_mill` *（v2.2）*<br>`cheap_first_1plus1` / `formal_5x5_diversity` | 难度分桶沉淀到 `buckets/`、数据工厂跳过模型筛，或启用上下文隔离的 Reviewer 审校器（输出 `clean / usable / disputed / unsolvable` 四态）。 |
 
 ```bash
 # 示例：在严格基准档位上临时外挂“无 Issue 兜底”和“快速 K=8 选测”
@@ -167,6 +183,7 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 - [`examples/02_fresh_benchmark.sh`](examples/02_fresh_benchmark.sh) — 从最新开源 PR 并发挖掘防污染代码基准
 - [`examples/03_evolve_verifier.sh`](examples/03_evolve_verifier.sh) — 单独跑 Stage 4 飞轮，抓 Reward Hacking 并导出 DPO 难负例
 - [`examples/04_branchcov_selector.py`](examples/04_branchcov_selector.py) — 把 `BranchCov-Reset` 当作纯 Python 库直接集成到你自己的测试筛选脚本里
+- [`examples/05_harbor_snapshot_and_reviewer.py`](examples/05_harbor_snapshot_and_reviewer.py) — 零依赖离线体验：`snapshot` 本地快照 → `Reviewer Mill` 四态审校 → 导出随机路径 `Harbor Task`（<1s）
 
 ---
 
@@ -179,8 +196,11 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 | `repoforge profiles` | 列出全部档位及 4 大外挂槽位里的所有外挂 |
 | `repoforge mine <仓库...>` | 对 GitHub 仓、Git URL 或本地仓库路径一键跑全链路 |
 | `repoforge eval --run-dir <目录>` | 在断网容器内评测任意模型/Agent（支持 `--experience-bank` 盲注入） |
-| `repoforge evolve --task-dir <目录>` | 在 `train_build` 划分上跑 Stage 4 双向协同飞轮 |
-| `repoforge verify` | 零网络运行 5 重质量门禁（编译、AST 扫描、CLI 冒烟、配置校验、全量测试） |
+| `repoforge evolve --task-dir <目录>` | 在 `train_build` 上跑 Stage 4 协同飞轮（同步生成 `traps/` 与 `alternatives/` 证明补丁） |
+| `repoforge review --task-dir <目录>` | 运行上下文隔离的 Reviewer Mill + 可选 `--run-mechanical-gate` 四态审校 |
+| `repoforge export --format harbor\|dpo-jsonl` | 一键导出标准 Harbor 任务目录（支持 `--randomize-workspace`）或 DPO JSONL |
+| `repoforge snapshot <本地仓>` | 把任意本地 Git 翻车现场 + 修复 diff 封装为可回放任务（零 GitHub PR 依赖） |
+| `repoforge verify` | 零网络运行 5 重质量门禁（编译、AST 扫描、12 个 CLI 冒烟、配置校验、55+ 项测试） |
 
 ---
 

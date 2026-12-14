@@ -78,6 +78,7 @@ def resolve_role_endpoint(
         "precheck": MODEL_FLASH,
         "domain_stems": MODEL_FLASH,
         "lazy_probe": MODEL_FLASH,
+        "reviewer": MODEL_ASTRA,
         "solver_cheap": MODEL_QWEN,
         "solver_strong": MODEL_ASTRA,
     }

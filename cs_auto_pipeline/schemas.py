@@ -14,6 +14,7 @@ VALID_ISSUE_SOURCES = {
     "github_independent_issue",
     "commit_deidentified",
     "mixed_issue_and_commit_deidentified",
+    "workspace_snapshot",
     "none",
 }
 

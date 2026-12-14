@@ -1,0 +1,370 @@
+"""End-to-end tests for RepoForge v2.2 MSynth-inspired breakthroughs:
+  1. Official Harbor Task `(Query, World, Verifier)` & TRL/verl DPO JSONL export
+  2. Closed-loop Failure-Pattern Cards -> Stage 1A targeted weakness mining
+  3. Workspace Snapshot Replay (`snapshot_replay.py`) with zero GitHub PR required
+  4. Oracle-Free Adversarial Reviewer Mill (`Author <-> Solver <-> Reviewer`)
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from experience_plugins import load_profile
+from failure_cards import load_failure_cards, score_candidate_against_failure_cards
+from harbor_export import export_dpo_preference_jsonl, export_run_to_harbor, export_task_to_harbor
+from reviewer_mill import export_rollouts_to_proof_artifacts, review_task_and_rollouts, run_mechanical_gate_in_docker
+from snapshot_replay import capture_workspace_snapshot
+from stage0_repo_gate import run_stage0
+from stage1_mine_candidates import mine_repo_commits_static
+from test_cross_stage_integration import _init_synthetic_git_repo
+
+
+class RepoForgeV22Tests(unittest.TestCase):
+    def test_harbor_and_dpo_export_prefers_evolved_suite(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            run_dir = root / "run_01"
+            task_dir = run_dir / "tasks" / "CS-HARBOR-01"
+            (task_dir / "workspace" / "repo" / "src").mkdir(parents=True)
+            (task_dir / "solution").mkdir(parents=True)
+            (task_dir / "tests").mkdir(parents=True)
+            (task_dir / "coevolution" / "round_1").mkdir(parents=True)
+
+            (task_dir / "workspace" / "repo" / "src" / "app.py").write_text("X = 1\n", encoding="utf-8")
+            (task_dir / "instruction.md").write_text("Fix empty input handling across modules.\n", encoding="utf-8")
+            (task_dir / "reproduce_issue.py").write_text("assert False\n", encoding="utf-8")
+            (task_dir / "solution" / "golden.patch").write_text(
+                "diff --git a/src/app.py b/src/app.py\n+++ b/src/app.py\n+X = 2\n",
+                encoding="utf-8",
+            )
+            (task_dir / "tests" / "test_suite.py").write_text("def test_v1():\n    assert True\n", encoding="utf-8")
+            evolved_p = task_dir / "coevolution" / "round_1" / "test_suite_evolved.py"
+            evolved_p.write_text("def test_v2_evolved():\n    assert 2 == 2\n", encoding="utf-8")
+            (task_dir / "coevolution" / "coevolution_summary.json").write_text(
+                json.dumps({"rolled_back": False, "evolved_suite_path": str(evolved_p)}),
+                encoding="utf-8",
+            )
+            (task_dir / "version_manifest.json").write_text(
+                json.dumps({
+                    "task_id": "CS-HARBOR-01",
+                    "runner_image": "repoforge-base:v1",
+                    "source_repository": "https://github.com/demo/app",
+                    "commit_sha": "abc12345",
+                    "baseline_commit": "00011122",
+                    "pythonpath_rel": ["src", "."],
+                    "bucket": "code_sense_hard",
+                    "issue_source": "github_independent_issue",
+                }),
+                encoding="utf-8",
+            )
+
+            # 1. Batch export to Harbor format
+            harbor_out = root / "harbor_tasks"
+            idx = export_run_to_harbor(run_dir, harbor_out, reward_mode="fractional")
+            self.assertEqual(idx["exported_count"], 1)
+            h_dir = harbor_out / "CS-HARBOR-01"
+            self.assertTrue((h_dir / "task.toml").is_file())
+            self.assertTrue((h_dir / "instruction.md").is_file())
+            self.assertTrue((h_dir / "environment" / "Dockerfile").is_file())
+            self.assertTrue((h_dir / "environment" / "workspace" / "repo" / "src" / "app.py").is_file())
+            self.assertTrue((h_dir / "solution" / "solve.sh").is_file())
+            self.assertTrue((h_dir / "tests" / "test.sh").is_file())
+
+            # Must prefer Stage 4 evolved suite and write standard /logs/verifier/reward.txt
+            self.assertIn("test_v2_evolved", (h_dir / "tests" / "test_suite.py").read_text(encoding="utf-8"))
+            self.assertIn("reward.txt", (h_dir / "tests" / "test.sh").read_text(encoding="utf-8"))
+            self.assertIn('REWARD_MODE="fractional"', (h_dir / "tests" / "test.sh").read_text(encoding="utf-8"))
+            toml_txt = (h_dir / "task.toml").read_text(encoding="utf-8")
+            self.assertIn('difficulty = "hard"', toml_txt)
+            self.assertIn('verifier_origin = "stage4_evolved"', toml_txt)
+            self.assertIn("harbor-canary", (h_dir / "instruction.md").read_text(encoding="utf-8"))
+
+            # 2. DPO JSONL export from hard_negatives.jsonl
+            (run_dir / "coevolution").mkdir(parents=True)
+            (run_dir / "coevolution" / "hard_negatives.jsonl").write_text(
+                json.dumps({
+                    "pair_id": "hn_1",
+                    "task_id": "CS-HARBOR-01",
+                    "repo": "demo/app",
+                    "negative_type": "previously_escaped_newly_caught",
+                    "failed_layer": "L3",
+                    "failed_tests": ["test_v2_evolved"],
+                    "instruction": "Fix empty input handling.",
+                    "chosen_patch": "diff --git a/a.py b/a.py\n+good\n",
+                    "rejected_patch": "diff --git a/a.py b/a.py\n+bad\n",
+                }) + "\n",
+                encoding="utf-8",
+            )
+            dpo_out = root / "dpo.jsonl"
+            dpo_res = export_dpo_preference_jsonl(run_dir, dpo_out)
+            self.assertEqual(dpo_res["pairs_written"], 1)
+            row = json.loads(dpo_out.read_text(encoding="utf-8").strip())
+            self.assertEqual(row["prompt"], "Fix empty input handling.")
+            self.assertIn("+good", row["chosen"])
+            self.assertIn("+bad", row["rejected"])
+            self.assertEqual(row["metadata"]["failed_layer"], "L3")
+
+    def test_failure_cards_feedback_loop_boosts_stage1a_targeted_mining(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_repo = root / "origin_repo"
+            _init_synthetic_git_repo(src_repo)
+            run_dir = root / "run_01"
+            run_dir.mkdir()
+            s0 = run_stage0(run_dir, [str(src_repo)], depth=20, min_py=2, dedup_previous_runs=False, require_base_smoke=False)
+            repo_rec = s0["repos"][0]
+
+            # Build failure cards from Stage 4 experience_bank.jsonl + hard_negatives.jsonl
+            eb_path = root / "experience_bank.jsonl"
+            eb_path.write_text(
+                json.dumps({
+                    "rule_id": "exp_null_01",
+                    "layer": "L2",
+                    "contrast_signals": ["under_scoped_file_coverage", "missing_null_or_empty_boundary_guard"],
+                    "domain_tags": ["normalization", "cache"],
+                }) + "\n",
+                encoding="utf-8",
+            )
+            cards = load_failure_cards(eb_path)
+            self.assertEqual(len(cards), 1)
+            self.assertIn("missing_null_or_empty_boundary_guard", cards[0]["signals"])
+
+            prof = load_profile("general_tiered", enable_plugins=["failure_pattern_targeting"])
+            sr_plain = mine_repo_commits_static(
+                repo_rec,
+                max_commits=20,
+                top_k=4,
+                min_func_files=int(prof.params["stage1a_min_func_files"]),
+                min_func_hunks=int(prof.params["stage1a_min_func_hunks"]),
+                profile=prof,
+                failure_cards=None,
+            )
+            sr_targeted = mine_repo_commits_static(
+                repo_rec,
+                max_commits=20,
+                top_k=4,
+                min_func_files=int(prof.params["stage1a_min_func_files"]),
+                min_func_hunks=int(prof.params["stage1a_min_func_hunks"]),
+                profile=prof,
+                failure_cards=cards,
+            )
+            self.assertEqual(len(sr_targeted["selected_for_exec"]), 1)
+            c_plain = sr_plain["selected_for_exec"][0]
+            c_targ = sr_targeted["selected_for_exec"][0]
+            self.assertGreater(c_targ["static_score"], c_plain["static_score"])
+            self.assertGreater(c_targ["failure_card_meta"]["bonus"], 0.0)
+            self.assertIn("missing_null_or_empty_boundary_guard", c_targ["failure_card_meta"]["matched_signals"])
+
+            # Verify direct scorer cap behavior
+            bonus, meta = score_candidate_against_failure_cards(
+                cards,
+                src_files=["a.py", "b.py"],
+                n_func_hunks=4,
+                src_diff="+if x is None:\n+    return []\n",
+                subject="fix cache normalization",
+            )
+            self.assertGreater(bonus, 0.0)
+            self.assertIn("exp_null_01", meta["matched_cards"])
+
+    def test_workspace_snapshot_replay_committed_and_working_tree(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "my_local_proj"
+            base_sha, fix_sha = _init_synthetic_git_repo(repo)
+
+            # 1. Capture committed fix (HEAD~1 -> HEAD) + one-shot Harbor export
+            snap_out = root / "snapshots"
+            harbor_out = root / "harbor_from_snap"
+            res = capture_workspace_snapshot(
+                repo,
+                snap_out,
+                task_id="SNAP-LOCAL-01",
+                base_ref=base_sha,
+                fix_ref=fix_sha,
+                query_text="Empty items and None cache keys should be safely ignored without errors.",
+                export_harbor_dir=harbor_out,
+            )
+            self.assertEqual(res["task_id"], "SNAP-LOCAL-01")
+            self.assertEqual(res["issue_source"], "workspace_snapshot")
+            self.assertEqual(res["suite_source"], "extracted_from_diff_tests")
+            tdir = Path(res["task_dir"])
+            self.assertTrue((tdir / "version_manifest.json").is_file())
+            self.assertFalse((tdir / "workspace" / "repo" / ".git").exists())
+            self.assertIn("parse_items", (tdir / "solution" / "golden.patch").read_text(encoding="utf-8"))
+            self.assertTrue((harbor_out / "SNAP-LOCAL-01" / "task.toml").is_file())
+
+            # 2. Capture uncommitted working-tree diff directly against HEAD
+            p_file = repo / "src" / "demo_core" / "parser.py"
+            p_file.write_text(p_file.read_text(encoding="utf-8") + "\n# trailing guard\n", encoding="utf-8")
+            custom_test = root / "my_verifier.py"
+            custom_test.write_text("def test_custom_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+            res_wt = capture_workspace_snapshot(
+                repo,
+                snap_out,
+                task_id="SNAP-WT-02",
+                base_ref="HEAD",
+                fix_ref=None,
+                query_text="Keep parser behavior consistent across whitespace inputs.",
+                test_file=custom_test,
+            )
+            self.assertEqual(res_wt["fix_sha"], "working-tree")
+            self.assertEqual(res_wt["suite_source"], "custom_test_file")
+            self.assertIn("test_custom_ok", (Path(res_wt["task_dir"]) / "tests" / "test_suite.py").read_text(encoding="utf-8"))
+
+    def test_oracle_free_reviewer_mill_detects_fn_fp_and_promotes_clean_task(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            # 1. Dirty task: brittle private-attr assertion (FN) + tautological test + zero-diff pass (FP)
+            dirty = root / "TASK-DIRTY"
+            (dirty / "tests").mkdir(parents=True)
+            (dirty / "model_trials" / "run1").mkdir(parents=True)
+            (dirty / "instruction.md").write_text(
+                "Ensure collection parsing handles empty inputs cleanly while preserving defaults across modules.\n",
+                encoding="utf-8",
+            )
+            (dirty / "tests" / "test_suite.py").write_text(
+                "def test_brittle():\n    obj = object()\n    assert obj._secret_cache == 1\n\n"
+                "def test_weak():\n    assert True\n",
+                encoding="utf-8",
+            )
+            (dirty / "model_trials" / "run1" / "result.json").write_text(
+                json.dumps({"trial_name": "run1", "whole_task_score": 1, "ut_pass_rate": 1.0}),
+                encoding="utf-8",
+            )
+            (dirty / "model_trials" / "run1" / "answer.patch").write_text("", encoding="utf-8")
+
+            rep_dirty = review_task_and_rollouts(dirty)
+            self.assertFalse(rep_dirty["promote_to_rl_pool"])
+            self.assertIn("test_brittle", rep_dirty["suggested_prune_tests"])
+            self.assertIn("prune_brittle_tests", rep_dirty["recommended_actions"])
+            self.assertIn("augment_gap_tests", rep_dirty["recommended_actions"])
+            self.assertTrue(any(f["code"] == "zero_diff_pass" for f in rep_dirty["rollout_shortcut_findings"]))
+            self.assertTrue((dirty / "review_report.json").is_file())
+
+            # 2. Clean task + mock LLM reviewer -> PROMOTE_TO_RL_POOL
+            clean = root / "TASK-CLEAN"
+            (clean / "tests").mkdir(parents=True)
+            (clean / "instruction.md").write_text(
+                "When parsing input collections with missing values, ignore empty entries and keep valid output order intact.\n",
+                encoding="utf-8",
+            )
+            (clean / "tests" / "test_suite.py").write_text(
+                "def test_empty_input():\n    out = [x for x in ['a', None] if x]\n    assert out == ['a']\n",
+                encoding="utf-8",
+            )
+
+            def fake_reviewer(_sys, _usr):
+                return json.dumps({
+                    "spec_issues": [],
+                    "fn_brittle_tests": [],
+                    "fp_shortcut_risks": [],
+                    "promote_to_rl_pool": True,
+                    "summary": "Spec is unambiguous and assertions verify public behavior cleanly.",
+                })
+
+            rep_clean = review_task_and_rollouts(clean, ask_fn=fake_reviewer)
+            self.assertEqual(rep_clean["mode"], "llm_plus_static")
+            self.assertEqual(rep_clean["mill_state"], "clean")
+            self.assertEqual(rep_clean["mill_verdict"], "PROMOTE_TO_RL_POOL")
+            self.assertTrue(rep_clean["promote_to_rl_pool"])
+
+    def test_mill_mechanical_gate_proof_artifacts_context_isolation_and_randomized_harbor(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tdir = root / "CS-MILL-01"
+            (tdir / "solution").mkdir(parents=True)
+            (tdir / "tests").mkdir(parents=True)
+            (tdir / "workspace" / "repo").mkdir(parents=True)
+            (tdir / "workspace" / "repo" / "mod.py").write_text("X = 1\n", encoding="utf-8")
+            (tdir / "instruction.md").write_text(
+                "Ensure missing entries are ignored cleanly while preserving default order for valid inputs.\n",
+                encoding="utf-8",
+            )
+            (tdir / "solution" / "golden.patch").write_text("diff --git a/mod.py b/mod.py\n+X = 2\n", encoding="utf-8")
+            (tdir / "tests" / "test_suite.py").write_text("def test_ok():\n    assert 2 == 2\n", encoding="utf-8")
+            (tdir / "version_manifest.json").write_text(
+                json.dumps({
+                    "task_id": "CS-MILL-01",
+                    "runner_image": "repoforge-base:v1",
+                    "pythonpath_rel": ["."],
+                    "bucket": "code_sense_hard",
+                }),
+                encoding="utf-8",
+            )
+
+            # 1. Materialize traps/ & alternatives/ proof artifacts from Stage 4 rollouts
+            proof = export_rollouts_to_proof_artifacts(tdir, [
+                {"rollout_id": "valid_alt_1", "quadrant": "TP_CORRECT", "patch": "diff --git a/mod.py b/mod.py\n+ALT_SECRET_TOKEN = 2\n"},
+                {"rollout_id": "escaped_trap_1", "quadrant": "FN_ESCAPED_DEFECT", "patch": "diff --git a/mod.py b/mod.py\n+TRAP_SECRET_TOKEN = 0\n"},
+            ])
+            self.assertEqual(proof["alternatives"], ["valid_alt_1.patch"])
+            self.assertEqual(proof["traps"], ["escaped_trap_1.patch"])
+
+            # 2. Agent-free Mechanical Gate passes when golden 2x PASS, nop FAIL, trap FAIL, alt PASS
+            def fake_eval_pass(_td, _suite, patches):
+                self.assertIn("trap:escaped_trap_1", patches)
+                self.assertIn("alt:valid_alt_1", patches)
+                return {
+                    "nop": {"passed": False},
+                    "golden_r1": {"passed": True},
+                    "golden_r2": {"passed": True},
+                    "trap:escaped_trap_1": {"passed": False},
+                    "alt:valid_alt_1": {"passed": True},
+                }
+
+            mg_ok = run_mechanical_gate_in_docker(tdir, eval_fn=fake_eval_pass)
+            self.assertTrue(mg_ok["passed"])
+            self.assertEqual(mg_ok["traps_rejected"], 1)
+            self.assertEqual(mg_ok["alternatives_accepted"], 1)
+
+            # 3. Context Isolation: Reviewer LLM prompt MUST NEVER see traps/ or alternatives/ content!
+            seen_prompts = []
+
+            def spy_reviewer(_sys, usr):
+                seen_prompts.append(usr)
+                return json.dumps({"taxonomy_hits": [], "spec_issues": [], "fn_brittle_tests": [], "fp_shortcut_risks": [], "promote_to_rl_pool": True, "summary": "ok"})
+
+            rep_clean = review_task_and_rollouts(tdir, ask_fn=spy_reviewer, run_mechanical_gate=True, mechanical_eval_fn=fake_eval_pass)
+            self.assertEqual(rep_clean["mill_state"], "clean")
+            self.assertNotIn("TRAP_SECRET_TOKEN", seen_prompts[0])
+            self.assertNotIn("ALT_SECRET_TOKEN", seen_prompts[0])
+
+            # 4. If a trap escapes Mechanical Gate, Controller routes to `disputed` + `REFINE_VERIFIER_AUGMENT`
+            def fake_eval_trap_escape(_td, _suite, _patches):
+                return {
+                    "nop": {"passed": False},
+                    "golden_r1": {"passed": True},
+                    "golden_r2": {"passed": True},
+                    "trap:escaped_trap_1": {"passed": True},
+                    "alt:valid_alt_1": {"passed": True},
+                }
+
+            rep_disp = review_task_and_rollouts(tdir, run_mechanical_gate=True, mechanical_eval_fn=fake_eval_trap_escape)
+            self.assertEqual(rep_disp["mill_state"], "disputed")
+            self.assertEqual(rep_disp["mill_verdict"], "REFINE_VERIFIER_AUGMENT")
+            self.assertFalse(rep_disp["promote_to_rl_pool"])
+
+            # 5. Harbor export with --randomize-workspace propagates randomized path & proof counts
+            h_res = export_task_to_harbor(tdir, root / "harbor_rand", randomize_workspace_dir=True)
+            ws_dir = h_res["workspace_dir"]
+            self.assertTrue(ws_dir.startswith("/workspace/ws_"))
+            self.assertEqual(h_res["proof_traps_count"], 1)
+            self.assertEqual(h_res["proof_alternatives_count"], 1)
+            h_path = Path(h_res["harbor_dir"])
+            self.assertIn(ws_dir, (h_path / "instruction.md").read_text(encoding="utf-8"))
+            self.assertIn(ws_dir, (h_path / "environment" / "Dockerfile").read_text(encoding="utf-8"))
+            self.assertIn(ws_dir, (h_path / "solution" / "solve.sh").read_text(encoding="utf-8"))
+            self.assertIn(ws_dir, (h_path / "tests" / "test.sh").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

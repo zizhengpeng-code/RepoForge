@@ -36,6 +36,9 @@ CLI_ENTRYPOINTS = [
     PIPELINE_DIR / "stage3_screen_models.py",
     PIPELINE_DIR / "stage3_builtin_agent.py",
     PIPELINE_DIR / "coevolution_flywheel.py",
+    PIPELINE_DIR / "harbor_export.py",
+    PIPELINE_DIR / "snapshot_replay.py",
+    PIPELINE_DIR / "reviewer_mill.py",
     HARNESS_PATH,
 ]
 
@@ -44,6 +47,7 @@ TEST_MODULES = [
     "test_generalization_upgrade",
     "test_cross_stage_integration",
     "test_repoforge_cli",
+    "test_v22_msynth_features",
 ]
 
 # Unescaped single `%` that is neither `%%` nor argparse `%(...)s` interpolation
