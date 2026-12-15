@@ -282,7 +282,29 @@ def _post_messages(base_url: str, api_key: str, payload: dict) -> dict:
     raise RuntimeError(f"proxy request failed after retries: {last_err}")
 
 
-def run_agent(model_id: str, max_turns: int, instruction: str, *, experience_text: str = "", enable_cache: bool = True) -> int:
+def _workspace_has_edits() -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=str(WORKSPACE_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return proc.returncode == 0 and bool(proc.stdout.strip())
+    except Exception:
+        return False
+
+
+def run_agent(
+    model_id: str,
+    max_turns: int,
+    instruction: str,
+    *,
+    experience_text: str = "",
+    enable_cache: bool = True,
+    timeout_sec: int = 900,
+) -> int:
     base_url, api_key = (os.environ.get("ANTHROPIC_BASE_URL") or "").strip(), (os.environ.get("ANTHROPIC_API_KEY") or "local-proxy-only").strip()
     if not base_url:
         print("ANTHROPIC_BASE_URL is required", file=sys.stderr)
@@ -294,6 +316,18 @@ def run_agent(model_id: str, max_turns: int, instruction: str, *, experience_tex
         "cache_read_input_tokens": 0,
         "cache_creation_input_tokens": 0,
     }, 0, ""
+
+    # Runtime anti-0-edit budget fences & lightweight StuckDetector (OpenHands / SWE-agent pattern).
+    t_start = time.monotonic()
+    soft_turn = min(10, max(4, max_turns // 4))
+    hard_turn = min(16, max(6, max_turns // 2))
+    soft_sec = max(30.0, float(timeout_sec) * 0.40) if timeout_sec > 0 else float("inf")
+    hard_sec = max(60.0, float(timeout_sec) * 0.65) if timeout_sec > 0 else float("inf")
+    has_edited = False
+    last_nudge_turn = 0
+    empty_guard_used = 0
+    recent_sigs: list[str] = []
+    consec_errors = 0
 
     for turn in range(1, max_turns + 1):
         _compact_messages_if_needed(messages)
@@ -315,12 +349,50 @@ def run_agent(model_id: str, max_turns: int, instruction: str, *, experience_tex
         print(json.dumps({"type": "assistant", "message": resp}, ensure_ascii=False), flush=True)
         messages.append({"role": "assistant", "content": blocks})
         tool_uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
+        elapsed = time.monotonic() - t_start
         if not tool_uses or last_stop != "tool_use":
+            rem_sec = (float(timeout_sec) - elapsed) if timeout_sec > 0 else float("inf")
+            if (
+                not has_edited
+                and empty_guard_used < 1
+                and (max_turns - turn) >= 2
+                and rem_sec >= max(45.0, float(timeout_sec) * 0.15)
+                and not _workspace_has_edits()
+            ):
+                empty_guard_used += 1
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        "[Empty Patch Guard] No repository files have been modified yet. "
+                        "Do not finish with an empty patch: apply your best concrete fix to the implementation files "
+                        "using edit_file and verify with `python reproduce_issue.py`."
+                    ),
+                })
+                continue
             break
         tool_results = []
+        hard_blocked = False
         for tu in tool_uses:
             tname, tid = str(tu.get("name") or ""), tu.get("id") or ""
-            out_txt, is_err = _exec_tool(tname, tu.get("input") if isinstance(tu.get("input"), dict) else {})
+            tinp = tu.get("input") if isinstance(tu.get("input"), dict) else {}
+            if not has_edited and tname in ("search_text", "list_files") and (turn >= hard_turn or elapsed >= hard_sec):
+                pct = int(min(100, round(100.0 * elapsed / max(1.0, float(timeout_sec))))) if timeout_sec > 0 else 0
+                out_txt = (
+                    f"[Exploration Budget Reached] Turn {turn}/{max_turns} ({pct}% time elapsed) with 0 code edits. "
+                    "Further search_text/list_files calls are blocked until you apply a concrete fix with "
+                    "edit_file or write_file, then verify with `python reproduce_issue.py`."
+                )
+                is_err = True
+                hard_blocked = True
+            else:
+                out_txt, is_err = _exec_tool(tname, tinp)
+                if not is_err and tname in ("edit_file", "write_file"):
+                    has_edited = True
+            sig = f"{tname}:{json.dumps(tinp, sort_keys=True, ensure_ascii=False)[:160]}"
+            recent_sigs.append(sig)
+            if len(recent_sigs) > 6:
+                recent_sigs = recent_sigs[-6:]
+            consec_errors = (consec_errors + 1) if is_err else 0
             tool_results.append({"type": "tool_result", "tool_use_id": tid, "content": out_txt, "is_error": is_err})
             print(
                 json.dumps(
@@ -337,6 +409,23 @@ def run_agent(model_id: str, max_turns: int, instruction: str, *, experience_tex
                 ),
                 flush=True,
             )
+        if tool_results:
+            notices: list[str] = []
+            if not has_edited and not hard_blocked and (turn >= soft_turn or elapsed >= soft_sec) and (last_nudge_turn == 0 or (turn - last_nudge_turn) >= 3):
+                pct = int(min(100, round(100.0 * elapsed / max(1.0, float(timeout_sec))))) if timeout_sec > 0 else 0
+                notices.append(
+                    f"[Budget Notice] Turn {turn}/{max_turns} ({pct}% time elapsed) with 0 code edits yet. "
+                    "Stop broad scanning, pick your best hypothesis, and apply a concrete fix via edit_file now."
+                )
+                last_nudge_turn = turn
+            tail4 = recent_sigs[-4:]
+            if not hard_blocked and (consec_errors >= 3 or (tail4 and tail4.count(tail4[-1]) >= 3)):
+                notices.append(
+                    "[StuckDetector] Repeated identical tool calls or consecutive errors detected. "
+                    "Change approach instead of repeating the same command."
+                )
+            if notices:
+                tool_results[-1]["content"] = (str(tool_results[-1]["content"]).rstrip() + "\n\n" + "\n".join(notices)).strip()
         messages.append({"role": "user", "content": tool_results})
 
     if turns >= max_turns and last_stop == "tool_use":
@@ -357,6 +446,7 @@ def main():
         ("--instruction", {"required": True}),
         ("--protected-paths", {"default": ",".join(DEFAULT_PROTECTED_PATHS)}),
         ("--experience-file", {"default": ""}),
+        ("--timeout-sec", {"type": int, "default": 900}),
         ("--disable-cache", {"action": "store_true"}),
     ]:
         ap.add_argument(f, **kw)
@@ -364,7 +454,7 @@ def main():
     if a.protected_paths:
         PROTECTED_PATHS = tuple(p.strip() for p in a.protected_paths.split(",") if p.strip())
     exp_text = Path(a.experience_file).read_text(encoding="utf-8", errors="ignore") if (a.experience_file and Path(a.experience_file).is_file()) else ""
-    sys.exit(run_agent(a.model, a.max_turns, a.instruction, experience_text=exp_text, enable_cache=not a.disable_cache))
+    sys.exit(run_agent(a.model, a.max_turns, a.instruction, experience_text=exp_text, enable_cache=not a.disable_cache, timeout_sec=a.timeout_sec))
 
 
 if __name__ == "__main__":

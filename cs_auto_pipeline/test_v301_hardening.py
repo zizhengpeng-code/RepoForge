@@ -1123,6 +1123,86 @@ class V301HardeningTests(unittest.TestCase):
         self.assertIn('author_name = "RepoToTask Auto-Pipeline"', toml_str)
         self.assertIn('"repototask"', toml_str)
 
+    def test_builtin_agent_anti_zero_edit_budget_fences_and_stuck_detector(self):
+        import io
+        from contextlib import redirect_stdout
+        import stage3_builtin_agent as agent
+
+        # 1. Soft budget nudge + hard exploration cap + empty-patch guard
+        seen_payloads: list[dict] = []
+        # With max_turns=10: soft_turn=4, hard_turn=6
+        fake_resps = [
+            # Turns 1..5: repeated search_text calls (hits soft nudge on turn 4 and stuck detector on turn 3)
+            *[{
+                "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": f"t{i}", "name": "search_text", "input": {"pattern": "foo"}}],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            } for i in range(1, 6)],
+            # Turn 6: search_text must be hard-blocked until edit_file is called
+            {
+                "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "t6", "name": "search_text", "input": {"pattern": "bar"}}],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+            # Turn 7: model tries to stop with empty patch -> Empty Patch Guard must bounce it once
+            {
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "done without edits"}],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+            # Turn 8: model finally calls edit_file -> succeeds and unlocks editing
+            {
+                "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "t8", "name": "edit_file", "input": {"path": "a.py", "old_text": "1", "new_text": "2"}}],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+            # Turn 9: clean finish
+            {
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "fixed"}],
+                "usage": {"input_tokens": 10, "output_tokens": 5},
+            },
+        ]
+        resp_iter = iter(fake_resps)
+
+        def _fake_post(_url, _key, payload):
+            seen_payloads.append(json.loads(json.dumps(payload)))
+            return next(resp_iter)
+
+        with (
+            mock.patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:9999"}, clear=False),
+            mock.patch.object(agent, "_post_messages", side_effect=_fake_post),
+            mock.patch.object(agent, "_exec_tool", return_value=("ok", False)),
+            mock.patch.object(agent, "_workspace_has_edits", return_value=False),
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = agent.run_agent("m", 10, "Fix bug", enable_cache=False, timeout_sec=900)
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen_payloads), 9)
+        # Turn 3 triggered StuckDetector in turn 4's input
+        t4_user = seen_payloads[3]["messages"][-1]["content"][0]["content"]
+        self.assertIn("[StuckDetector]", t4_user)
+        # Turn 4 triggered Soft Budget Notice in turn 5's input
+        t5_user = seen_payloads[4]["messages"][-1]["content"][0]["content"]
+        self.assertIn("[Budget Notice]", t5_user)
+        # Turn 6 triggered Hard Exploration Cap in turn 7's input
+        t7_user = seen_payloads[6]["messages"][-1]["content"][0]["content"]
+        self.assertIn("[Exploration Budget Reached]", t7_user)
+        # Turn 7 empty end_turn triggered Empty Patch Guard in turn 8's input
+        self.assertIn("[Empty Patch Guard]", seen_payloads[7]["messages"][-1]["content"])
+
+        # 2. build_stage3_agent_command forwards --timeout-sec for builtin_python
+        cmd = experience_plugins.build_stage3_agent_command(
+            "builtin_python",
+            model_id="m",
+            max_turns=30,
+            instr_text="fix",
+            timeout_sec=600,
+        )
+        self.assertIn("--timeout-sec", cmd)
+        self.assertIn("600", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

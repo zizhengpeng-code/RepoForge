@@ -165,6 +165,7 @@ def run_one_frozen_trial(
         python_bin=CONTAINER_PYTHON_BIN,
         protected_rel=protected,
         experience_file=exp_cpath,
+        timeout_sec=timeout_sec,
     )
     cmd = [
         "docker",

@@ -561,6 +561,7 @@ def build_stage3_agent_command(
     python_bin: str = "/opt/eval/bin/python3",
     protected_rel: list[str] | None = None,
     experience_file: str | None = None,
+    timeout_sec: int | None = None,
 ) -> list[str]:
     drv = (driver or "claude_cli").strip().lower()
     if drv == "builtin_python":
@@ -578,6 +579,8 @@ def build_stage3_agent_command(
             cmd += ["--protected-paths", ",".join(protected_rel)]
         if experience_file:
             cmd += ["--experience-file", experience_file]
+        if timeout_sec is not None and int(timeout_sec) > 0:
+            cmd += ["--timeout-sec", str(int(timeout_sec))]
         return cmd
     if drv == "claude_cli":
         return [
