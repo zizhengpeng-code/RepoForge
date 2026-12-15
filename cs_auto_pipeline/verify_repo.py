@@ -35,7 +35,7 @@ CLI_ENTRYPOINTS = [
 ]
 TEST_MODULES = [
     "test_strict_contract", "test_generalization_upgrade", "test_cross_stage_integration",
-    "test_repoforge_cli", "test_v22_msynth_features", "test_v221_harbor_snapshot",
+    "test_repoforge_cli", "test_v22_msynth_features", "test_v221_harbor_snapshot", "test_review_evidence",
 ]
 
 _UNESCAPED_PCT_RE = re.compile(r"(?<!%)%(?!%|(?:\([^)]+\)[a-zA-Z]))")
@@ -213,7 +213,7 @@ def gate_formal_invariants() -> tuple[bool, str]:
             f"{d.get('id') or d.get('name', '?')}: {d.get('detail') or d.get('reason') or d.get('status', 'FAIL')}"
             for d in (details or [])
             if isinstance(d, dict) and (
-                (not bool(d["passed"])) if "passed" in d
+                (d["passed"] is False) if "passed" in d
                 else ((not bool(d["ok"])) if "ok" in d else str(d.get("status", "")).upper() not in ("PASS", "PASSED", "PROVED", "OK", "SKIPPED"))
             )
         ]

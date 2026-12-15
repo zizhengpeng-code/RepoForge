@@ -154,7 +154,7 @@ class HarborAndSnapshotV221Tests(unittest.TestCase):
                 instruction="Run `/workspace/repo/reproduce_issue.py` inside /workspace/repo (not /workspace/repo_other).\r\n",
             )
             out_dir = root / "harbor_out"
-            res = export_task_to_harbor(tdir, out_dir, randomize_workspace_dir=True, reward_mode="fractional")
+            res = export_task_to_harbor(tdir, out_dir, randomize_workspace_dir=True, reward_mode="fractional", preview=True)
             hdir = Path(res["harbor_dir"])
             ws_dir = res["workspace_dir"]
             self.assertTrue(ws_dir.startswith("/workspace/ws_"))
@@ -162,7 +162,7 @@ class HarborAndSnapshotV221Tests(unittest.TestCase):
             # Verify every generated text file is strict LF (zero CR bytes)
             for rel in (
                 "instruction.md",
-                "task.toml",
+                "task.preview.toml",
                 "environment/Dockerfile",
                 "environment/reproduce_issue.py",
                 "solution/golden.patch",

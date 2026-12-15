@@ -710,7 +710,8 @@ class RepoForgeCLITests(unittest.TestCase):
                 rm_res = run_pipeline.run_reviewer_mill_stage(rdir, prof_rm)
             self.assertEqual(rm_res["tasks_reviewed"], 2)
             self.assertEqual(rm_res["error_count"], 1)
-            self.assertEqual(rm_res["promoted_count"], 1)
+            self.assertEqual(rm_res["promoted_count"], 0)
+            self.assertEqual(rm_res["pending_count"], 1)
 
 
 if __name__ == "__main__":

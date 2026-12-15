@@ -32,5 +32,22 @@ jobs:
           repoforge profiles
           repoforge doctor --json
 
-      - name: Run 5-gate zero-network verification suite
+      - name: Run offline verification suite
         run: repoforge verify
+
+  grading:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run optional solver checks
+        run: |
+          python -m pip install z3-solver
+          python cs_auto_pipeline/formal_verify.py --require-z3
+      - name: Test patch isolation and exported grading
+        run: |
+          docker build -t repoforge-base:v1 .
+          python cs_auto_pipeline/test_docker_verification.py -v

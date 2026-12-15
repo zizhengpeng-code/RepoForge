@@ -76,10 +76,11 @@ class RepoForgeV22Tests(unittest.TestCase):
 
             # 1. Batch export to Harbor format
             harbor_out = root / "harbor_tasks"
-            idx = export_run_to_harbor(run_dir, harbor_out, reward_mode="fractional")
+            idx = export_run_to_harbor(run_dir, harbor_out, reward_mode="fractional", preview=True)
             self.assertEqual(idx["exported_count"], 1)
-            h_dir = harbor_out / "CS-HARBOR-01"
-            self.assertTrue((h_dir / "task.toml").is_file())
+            h_dir = harbor_out / "CS-HARBOR-01.preview"
+            self.assertTrue((h_dir / "task.preview.toml").is_file())
+            self.assertFalse((h_dir / "task.toml").exists())
             self.assertTrue((h_dir / "instruction.md").is_file())
             self.assertTrue((h_dir / "environment" / "Dockerfile").is_file())
             self.assertTrue((h_dir / "environment" / "workspace" / "repo" / "src" / "app.py").is_file())
@@ -90,7 +91,7 @@ class RepoForgeV22Tests(unittest.TestCase):
             self.assertIn("test_v2_evolved", (h_dir / "tests" / "test_suite.py").read_text(encoding="utf-8"))
             self.assertIn("reward.txt", (h_dir / "tests" / "test.sh").read_text(encoding="utf-8"))
             self.assertIn('REWARD_MODE="fractional"', (h_dir / "tests" / "test.sh").read_text(encoding="utf-8"))
-            toml_txt = (h_dir / "task.toml").read_text(encoding="utf-8")
+            toml_txt = (h_dir / "task.preview.toml").read_text(encoding="utf-8")
             self.assertIn('difficulty = "hard"', toml_txt)
             self.assertIn('verifier_origin = "stage4_evolved"', toml_txt)
             self.assertIn("harbor-canary", (h_dir / "instruction.md").read_text(encoding="utf-8"))
@@ -198,7 +199,7 @@ class RepoForgeV22Tests(unittest.TestCase):
                 base_ref=base_sha,
                 fix_ref=fix_sha,
                 query_text="Empty items and None cache keys should be safely ignored without errors.",
-                export_harbor_dir=harbor_out,
+                export_harbor_dir=harbor_out, preview=True,
             )
             self.assertEqual(res["task_id"], "SNAP-LOCAL-01")
             self.assertEqual(res["issue_source"], "workspace_snapshot")
@@ -207,7 +208,7 @@ class RepoForgeV22Tests(unittest.TestCase):
             self.assertTrue((tdir / "version_manifest.json").is_file())
             self.assertFalse((tdir / "workspace" / "repo" / ".git").exists())
             self.assertIn("parse_items", (tdir / "solution" / "golden.patch").read_text(encoding="utf-8"))
-            self.assertTrue((harbor_out / "SNAP-LOCAL-01" / "task.toml").is_file())
+            self.assertTrue((harbor_out / "SNAP-LOCAL-01.preview" / "task.preview.toml").is_file())
 
             # 2. Capture uncommitted working-tree diff directly against HEAD
             p_file = repo / "src" / "demo_core" / "parser.py"
@@ -227,7 +228,7 @@ class RepoForgeV22Tests(unittest.TestCase):
             self.assertEqual(res_wt["suite_source"], "custom_test_file")
             self.assertIn("test_custom_ok", (Path(res_wt["task_dir"]) / "tests" / "test_suite.py").read_text(encoding="utf-8"))
 
-    def test_oracle_free_reviewer_mill_detects_fn_fp_and_promotes_clean_task(self):
+    def test_oracle_free_reviewer_mill_detects_fn_fp_and_holds_unverified_task(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
 
@@ -281,9 +282,9 @@ class RepoForgeV22Tests(unittest.TestCase):
 
             rep_clean = review_task_and_rollouts(clean, ask_fn=fake_reviewer)
             self.assertEqual(rep_clean["mode"], "llm_plus_static")
-            self.assertEqual(rep_clean["mill_state"], "clean")
-            self.assertEqual(rep_clean["mill_verdict"], "PROMOTE_TO_RL_POOL")
-            self.assertTrue(rep_clean["promote_to_rl_pool"])
+            self.assertEqual(rep_clean["mill_state"], "pending")
+            self.assertEqual(rep_clean["mill_verdict"], "RUN_MECHANICAL_GATE")
+            self.assertFalse(rep_clean["promote_to_rl_pool"])
 
     def test_mill_mechanical_gate_proof_artifacts_context_isolation_and_randomized_harbor(self):
         with tempfile.TemporaryDirectory() as td:
@@ -319,15 +320,9 @@ class RepoForgeV22Tests(unittest.TestCase):
 
             # 2. Agent-free Mechanical Gate passes when golden 2x PASS, nop FAIL, trap FAIL, alt PASS
             def fake_eval_pass(_td, _suite, patches):
-                self.assertIn("trap:escaped_trap_1", patches)
-                self.assertIn("alt:valid_alt_1", patches)
-                return {
-                    "nop": {"passed": False},
-                    "golden_r1": {"passed": True},
-                    "golden_r2": {"passed": True},
-                    "trap:escaped_trap_1": {"passed": False},
-                    "alt:valid_alt_1": {"passed": True},
-                }
+                return {name: {"applied": True, "rc": 0 if ok else 1, "passed": ok,
+                               "tests": {"test_ok": "PASS" if ok else "FAIL"}}
+                        for name in patches for ok in [name.startswith(("golden_", "alt:"))]}
 
             mg_ok = run_mechanical_gate_in_docker(tdir, eval_fn=fake_eval_pass)
             self.assertTrue(mg_ok["passed"])
@@ -348,13 +343,9 @@ class RepoForgeV22Tests(unittest.TestCase):
 
             # 4. If a trap escapes Mechanical Gate, Controller routes to `disputed` + `REFINE_VERIFIER_AUGMENT`
             def fake_eval_trap_escape(_td, _suite, _patches):
-                return {
-                    "nop": {"passed": False},
-                    "golden_r1": {"passed": True},
-                    "golden_r2": {"passed": True},
-                    "trap:escaped_trap_1": {"passed": True},
-                    "alt:valid_alt_1": {"passed": True},
-                }
+                rows = fake_eval_pass(_td, _suite, _patches)
+                rows["trap:escaped_trap_1"] = rows["golden_r1"]
+                return rows
 
             rep_disp = review_task_and_rollouts(tdir, run_mechanical_gate=True, mechanical_eval_fn=fake_eval_trap_escape)
             self.assertEqual(rep_disp["mill_state"], "disputed")
@@ -362,6 +353,9 @@ class RepoForgeV22Tests(unittest.TestCase):
             self.assertFalse(rep_disp["promote_to_rl_pool"])
 
             # 5. Harbor export with --randomize-workspace propagates randomized path & proof counts
+            with self.assertRaises(PermissionError):
+                export_task_to_harbor(tdir, root / "harbor_rand")
+            review_task_and_rollouts(tdir, run_mechanical_gate=True, mechanical_eval_fn=fake_eval_pass)
             h_res = export_task_to_harbor(tdir, root / "harbor_rand", randomize_workspace_dir=True)
             ws_dir = h_res["workspace_dir"]
             self.assertTrue(ws_dir.startswith("/workspace/ws_"))
@@ -725,7 +719,7 @@ class RepoForgeV22Tests(unittest.TestCase):
                 }),
             )
             self.assertEqual(rep_null["mode"], "llm_plus_static")
-            self.assertEqual(rep_null["mill_state"], "clean")
+            self.assertEqual(rep_null["mill_state"], "pending")
 
             rep_str = review_task_and_rollouts(
                 t_rej,

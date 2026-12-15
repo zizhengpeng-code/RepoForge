@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Formal Invariant Verification Gate (`formal_verify.py`).
-
-Zero external dependencies by default: runs exhaustive finite-state checks (2^18 Reviewer Mill,
-9,216 Stage 2 bucket cases), algebraic/interval proofs, AST dataflow taint audits, and regression
-proofs across all 29 properties (I1-I14). Auto-enables full Z3 SMT UNSAT proofs when `z3` exists.
-"""
+"""Gate 6 包括状态枚举、回归样例和可选的 Z3 求解。未运行的求解单独列出。"""
 from __future__ import annotations
 
 import argparse
@@ -32,15 +27,18 @@ except Exception:
     z3, HAS_Z3 = None, False
 
 
-def _rec(res: list[dict[str, Any]], inv_id: str, title: str, passed: bool, method: str, detail: str) -> None:
-    res.append({"id": inv_id, "title": title, "passed": bool(passed), "method": method, "detail": detail})
+def _rec(res: list[dict[str, Any]], inv_id: str, title: str, passed: bool | None, method: str, detail: str) -> None:
+    status = "SKIPPED" if passed is None else ("PASS" if passed else "FAIL")
+    if passed is None:
+        method, detail = "Z3", "Install z3-solver to run this check."
+    res.append({"id": inv_id, "title": title, "passed": passed, "status": status, "method": method, "detail": detail})
 
 
 def _check_i1_i6(res: list[dict[str, Any]]) -> None:
     import coevolution_flywheel
     import trajectory_telemetry
 
-    z3_ok = True
+    z3_ok = None
     if HAS_Z3:
         s = z3.Solver()
         ip, rp, bp, pp, in_, rn, bn, pn = z3.Ints("ip rp bp pp in rn bn pn")
@@ -81,7 +79,7 @@ def _check_i1_i6(res: list[dict[str, Any]]) -> None:
     ev = [json.dumps({"type": t, "message": {"content": [{"type": "tool_use" if t == "assistant" else "tool_result", **({"id": f"i{i}", "name": "read_file", "input": {"path": f"m{i}.py"}} if t == "assistant" else {"tool_use_id": f"i{i}", "is_error": True, "content": "[ERROR]"})}]}}) for i in range(4) for t in ("assistant", "user")]
     tel_n = trajectory_telemetry.analyze_trajectory_behavior("\n".join(ev), edits_count=1, outcome_pass_rate=1.0, whole_task_score=1)
     tel_d = trajectory_telemetry.analyze_trajectory_behavior("", turns_used=38, edits_count=0, outcome_pass_rate=1.0, whole_task_score=1, max_turns=55)
-    _rec(res, "I6b", "DPO Strict Reward Dominance (non-degen > degen)", dom_z3 and tel_n["trajectory_quality"] == "noisy" and tel_d["trajectory_quality"] == "degenerate" and tel_n["shaped_reward"] > tel_d["shaped_reward"], "Z3 QF_LIRA UNSAT + live" if HAS_Z3 else "Band separation + live", f"noisy={tel_n['shaped_reward']} > degen={tel_d['shaped_reward']}")
+    _rec(res, "I6b", "DPO Strict Reward Dominance (non-degen > degen)", dom_z3 and tel_n["trajectory_quality"] == "noisy" and tel_d["trajectory_quality"] == "degenerate" and tel_n["shaped_reward"] > tel_d["shaped_reward"], "Z3 QF_LIRA UNSAT + live" if HAS_Z3 else "Reward sample comparison", f"noisy={tel_n['shaped_reward']} > degen={tel_d['shaped_reward']}")
 
 
 def _check_i2(res: list[dict[str, Any]]) -> None:
@@ -93,10 +91,10 @@ def _check_i2(res: list[dict[str, Any]]) -> None:
         tax = {k for c, k in ((hs_s or l_un, "unsolvable_spec"), (hs_l, "spec_leakage"), (syn or l_br or mf_g, "broken_or_flaky_verifier"), (hfn or mf_a, "over_constrained_check"), (hfp or mf_t, "under_constrained_check"), (l_ta, "history_or_test_tampering")) if c}
         hs = hs_s or hs_l
         acts = [a for c, a in ((hs or l_sp, "clarify_query"), (hfn or l_pr or mf_a, "prune_brittle_tests"), (hfp or l_fp or mf_t, "augment_gap_tests"), (mf_g or syn or ("broken_or_flaky_verifier" in tax), "fix_broken_verifier_or_env")) if c]
-        st = "unsolvable" if ("unsolvable_spec" in tax or mf_g) else ("disputed" if (acts or l_rj or ("history_or_test_tampering" in tax)) else ("usable" if med else "clean"))
+        st = "unsolvable" if ("unsolvable_spec" in tax or mf_g) else ("disputed" if (acts or l_rj or ("history_or_test_tampering" in tax)) else ("pending" if not mp else ("usable" if med else "clean")))
         prom = st in ("clean", "usable"); mf = mf_g or mf_t or mf_a
         ra = acts if acts else (["promote"] if prom else ["hold_for_refinement"])
-        bad_m += int(mf and prom); bad_h += int((hs or syn or hfn or hfp) and prom); bad_a += int((not prom) and ("promote" in ra)); bad_t += int((l_ta or l_br) and prom); bad_mt += int(mf and not tax)
+        bad_m += int((mf or not mp) and prom); bad_h += int((hs or syn or hfn or hfp) and prom); bad_a += int((not prom) and ("promote" in ra)); bad_t += int((l_ta or l_br) and prom); bad_mt += int(mf and not tax)
     _rec(res, "I2a", "Reviewer Mill 2^18 FSM Safety", bad_m == bad_h == bad_a == 0, "Exhaustive 262,144-state check", f"bad_m={bad_m}, bad_h={bad_h}, bad_a={bad_a}")
 
     with tempfile.TemporaryDirectory() as td:
@@ -120,7 +118,7 @@ def _check_i3_i5(res: list[dict[str, Any]]) -> None:
             s.add(z3.Or(*[z3.And(in_i[i], in_i[j]) for i in range(c) for j in range(i + 1, c)]))
             disj_ok = disj_ok and s.check() == z3.unsat
     fc_ok = strict_contract.independent({"only_member_0": {"t": "PASS"}, "revert_member_0": {"t": "SKIP"}, "only_member_1": {"t": "FAIL"}, "revert_member_1": {"t": "PASS"}}, ["t"], 2) == {}
-    _rec(res, "I3a", "strict_contract.independent() Disjointness & Fail-Closed", disj_ok and fc_ok, "Z3 UNSAT (C=2..4)" if HAS_Z3 else "Algebraic proof", "Pairwise disjoint & fail-closed.")
+    _rec(res, "I3a", "strict_contract.independent() Disjointness & Fail-Closed", disj_ok and fc_ok, "Z3 UNSAT (C=2..4)" if HAS_Z3 else "Skip handling regression only", "Pairwise disjoint & fail-closed." if HAS_Z3 else "SKIP case checked. Disjointness requires Z3.")
 
     diff = "\n".join(f"+x{i} = {i}" for i in range(20))
     m_i = {"pr_number": 1, "src_files": ["a/__init__.py", "b/__init__.py", "c/__init__.py"], "src_diff": diff}
@@ -169,7 +167,7 @@ def _check_i4_i11_i12(res: list[dict[str, Any]]) -> None:
     sg, tg = branch_cov_panel.select_branchcov_reset(experience_plugins.load_profile("general_tiered", param_overrides={"k": 2, "alpha": 0.0}), rg, {}, [f"c{i}" for i in range(6)], {})
     _rec(res, "I4e", "Greedy Set-Cover Approximation Bound (>= (1-1/e) OPT)", tg["covered_cols"] >= 4 and len(sg) == 2, "Approximation bound check", f"greedy={tg['covered_cols']}/6 (OPT=6/6)")
 
-    pig_ok = True
+    pig_ok = None
     if HAS_Z3:
         sp = z3.Solver(); n, d, mc = z3.Ints("n d mc")
         sp.add(n >= 1, d >= 1, mc >= 1, n <= d * mc, mc <= n, d == 1, z3.ToReal(mc) / z3.ToReal(n) <= z3.RealVal("0.50"))
@@ -265,7 +263,7 @@ def _check_i7_to_i14(res: list[dict[str, Any]]) -> None:
     _rec(res, "I9a", "Failure-Card Score Boundedness [0, max_bonus]", 0.0 <= s_h <= 8.0 and s_neg == 0.0, "Z3 / cap verification" if HAS_Z3 else "Cap verification", f"s_h={s_h}, neg_cap={s_neg}")
     _rec(res, "I9b", "Failure-Card Monotonicity & Permutation Invariance", s_lh == s_hl == s_h == 7.5, "Subset & permutation check", f"[H]={s_h}, [L,H]={s_lh}, [H,L]={s_hl}")
 
-    ok_10a = True
+    ok_10a = None
     if HAS_Z3:
         sc = z3.Solver(); tot, nf = z3.Ints("tot nf")
         lim = z3.If(tot / 4 >= 1, z3.If(tot / 4 <= 3, tot / 4, 3), 1)
@@ -281,7 +279,7 @@ def _check_i7_to_i14(res: list[dict[str, Any]]) -> None:
     ph = hunk_ablation.parse_unified_diff_hunks("diff --git a/mod.py b/mod.py\r\n--- a/mod.py\r\n+++ b/mod.py\r\n@@ -1,2 +1,3 @@ def f():\r\n a = 1\r\n+b = 2\r\n return a\r\n")
     _rec(res, "I10c", "hunk_ablation CRLF Filename & is_functional Integrity", ph[0]["file"] == "mod.py" and ph[0]["hunks"][0]["is_functional"] is True, "CRLF diff regression", f"file={ph[0]['file']!r}, is_func={ph[0]['hunks'][0]['is_functional']}")
 
-    ok_13 = True
+    ok_13 = None
     if HAS_Z3:
         sh = z3.Solver(); rc, p, t = z3.Ints("rc p t"); is_f = z3.Bool("is_f"); sh.add(p >= 0, t >= 0, p <= t)
         ap = z3.And(rc == 0, t > 0, p == t); fr = z3.ToReal(p) / z3.ToReal(z3.If(t > 0, t, 1)); fc = z3.If(fr <= z3.RealVal("0.9999"), fr, z3.RealVal("0.9999"))
@@ -311,27 +309,33 @@ def _raises_val(fn, *args) -> bool:
 
 
 def run_all_formal_checks() -> tuple[bool, str, list[dict[str, Any]]]:
-    """Run all 29 RepoForge formal invariant checks (zero-dep pure Python; auto-upgrades with Z3)."""
+    """运行可用检查，单独统计未执行的求解。"""
     t0 = time.perf_counter(); results: list[dict[str, Any]] = []
     _check_i1_i6(results); _check_i2(results); _check_i3_i5(results); _check_i4_i11_i12(results); _check_i7_to_i14(results)
     ms = (time.perf_counter() - t0) * 1000.0
     n_pass = sum(1 for r in results if r["passed"])
-    failed = [r["id"] for r in results if not r["passed"]]
-    summary = f"formal_verify: {n_pass}/{len(results)} proved ({'z3+pure-python' if HAS_Z3 else 'pure-python'}, {ms:.0f}ms)" + (f" [FAILED: {', '.join(failed)}]" if failed else "")
+    skipped = [r["id"] for r in results if r["status"] == "SKIPPED"]
+    failed = [r["id"] for r in results if r["status"] == "FAIL"]
+    summary = f"formal_verify: {n_pass} passed, {len(skipped)} skipped ({'z3+pure-python' if HAS_Z3 else 'pure-python'}, {ms:.0f}ms)" + (f" [FAILED: {', '.join(failed)}]" if failed else "")
+    if skipped:
+        summary += f" [SKIPPED: {', '.join(skipped)}]"
     return not failed, summary, results
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Run RepoForge formal invariant verification checks (Gate 6).")
     ap.add_argument("--json", action="store_true", help="Emit full machine-readable JSON output")
+    ap.add_argument("--require-z3", action="store_true", help="Require Z3 for solver checks")
     args = ap.parse_args()
+    if args.require_z3 and not HAS_Z3:
+        ap.error("Z3 unavailable. Install z3-solver to run all checks.")
     ok, summary, results = run_all_formal_checks()
     if args.json:
         print(json.dumps({"ok": ok, "summary": summary, "has_z3": HAS_Z3, "results": results}, ensure_ascii=False, indent=2))
     else:
         print(summary)
         for r in results:
-            print(f"  [{'PROVED' if r['passed'] else 'FAILED'}] {r['id']}: {r['title']} ({r['method']}) -- {r['detail']}")
+            print(f"  [{r['status']}] {r['id']}: {r['title']} ({r['method']}) -- {r['detail']}")
     raise SystemExit(0 if ok else 1)
 
 
