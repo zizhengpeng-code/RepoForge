@@ -1,4 +1,4 @@
-"""Tests for the unified RepoForge CLI, provider presets, and OPENAI_API_KEY fallback."""
+"""Tests for the unified RepoToTask CLI, provider presets, and OPENAI_API_KEY fallback."""
 from __future__ import annotations
 
 import io
@@ -25,11 +25,11 @@ import shutil
 import stage3_screen_models
 import threading
 from llm_client import resolve_role_endpoint
-from repoforge import __version__
-from repoforge import cli as rf_cli
+from repototask import __version__
+from repototask import cli as rf_cli
 
 
-class RepoForgeCLITests(unittest.TestCase):
+class RepoToTaskCLITests(unittest.TestCase):
     def test_init_writes_provider_preset_and_respects_no_clobber(self):
         with tempfile.TemporaryDirectory() as td:
             env_file = Path(td) / ".env"
@@ -88,7 +88,7 @@ class RepoForgeCLITests(unittest.TestCase):
         self.assertTrue(__version__)
         clean_env = {
             k: v for k, v in os.environ.items()
-            if not any(k.startswith(p) for p in ("REPOFORGE_", "CS_", "SUB2API_"))
+            if not any(k.startswith(p) for p in ("REPOTOTASK_", "REPOFORGE_", "CS_", "SUB2API_"))
         }
         clean_env["OPENAI_API_KEY"] = "test-unified-key-123"
         with mock.patch.dict(os.environ, clean_env, clear=True):
@@ -115,16 +115,16 @@ class RepoForgeCLITests(unittest.TestCase):
             (caller / ".env").write_text(
                 "\n".join([
                     "export OPENAI_API_KEY=caller-key-abc # inline comment",
-                    "REPOFORGE_BASE_IMAGE=caller-img:v42 # custom runner",
-                    'REPOFORGE_MODEL_STRONG="strong # tag" # comment',
+                    "REPOTOTASK_BASE_IMAGE=caller-img:v42 # custom runner",
+                    'REPOTOTASK_MODEL_STRONG="strong # tag" # comment',
                 ]) + "\n",
                 encoding="utf-8",
             )
             clean_env = {
                 k: v for k, v in os.environ.items()
-                if not any(k.startswith(p) for p in ("REPOFORGE_", "CS_", "SUB2API_", "OPENAI_"))
+                if not any(k.startswith(p) for p in ("REPOTOTASK_", "REPOFORGE_", "CS_", "SUB2API_", "OPENAI_"))
             }
-            clean_env["REPOFORGE_CALLER_CWD"] = str(caller)
+            clean_env["REPOTOTASK_CALLER_CWD"] = str(caller)
             probe = (
                 "import json, os, sys; sys.path.insert(0, sys.argv[1]); import config; "
                 "print(json.dumps({"
@@ -147,7 +147,7 @@ class RepoForgeCLITests(unittest.TestCase):
             self.assertEqual(got["key"], "caller-key-abc")
 
             # Existing process env takes precedence over caller CWD .env
-            clean_env_override = dict(clean_env, REPOFORGE_BASE_IMAGE="env-wins:v1")
+            clean_env_override = dict(clean_env, REPOTOTASK_BASE_IMAGE="env-wins:v1")
             proc2 = subprocess.run(
                 [sys.executable, "-c", probe, str(REPO_ROOT / "cs_auto_pipeline")],
                 cwd=str(REPO_ROOT / "cs_auto_pipeline"),
@@ -241,7 +241,7 @@ class RepoForgeCLITests(unittest.TestCase):
 
         clean_env = {
             k: v for k, v in os.environ.items()
-            if not any(k.startswith(p) for p in ("REPOFORGE_", "CS_", "SUB2API_", "OPENAI_", "GITHUB_TOKEN", "GH_TOKEN"))
+            if not any(k.startswith(p) for p in ("REPOTOTASK_", "REPOFORGE_", "CS_", "SUB2API_", "OPENAI_", "GITHUB_TOKEN", "GH_TOKEN"))
         }
         clean_env["OPENAI_API_KEY"] = "YOUR_OPENAI_API_KEY"
         clean_env["GITHUB_TOKEN"] = "ghp_your_token"
@@ -421,15 +421,15 @@ class RepoForgeCLITests(unittest.TestCase):
             fake_pipe = fake_repo / "cs_auto_pipeline"
             fake_pipe.mkdir(parents=True)
             shutil.copy2(REPO_ROOT / "cs_auto_pipeline" / "config.py", fake_pipe / "config.py")
-            (fake_repo / ".env").write_text("REPOFORGE_BASE_IMAGE=bundle-wins:v1\n", encoding="utf-8")
-            (fake_pipe / ".env").write_text("REPOFORGE_BASE_IMAGE=pipeline-loses:v2\n", encoding="utf-8")
+            (fake_repo / ".env").write_text("REPOTOTASK_BASE_IMAGE=bundle-wins:v1\n", encoding="utf-8")
+            (fake_pipe / ".env").write_text("REPOTOTASK_BASE_IMAGE=pipeline-loses:v2\n", encoding="utf-8")
             outside = root / "outside"
             outside.mkdir()
             clean_env = {
                 k: v for k, v in os.environ.items()
-                if len(v) < 8192 and not any(k.startswith(p) for p in ("REPOFORGE_", "CS_", "SUB2API_", "OPENAI_"))
+                if len(v) < 8192 and not any(k.startswith(p) for p in ("REPOTOTASK_", "REPOFORGE_", "CS_", "SUB2API_", "OPENAI_"))
             }
-            sub_env = dict(clean_env, REPOFORGE_CALLER_CWD=str(outside))
+            sub_env = dict(clean_env, REPOTOTASK_CALLER_CWD=str(outside))
             probe = "import sys; sys.path.insert(0, sys.argv[1]); import config; print(config.BASE_RUNNER_IMAGE)"
             p_sub = subprocess.run(
                 [sys.executable, "-c", probe, str(fake_pipe)],
@@ -441,31 +441,32 @@ class RepoForgeCLITests(unittest.TestCase):
             )
             self.assertEqual(p_sub.stdout.strip(), "bundle-wins:v1")
 
-            # _build_subprocess_env respects pre-set REPOFORGE_CALLER_CWD consistently
+            # _build_subprocess_env respects pre-set REPOTOTASK_CALLER_CWD consistently
             caller_a = root / "caller_a"
             caller_b = root / "caller_b"
             caller_a.mkdir()
             caller_b.mkdir()
-            (caller_a / ".env").write_text("REPOFORGE_BASE_IMAGE=from-a:v1\n", encoding="utf-8")
-            (caller_b / ".env").write_text("REPOFORGE_BASE_IMAGE=from-b:v2\n", encoding="utf-8")
+            (caller_a / ".env").write_text("REPOTOTASK_BASE_IMAGE=from-a:v1\n", encoding="utf-8")
+            (caller_b / ".env").write_text("REPOTOTASK_BASE_IMAGE=from-b:v2\n", encoding="utf-8")
             orig_cwd = os.getcwd()
             try:
                 os.chdir(caller_b)
-                with mock.patch.dict(os.environ, {"REPOFORGE_CALLER_CWD": str(caller_a)}, clear=False):
+                with mock.patch.dict(os.environ, {"REPOTOTASK_CALLER_CWD": str(caller_a)}, clear=False):
+                    os.environ.pop("REPOTOTASK_BASE_IMAGE", None)
                     os.environ.pop("REPOFORGE_BASE_IMAGE", None)
                     built = rf_cli._build_subprocess_env(propagate_caller_env=True)
             finally:
                 os.chdir(orig_cwd)
-            self.assertEqual(built.get("REPOFORGE_BASE_IMAGE"), "from-a:v1")
+            self.assertEqual(built.get("REPOTOTASK_BASE_IMAGE"), "from-a:v1")
 
     def test_doctor_warns_placeholder_strong_key_repo_arg_and_build_platform(self):
         # Strong placeholder + real flash key -> doctor must WARN
         clean_env = {
             k: v for k, v in os.environ.items()
-            if len(v) < 8192 and not any(k.startswith(p) for p in ("REPOFORGE_", "CS_", "SUB2API_", "OPENAI_", "GITHUB_TOKEN", "GH_TOKEN"))
+            if len(v) < 8192 and not any(k.startswith(p) for p in ("REPOTOTASK_", "REPOFORGE_", "CS_", "SUB2API_", "OPENAI_", "GITHUB_TOKEN", "GH_TOKEN"))
         }
         clean_env["OPENAI_API_KEY"] = "YOUR_OPENAI_API_KEY"
-        clean_env["REPOFORGE_FLASH_API_KEY"] = "real-flash-only-token"
+        clean_env["REPOTOTASK_FLASH_API_KEY"] = "real-flash-only-token"
         with (
             mock.patch.dict(os.environ, clean_env, clear=True),
             mock.patch.object(config, "DEFAULT_GITHUB_TOKEN_FILE", Path("/nonexistent_rf_tok")),
@@ -491,7 +492,7 @@ class RepoForgeCLITests(unittest.TestCase):
             finally:
                 os.chdir(orig_cwd)
 
-        # init --build-image honors REPOFORGE_DOCKER_PLATFORM when set
+        # init --build-image honors REPOTOTASK_DOCKER_PLATFORM when set
         with tempfile.TemporaryDirectory() as td:
             env_out = Path(td) / ".env"
             built_cmds: list[list[str]] = []
@@ -501,7 +502,7 @@ class RepoForgeCLITests(unittest.TestCase):
                 return mock.Mock(returncode=0)
 
             with (
-                mock.patch.dict(os.environ, {"REPOFORGE_DOCKER_PLATFORM": "linux/arm64"}, clear=False),
+                mock.patch.dict(os.environ, {"REPOTOTASK_DOCKER_PLATFORM": "linux/arm64"}, clear=False),
                 mock.patch.object(rf_cli.subprocess, "run", side_effect=_fake_subproc),
                 redirect_stdout(io.StringIO()),
             ):

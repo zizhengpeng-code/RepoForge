@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from config import (
+    CHEAP_API_MODE,
+    CHEAP_BASE_URL,
     FLASH_API_MODE,
     FLASH_THINKING_BUDGET,
     LLM_API_MODE,
@@ -26,29 +28,46 @@ from config import (
     RUNTIME_CONFIG,
 )
 
-_JSON_KEY_FIELDS = ("api_key", "apiKey", "OPENAI_API_KEY", "REPOFORGE_API_KEY", "key", "token", "access_token", "auth_token", "secret")
+_JSON_KEY_FIELDS = (
+    "api_key",
+    "apiKey",
+    "OPENAI_API_KEY",
+    "REPOTOTASK_API_KEY",
+    "REPOFORGE_API_KEY",
+    "key",
+    "token",
+    "access_token",
+    "auth_token",
+    "secret",
+)
 _FLASH_ROLES = frozenset({"verifier_reg", "precheck", "domain_stems", "lazy_probe"})
 _STRONG_ROLES = frozenset({"packager", "verifier_func", "reviewer", "solver_strong"})
 _STRONG_KEY_ENVS = (
+    "REPOTOTASK_STRONG_API_KEY",
     "REPOFORGE_STRONG_API_KEY",
     "CS_STRONG_API_KEY",
     "SUB2API_ASTRA_KEY",
+    "REPOTOTASK_API_KEY",
     "REPOFORGE_API_KEY",
     "CS_LLM_API_KEY",
     "OPENAI_API_KEY",
 )
 _CHEAP_KEY_ENVS = (
+    "REPOTOTASK_CHEAP_API_KEY",
     "REPOFORGE_CHEAP_API_KEY",
     "CS_CHEAP_API_KEY",
     "SUB2API_QWEN_KEY",
+    "REPOTOTASK_API_KEY",
     "REPOFORGE_API_KEY",
     "CS_LLM_API_KEY",
     "OPENAI_API_KEY",
 )
 _FLASH_KEY_ENVS = (
+    "REPOTOTASK_FLASH_API_KEY",
     "REPOFORGE_FLASH_API_KEY",
     "CS_FLASH_API_KEY",
     "SUB2API_QWEN_KEY",
+    "REPOTOTASK_API_KEY",
     "REPOFORGE_API_KEY",
     "CS_LLM_API_KEY",
     "OPENAI_API_KEY",
@@ -57,7 +76,10 @@ _FLASH_KEY_ENVS = (
 
 def _default_auth_files() -> tuple[Path, ...]:
     try:
-        return (Path.home() / ".config" / "repoforge" / "auth.json",)
+        return (
+            Path.home() / ".config" / "repototask" / "auth.json",
+            Path.home() / ".config" / "repoforge" / "auth.json",
+        )
     except RuntimeError:
         return ()
 
@@ -72,7 +94,7 @@ def _extract_json_secret(parsed: dict[str, Any]) -> str:
 
 def load_secret_key(
     *,
-    env_vars: tuple[str, ...] = ("REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY"),
+    env_vars: tuple[str, ...] = ("REPOTOTASK_API_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY"),
     key_file_env: str = "CS_LLM_KEY_FILE",
     default_key_files: tuple[Path, ...] = (),
 ) -> str:
@@ -116,7 +138,12 @@ def resolve_role_endpoint(
 ) -> dict[str, Any]:
     """Return effective endpoint config for a logical pipeline role."""
     role_models = RUNTIME_CONFIG.get("role_models") if isinstance(RUNTIME_CONFIG.get("role_models"), dict) else {}
-    env_model = (os.environ.get(f"REPOFORGE_MODEL_{role.upper()}") or os.environ.get(f"CS_MODEL_{role.upper()}") or "").strip()
+    env_model = (
+        os.environ.get(f"REPOTOTASK_MODEL_{role.upper()}")
+        or os.environ.get(f"REPOFORGE_MODEL_{role.upper()}")
+        or os.environ.get(f"CS_MODEL_{role.upper()}")
+        or ""
+    ).strip()
     defaults = {
         "packager": MODEL_ASTRA, "verifier_func": MODEL_ASTRA, "reviewer": MODEL_ASTRA, "solver_strong": MODEL_ASTRA,
         "solver_cheap": MODEL_QWEN, "verifier_reg": MODEL_FLASH, "precheck": MODEL_FLASH, "domain_stems": MODEL_FLASH, "lazy_probe": MODEL_FLASH,
@@ -131,10 +158,28 @@ def resolve_role_endpoint(
             key = load_secret_key(env_vars=_FLASH_KEY_ENVS, key_file_env="CS_FLASH_KEY_FILE")
         else:
             key = load_secret_key(env_vars=_STRONG_KEY_ENVS, key_file_env="CS_STRONG_KEY_FILE", default_key_files=_default_auth_files())
+    cheap_base = (
+        os.environ.get("REPOTOTASK_CHEAP_BASE_URL")
+        or os.environ.get("REPOFORGE_CHEAP_BASE_URL")
+        or os.environ.get("CS_CHEAP_BASE_URL")
+        or CHEAP_BASE_URL
+        or ""
+    ).strip()
+    cheap_mode = (
+        os.environ.get("REPOTOTASK_CHEAP_API_MODE")
+        or os.environ.get("REPOFORGE_CHEAP_API_MODE")
+        or os.environ.get("CS_CHEAP_API_MODE")
+        or CHEAP_API_MODE
+        or ""
+    ).strip().lower()
+    eff_base = (base_url_override or "").strip() or (cheap_base if role == "solver_cheap" and cheap_base else LLM_BASE_URL)
+    eff_mode = (api_mode_override or "").strip() or (
+        cheap_mode if role == "solver_cheap" and cheap_mode else (FLASH_API_MODE if is_flash else LLM_API_MODE)
+    )
     return {
         "role": role, "model": model, "api_key": key,
-        "base_url": (base_url_override or "").strip() or LLM_BASE_URL,
-        "api_mode": (api_mode_override or "").strip() or (FLASH_API_MODE if is_flash else LLM_API_MODE),
+        "base_url": eff_base,
+        "api_mode": eff_mode,
         "bypass_proxy": LLM_BYPASS_PROXY,
         "thinking_budget": FLASH_THINKING_BUDGET if is_flash else None,
         "reasoning_effort": LLM_REASONING_EFFORT,
@@ -241,7 +286,12 @@ def call_llm_unified(
     eff_reasoning = (
         reasoning_effort
         if reasoning_effort is not None
-        else (os.environ.get("REPOFORGE_REASONING_EFFORT") or os.environ.get("CS_REASONING_EFFORT") or LLM_REASONING_EFFORT)
+        else (
+            os.environ.get("REPOTOTASK_REASONING_EFFORT")
+            or os.environ.get("REPOFORGE_REASONING_EFFORT")
+            or os.environ.get("CS_REASONING_EFFORT")
+            or LLM_REASONING_EFFORT
+        )
     ).strip()
 
     if api_mode == "responses":

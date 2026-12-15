@@ -179,12 +179,13 @@ def resolve_repo_clone_url(slug: str) -> str:
     return f"{(os.environ.get('CS_GIT_HOST') or 'https://github.com').rstrip('/')}/{s}.git"
 
 
-def _env_flag(name: str) -> bool | None:
-    raw = (os.environ.get(name) or "").strip().lower()
-    if raw in ("1", "true", "yes", "on"):
-        return True
-    if raw in ("0", "false", "no", "off"):
-        return False
+def _env_flag(*names: str) -> bool | None:
+    for name in names:
+        raw = (os.environ.get(name) or "").strip().lower()
+        if raw in ("1", "true", "yes", "on"):
+            return True
+        if raw in ("0", "false", "no", "off"):
+            return False
     return None
 
 
@@ -196,18 +197,18 @@ def _resolve_exclusions(
 ) -> tuple[set[str], set[str]]:
     """Resolve Stage 0 repository exclusion sets (opt-in benchmark blacklist by default).
 
-    By default, RepoForge allows any Python repository without silently blacklisting
+    By default, RepoToTask allows any Python repository without silently blacklisting
     SWE-bench or historical repositories. Benchmark contamination exclusions activate
     only when `exclude_benchmark_repos=True` (for example in `code_sense*` profiles or
-    via `--exclude-benchmark-repos` / `REPOFORGE_EXCLUDE_BENCHMARK_REPOS=1`), or when
-    explicitly configured via `REPOFORGE_EXCLUDED_REPOS` / `REPOFORGE_EXCLUDED_NAMES`
+    via `--exclude-benchmark-repos` / `REPOTOTASK_EXCLUDE_BENCHMARK_REPOS=1`), or when
+    explicitly configured via `REPOTOTASK_EXCLUDED_REPOS` / `REPOTOTASK_EXCLUDED_NAMES`
     or `runtime.json`.
     """
-    allow_hist = _env_flag("REPOFORGE_ALLOW_HISTORICAL_REPOS") is True
+    allow_hist = _env_flag("REPOTOTASK_ALLOW_HISTORICAL_REPOS", "REPOFORGE_ALLOW_HISTORICAL_REPOS") is True
     eff_exclude_bench = (
         bool(exclude_benchmark_repos)
         if exclude_benchmark_repos is not None
-        else (_env_flag("REPOFORGE_EXCLUDE_BENCHMARK_REPOS") is True)
+        else (_env_flag("REPOTOTASK_EXCLUDE_BENCHMARK_REPOS", "REPOFORGE_EXCLUDE_BENCHMARK_REPOS") is True)
     )
     if allow_hist:
         def_r, def_n = set(), set()
@@ -221,10 +222,16 @@ def _resolve_exclusions(
             def_n = {str(n).lower() for n in rt["excluded_names"]}
         else:
             def_n = set(HISTORICAL_EXCLUDED_NAMES) if eff_exclude_bench else set()
-    if "REPOFORGE_EXCLUDED_REPOS" in os.environ and excluded_repos is None:
-        def_r = {x.strip().lower() for x in os.environ["REPOFORGE_EXCLUDED_REPOS"].split(",") if x.strip()}
-    if "REPOFORGE_EXCLUDED_NAMES" in os.environ and excluded_names is None:
-        def_n = {x.strip().lower() for x in os.environ["REPOFORGE_EXCLUDED_NAMES"].split(",") if x.strip()}
+    env_excl_r = os.environ.get("REPOTOTASK_EXCLUDED_REPOS")
+    if env_excl_r is None:
+        env_excl_r = os.environ.get("REPOFORGE_EXCLUDED_REPOS")
+    if env_excl_r is not None and excluded_repos is None:
+        def_r = {x.strip().lower() for x in env_excl_r.split(",") if x.strip()}
+    env_excl_n = os.environ.get("REPOTOTASK_EXCLUDED_NAMES")
+    if env_excl_n is None:
+        env_excl_n = os.environ.get("REPOFORGE_EXCLUDED_NAMES")
+    if env_excl_n is not None and excluded_names is None:
+        def_n = {x.strip().lower() for x in env_excl_n.split(",") if x.strip()}
     return (
         def_r if excluded_repos is None else {r.lower() for r in excluded_repos},
         def_n if excluded_names is None else {n.lower() for n in excluded_names},
@@ -234,7 +241,7 @@ def _resolve_exclusions(
 def _resolve_skip_license_audit(skip_license_audit: bool | None) -> bool:
     if skip_license_audit is not None:
         return bool(skip_license_audit)
-    return _env_flag("REPOFORGE_SKIP_LICENSE_AUDIT") is True
+    return _env_flag("REPOTOTASK_SKIP_LICENSE_AUDIT", "REPOFORGE_SKIP_LICENSE_AUDIT") is True
 
 
 def _previous_run_repos(repos_root: Path) -> set[str]:

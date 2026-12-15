@@ -6,7 +6,7 @@ set -euo pipefail
 
 REPOS=("${@:-pallets/click}")
 
-repoforge mine "${REPOS[@]}" \
+repototask mine "${REPOS[@]}" \
   --profile general_tiered \
   --max-tasks 4 \
   --workers 2 \

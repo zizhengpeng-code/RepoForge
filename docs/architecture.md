@@ -1,8 +1,8 @@
-# RepoForge Architecture Deep Dive
+# RepoToTask Architecture Deep Dive
 
-![RepoForge Pipeline Architecture](assets/architecture.svg)
+![RepoToTask Pipeline Architecture](assets/architecture.svg)
 
-RepoForge is organized into **4 sequential pipeline stages** (Stages 0–3), a **4-slot external plug-in rail**, and a **Stage 4 bidirectional co-evolution flywheel**.
+RepoToTask is organized into **4 sequential pipeline stages** (Stages 0–3), a **4-slot external plug-in rail**, and a **Stage 4 bidirectional co-evolution flywheel**.
 
 ---
 
@@ -48,7 +48,7 @@ RepoForge is organized into **4 sequential pipeline stages** (Stages 0–3), a *
 - Runs strictly on `split="train_build"`.
 - **Oracle 4-Quadrant Audit + Proof Artifacts**: Grades Stage 3 patches against `orig_test.patch` in offline Docker and materializes verified `alternatives/*.patch` (valid fixes) and `traps/*.patch` (buggy/escaped fixes).
 - **Agent-Free Mechanical Gate** (`run_mechanical_gate_in_docker`): Verifies repeated `golden.patch` passes, `nop` failure, 100% `traps/` rejection (`FP ↓`), and 100% `alternatives/` acceptance (`FN ↓`) in one offline container run.
-- **Context-Isolated Reviewer Mill** (`repoforge review`): Audits executed Query, Verifier, and Solver rollouts (strictly blind to `traps/` and `alternatives/`) across a 6-category defect/shortcut taxonomy (`unsolvable_spec`, `spec_leakage`, `broken_or_flaky_verifier`, `over_constrained_check`, `under_constrained_check`, `history_or_test_tampering`) and classifies each task into 4 Mill states: `clean`, `usable`, `disputed`, or `unsolvable` (inspired by MiniMax-M4's MSynth/Mill architecture, arXiv:2612.11484).
+- **Context-Isolated Reviewer Mill** (`repototask review`): Audits executed Query, Verifier, and Solver rollouts (strictly blind to `traps/` and `alternatives/`) across a 6-category defect/shortcut taxonomy (`unsolvable_spec`, `spec_leakage`, `broken_or_flaky_verifier`, `over_constrained_check`, `under_constrained_check`, `history_or_test_tampering`) and classifies each task into 4 Mill states: `clean`, `usable`, `disputed`, or `unsolvable` (inspired by MiniMax-M4's MSynth/Mill architecture, arXiv:2612.11484).
 - **Standard Harbor & DPO Export** (`harbor_export.py`): Exports frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` directories (with `/logs/verifier/reward.txt` and optional `--randomize-workspace`) or TRL/verl `dpo.jsonl`.
 - **Closed Data-Driven Feedback Loop** (`failure_cards.py`): Feeds Stage 4 `experience_bank.jsonl` and `hard_negatives.jsonl` directly back into Stage 1A (`--failure-cards`) to boost mining of commits matching historical weak categories and failure modes.
-- **Workspace Snapshot Replay** (`snapshot_replay.py`): Packages any local Git working-tree or commit failure snapshot directly into a clean RepoForge / Harbor task with zero GitHub PR dependency.
+- **Workspace Snapshot Replay** (`snapshot_replay.py`): Packages any local Git working-tree or commit failure snapshot directly into a clean RepoToTask / Harbor task with zero GitHub PR dependency.

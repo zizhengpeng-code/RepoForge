@@ -1,4 +1,4 @@
-"""Configuration & shared helpers for RepoForge (`cs_auto_pipeline`).
+"""Configuration & shared helpers for RepoToTask (`cs_auto_pipeline`).
 
 Resolution precedence: Environment Variables > runtime.json > bundled relative paths.
 """
@@ -64,7 +64,7 @@ def _load_dotenv_file(env_path: Path, target_env: dict[str, str] | os._Environ[s
 
 def _caller_candidates(filename: str) -> list[Path]:
     cands: list[Path] = []
-    caller_cwd = (os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
+    caller_cwd = (os.environ.get("REPOTOTASK_CALLER_CWD") or os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
     if caller_cwd:
         cands.append(Path(caller_cwd).expanduser() / filename)
     else:
@@ -97,7 +97,7 @@ _load_dotenv_if_present()
 
 
 def _load_runtime_json() -> dict[str, Any]:
-    cands = [Path(v).expanduser() for ek in ("REPOFORGE_CONFIG", "CS_RUNTIME_CONFIG") if (v := (os.environ.get(ek) or "").strip())]
+    cands = [Path(v).expanduser() for ek in ("REPOTOTASK_CONFIG", "REPOFORGE_CONFIG", "CS_RUNTIME_CONFIG") if (v := (os.environ.get(ek) or "").strip())]
     cands.extend(_caller_candidates("runtime.json"))
     for p in cands:
         try:
@@ -174,36 +174,38 @@ def resolve_harness_path() -> Path:
 COMP_UT_SRC = resolve_comp_ut_src()
 HARNESS_PATH = resolve_harness_path()
 
-BASE_RUNNER_IMAGE = _cfg_str(("REPOFORGE_BASE_IMAGE", "CS_BASE_RUNNER_IMAGE"), "base_runner_image", "repoforge-base:v1")
-DOCKER_PLATFORM = _cfg_str(("REPOFORGE_DOCKER_PLATFORM", "CS_DOCKER_PLATFORM"), "docker_platform", "linux/amd64")
-CONTAINER_PYTHON_BIN = _cfg_str(("REPOFORGE_CONTAINER_PYTHON", "CS_CONTAINER_PYTHON_BIN"), "container_python_bin", "/opt/eval/bin/python3")
-WHEELHOUSE_DIR = _cfg_str(("REPOFORGE_WHEELHOUSE_DIR", "CS_WHEELHOUSE_DIR"), "wheelhouse_dir", "")
-UV_CACHE_DIR = _cfg_str(("REPOFORGE_UV_CACHE_DIR", "CS_UV_CACHE_DIR"), "uv_cache_dir", "")
-BASE_ENV_PROFILE = _cfg_str(("REPOFORGE_BASE_ENV_PROFILE", "CS_BASE_ENV_PROFILE"), "base_env_profile", "minimal")
+BASE_RUNNER_IMAGE = _cfg_str(("REPOTOTASK_BASE_IMAGE", "REPOFORGE_BASE_IMAGE", "CS_BASE_RUNNER_IMAGE"), "base_runner_image", "repototask-base:v1")
+DOCKER_PLATFORM = _cfg_str(("REPOTOTASK_DOCKER_PLATFORM", "REPOFORGE_DOCKER_PLATFORM", "CS_DOCKER_PLATFORM"), "docker_platform", "linux/amd64")
+CONTAINER_PYTHON_BIN = _cfg_str(("REPOTOTASK_CONTAINER_PYTHON", "REPOFORGE_CONTAINER_PYTHON", "CS_CONTAINER_PYTHON_BIN"), "container_python_bin", "/opt/eval/bin/python3")
+WHEELHOUSE_DIR = _cfg_str(("REPOTOTASK_WHEELHOUSE_DIR", "REPOFORGE_WHEELHOUSE_DIR", "CS_WHEELHOUSE_DIR"), "wheelhouse_dir", "")
+UV_CACHE_DIR = _cfg_str(("REPOTOTASK_UV_CACHE_DIR", "REPOFORGE_UV_CACHE_DIR", "CS_UV_CACHE_DIR"), "uv_cache_dir", "")
+BASE_ENV_PROFILE = _cfg_str(("REPOTOTASK_BASE_ENV_PROFILE", "REPOFORGE_BASE_ENV_PROFILE", "CS_BASE_ENV_PROFILE"), "base_env_profile", "minimal")
 
 SUB2API_BASE_URL = _cfg_str(
-    ("REPOFORGE_LLM_BASE_URL", "CS_LLM_BASE_URL", "OPENAI_BASE_URL", "SUB2API_BASE_URL"),
+    ("REPOTOTASK_LLM_BASE_URL", "REPOFORGE_LLM_BASE_URL", "CS_LLM_BASE_URL", "OPENAI_BASE_URL", "SUB2API_BASE_URL"),
     "llm_base_url",
     _cfg_str("SUB2API_BASE_URL", "sub2api_base_url", "https://api.openai.com/v1"),
 )
 LLM_BASE_URL = SUB2API_BASE_URL
-LLM_API_MODE = _cfg_str(("REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE"), "llm_api_mode", "chat")
-LLM_REASONING_EFFORT = _cfg_str(("REPOFORGE_REASONING_EFFORT", "CS_REASONING_EFFORT"), "reasoning_effort", "")
-LLM_BYPASS_PROXY = _cfg_bool(("REPOFORGE_LLM_BYPASS_PROXY", "CS_LLM_BYPASS_PROXY"), "llm_bypass_proxy", False)
+LLM_API_MODE = _cfg_str(("REPOTOTASK_LLM_API_MODE", "REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE"), "llm_api_mode", "chat")
+CHEAP_BASE_URL = _cfg_str(("REPOTOTASK_CHEAP_BASE_URL", "REPOFORGE_CHEAP_BASE_URL", "CS_CHEAP_BASE_URL"), "cheap_base_url", "")
+CHEAP_API_MODE = _cfg_str(("REPOTOTASK_CHEAP_API_MODE", "REPOFORGE_CHEAP_API_MODE", "CS_CHEAP_API_MODE"), "cheap_api_mode", "").lower()
+LLM_REASONING_EFFORT = _cfg_str(("REPOTOTASK_REASONING_EFFORT", "REPOFORGE_REASONING_EFFORT", "CS_REASONING_EFFORT"), "reasoning_effort", "")
+LLM_BYPASS_PROXY = _cfg_bool(("REPOTOTASK_LLM_BYPASS_PROXY", "REPOFORGE_LLM_BYPASS_PROXY", "CS_LLM_BYPASS_PROXY"), "llm_bypass_proxy", False)
 
-MODEL_QWEN = _cfg_str(("REPOFORGE_MODEL_CHEAP", "CS_MODEL_CHEAP"), "model_cheap", "gpt-4.1-mini")
-MODEL_ASTRA = _cfg_str(("REPOFORGE_MODEL_STRONG", "CS_MODEL_STRONG"), "model_strong", "gpt-4.1")
-MODEL_FLASH = _cfg_str(("REPOFORGE_MODEL_FLASH", "CS_MODEL_FLASH"), "model_flash", "gpt-4.1-nano")
-FLASH_API_MODE = _cfg_str(("REPOFORGE_FLASH_API_MODE", "CS_FLASH_API_MODE"), "flash_api_mode", "chat")
-FLASH_THINKING_BUDGET = _cfg_int(("REPOFORGE_FLASH_THINKING_BUDGET", "CS_FLASH_THINKING_BUDGET"), "flash_thinking_budget", 0)
-AGENT_DRIVER = _cfg_str(("REPOFORGE_AGENT_DRIVER", "CS_AGENT_DRIVER"), "agent_driver", "auto")
+MODEL_QWEN = _cfg_str(("REPOTOTASK_MODEL_CHEAP", "REPOFORGE_MODEL_CHEAP", "CS_MODEL_CHEAP"), "model_cheap", "gpt-4.1-mini")
+MODEL_ASTRA = _cfg_str(("REPOTOTASK_MODEL_STRONG", "REPOFORGE_MODEL_STRONG", "CS_MODEL_STRONG"), "model_strong", "gpt-4.1")
+MODEL_FLASH = _cfg_str(("REPOTOTASK_MODEL_FLASH", "REPOFORGE_MODEL_FLASH", "CS_MODEL_FLASH"), "model_flash", "gpt-4.1-nano")
+FLASH_API_MODE = _cfg_str(("REPOTOTASK_FLASH_API_MODE", "REPOFORGE_FLASH_API_MODE", "CS_FLASH_API_MODE"), "flash_api_mode", "chat")
+FLASH_THINKING_BUDGET = _cfg_int(("REPOTOTASK_FLASH_THINKING_BUDGET", "REPOFORGE_FLASH_THINKING_BUDGET", "CS_FLASH_THINKING_BUDGET"), "flash_thinking_budget", 0)
+AGENT_DRIVER = _cfg_str(("REPOTOTASK_AGENT_DRIVER", "REPOFORGE_AGENT_DRIVER", "CS_AGENT_DRIVER"), "agent_driver", "auto")
 
 
 def normalize_prompt_lang(lang: str | None = None) -> str:
     """Normalize prompt/checklist language into `'en'` or `'zh'`."""
     raw = (
         (lang or "").strip()
-        or _first_env(("REPOFORGE_PROMPT_LANG", "CS_PROMPT_LANG"))
+        or _first_env(("REPOTOTASK_PROMPT_LANG", "REPOFORGE_PROMPT_LANG", "CS_PROMPT_LANG"))
         or str(RUNTIME_CONFIG.get("prompt_lang") or "")
     ).strip().lower()
     return "en" if raw.startswith("en") else "zh"
@@ -301,6 +303,8 @@ def load_harness():
     mod.LLM_BASE_URL = SUB2API_BASE_URL
     mod.SUB2API_BASE = SUB2API_BASE_URL
     mod.LLM_API_MODE = LLM_API_MODE
+    mod.CHEAP_BASE_URL = CHEAP_BASE_URL
+    mod.CHEAP_API_MODE = CHEAP_API_MODE
     mod.DOCKER_PLATFORM = DOCKER_PLATFORM
     mod.CONTAINER_PYTHON_BIN = CONTAINER_PYTHON_BIN
     return mod

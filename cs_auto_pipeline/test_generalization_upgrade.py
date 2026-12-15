@@ -917,9 +917,17 @@ class GeneralizationUpgradeTests(unittest.TestCase):
             with mock.patch.dict(
                 os.environ,
                 {
+                    "REPOTOTASK_MODEL_CHEAP": "",
                     "REPOFORGE_MODEL_CHEAP": "",
                     "CS_MODEL_CHEAP": "cheap-v9",
                     "CS_MODEL_QWEN": "",
+                    "REPOTOTASK_CHEAP_BASE_URL": "",
+                    "REPOFORGE_CHEAP_BASE_URL": "",
+                    "CS_CHEAP_BASE_URL": "",
+                    "REPOTOTASK_CHEAP_API_MODE": "",
+                    "REPOFORGE_CHEAP_API_MODE": "",
+                    "CS_CHEAP_API_MODE": "",
+                    "REPOTOTASK_PROXY_BIND_HOST": "",
                     "REPOFORGE_PROXY_BIND_HOST": "",
                 },
             ):

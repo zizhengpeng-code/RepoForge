@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "repoforge"
+name = "repototask"
 version = "3.0.0"
 description = "Turn any Python repository into verified Docker coding tasks, blind test verifiers, and RLVR/DPO training data."
 readme = "README.md"
@@ -35,15 +35,15 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/zizhengpeng-code/RepoForge"
-Repository = "https://github.com/zizhengpeng-code/RepoForge"
-Issues = "https://github.com/zizhengpeng-code/RepoForge/issues"
+Homepage = "https://github.com/zizhengpeng-code/RepoToTask"
+Repository = "https://github.com/zizhengpeng-code/RepoToTask"
+Issues = "https://github.com/zizhengpeng-code/RepoToTask/issues"
 
 [project.scripts]
-repoforge = "repoforge.cli:main"
+repototask = "repototask.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["repoforge*", "cs_auto_pipeline*", "external_deps*"]
+include = ["repototask*", "cs_auto_pipeline*", "external_deps*"]
 
 [tool.setuptools.package-data]
 cs_auto_pipeline = [

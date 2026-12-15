@@ -1,10 +1,10 @@
 <div align="center">
 
-# RepoForge
+# RepoToTask
 
 **Turn any Python repository into verified Docker coding tasks, anti-cheat blind tests, and RLVR / DPO training data — in one command.**
 
-[![CI](https://github.com/zizhengpeng-code/RepoForge/actions/workflows/ci.yml/badge.svg)](https://github.com/zizhengpeng-code/RepoForge/actions/workflows/ci.yml)
+[![CI](https://github.com/zizhengpeng-code/RepoToTask/actions/workflows/ci.yml/badge.svg)](https://github.com/zizhengpeng-code/RepoToTask/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![Docker Isolated](https://img.shields.io/badge/docker-air--gapped%20sandbox-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![Host Deps: Zero](https://img.shields.io/badge/host%20deps-stdlib%20only-059669)](pyproject.toml)
@@ -17,10 +17,10 @@
 ---
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" alt="RepoForge Pipeline Architecture & External Plugin Slots" width="100%" />
+  <img src="docs/assets/architecture.svg" alt="RepoToTask Pipeline Architecture & External Plugin Slots" width="100%" />
 </p>
 
-## Why RepoForge?
+## Why RepoToTask?
 
 If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamination-free SWE benchmarks**, you hit the same three walls:
 
@@ -28,9 +28,9 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 2. **Naive LLM tests leak or get reward-hacked.** Generated tests either reject valid fixes (**false positives** from brittle assertions) or let buggy patches sneak through (**false negatives / reward hacking**).
 3. **Mutation testing is painfully slow.** Running 30–100 AST mutants per task burns compute before you even evaluate an agent.
 
-**RepoForge automates the entire lifecycle — and lets you plug in only the pieces you need:**
+**RepoToTask automates the entire lifecycle — and lets you plug in only the pieces you need:**
 
-| Capability | Typical Manual / Naive Setup | RepoForge |
+| Capability | Typical Manual / Naive Setup | RepoToTask |
 | :--- | :--- | :--- |
 | **Repo → Docker Environment** | Hand-written Dockerfiles, `dev` dependency conflicts | Zero-pollution `minimal` base + auto `test`-group deps + external `uv` / Wheelhouse cache |
 | **Test Selection & Eval Speed** | 34–100 cold Docker containers (~60–180s / task) | Bitmask and CELF selection, parallel warm workers and a fresh workspace for each patch. |
@@ -38,7 +38,7 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 | **Private / No-Issue Repos** | Fails when GitHub Issues or OSI licenses are missing | Optional `commit_issue_fallback` plugin + `--skip-license-audit` for private repos, with strict de-identification & provenance tags |
 | **Agent Sandboxing** | Full network access or hardwired to one CLI | `--network none --cap-drop ALL` + local dual-protocol proxy + **92% prompt cache** built-in agent |
 | **Reward-Hacking Defense** | Static tests stay broken forever | **Stage 4 Mill (`Author ↔ Solver ↔ Reviewer`)** + Mechanical Gate (`traps/` & `alternatives/`) auto-prunes brittle tests & catches escapes (**0% → 100%** live on `poetry #7088`) |
-| **Ecosystem Interop & Local Replay** | Custom internal folder format; GitHub PRs only | **`repoforge export --format harbor \| dpo-jsonl`** (Terminal-Bench / Harbor / verl drop-in) + **`repoforge snapshot`** (zero-PR local workspace replay) + **`--failure-cards`** targeted mining loop |
+| **Ecosystem Interop & Local Replay** | Custom internal folder format; GitHub PRs only | **`repototask export --format harbor \| dpo-jsonl`** (Terminal-Bench / Harbor / verl drop-in) + **`repototask snapshot`** (zero-PR local workspace replay) + **`--failure-cards`** targeted mining loop |
 
 ---
 
@@ -47,70 +47,70 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 ### 1. Install & Build the Universal Base Image (zero host dependencies)
 
 ```bash
-git clone https://github.com/zizhengpeng-code/RepoForge.git
-cd RepoForge
+git clone https://github.com/zizhengpeng-code/RepoToTask.git
+cd RepoToTask
 pip install -e .
-docker build --platform linux/amd64 -t repoforge-base:v1 .
-# Apple Silicon (arm64): keep `--platform linux/amd64` above, or build native arm64 and set `REPOFORGE_DOCKER_PLATFORM=linux/arm64` in `.env`.
+docker build --platform linux/amd64 -t repototask-base:v1 .
+# Apple Silicon (arm64): keep `--platform linux/amd64` above, or build native arm64 and set `REPOTOTASK_DOCKER_PLATFORM=linux/arm64` in `.env`.
 ```
 
 ### 2. Connect Any LLM Provider (OpenAI, OpenRouter, DeepSeek, Qwen, vLLM, Ollama)
 
 ```bash
-repoforge init --provider openai   # or: openrouter | deepseek | qwen | ollama | custom
+repototask init --provider openai   # or: openrouter | deepseek | qwen | ollama | custom
 # Edit .env and paste your OPENAI_API_KEY (one key works across all 4 stages)
-repoforge doctor
+repototask doctor
 ```
 
 ### 3. Pick Your Workflow (1 Command)
 
 ```bash
 # A) RLVR / GRPO Data Factory — mine deterministic tasks from any Python repo (skip slow model eval)
-repoforge mine python-poetry/poetry --profile data_factory_tiered --skip-eval --max-tasks 4
+repototask mine python-poetry/poetry --profile data_factory_tiered --skip-eval --max-tasks 4
 
 # B) Contamination-Free Benchmark — mine multi-trap tasks, freeze 3x zero-FNR suites, and eval agents
-repoforge mine pallets/click --profile general_tiered --prompt-lang en --max-tasks 4 --workers 2
+repototask mine pallets/click --profile general_tiered --prompt-lang en --max-tasks 4 --workers 2
 
 # B2) Private / Internal Repo (skip OSI license audit, store runs in custom folder)
-repoforge mine /path/to/private-repo --profile data_factory_tiered --skip-license-audit --runs-dir ./runs --skip-eval
+repototask mine /path/to/private-repo --profile data_factory_tiered --skip-license-audit --runs-dir ./runs --skip-eval
 
 # C) Self-Evolving Verifier, Reviewer Mill & DPO Hard Negatives
-repoforge evolve --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> \
+repototask evolve --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> \
   --max-rounds 2 --split train_build --auto-augment --regrade
-repoforge review --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> --run-mechanical-gate
+repototask review --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> --run-mechanical-gate
 
 # D) Close the Data-Driven Loop: Feed Failure Cards Back Into Stage 1A Targeted Mining
-repoforge mine python-poetry/poetry \
+repototask mine python-poetry/poetry \
   --failure-cards cs_auto_pipeline/runs/<run_id>/coevolution/experience_bank.jsonl \
   --enable-plugin failure_pattern_targeting
 
 # E) Export Standard Harbor Tasks (Terminal-Bench / Harbor / verl) or TRL DPO JSONL
-repoforge export --format harbor --run-dir cs_auto_pipeline/runs/<run_id> --out ./harbor_tasks --randomize-workspace
-repoforge export --format dpo-jsonl --run-dir cs_auto_pipeline/runs/<run_id> --out ./dpo_pairs.jsonl
+repototask export --format harbor --run-dir cs_auto_pipeline/runs/<run_id> --out ./harbor_tasks --randomize-workspace
+repototask export --format dpo-jsonl --run-dir cs_auto_pipeline/runs/<run_id> --out ./dpo_pairs.jsonl
 
 # F) Local Workspace Snapshot Replay (Zero GitHub PR Required!)
-repoforge snapshot /path/to/local/repo --base-ref HEAD \
+repototask snapshot /path/to/local/repo --base-ref HEAD \
   --query "Empty input crashes parser; return [] without changing non-empty behavior." \
   --proof-dir ./proofs --export-harbor ./harbor_tasks
 ```
 
 ### Verified export and offline preview
 
-A plain `review` performs static checks. Tasks that clear those checks remain `pending`. For training and standard Harbor export, provide at least one independently written valid patch in `alternatives/` and one known incorrect patch in `traps/`, each relative to the original baseline. Stage 4 can supply these files. Run `repoforge review --task-dir <task_dir> --run-mechanical-gate`. The baseline and traps must fail actual tests. The reference must pass twice and all alternatives must pass. Skips, patch application errors and missing evidence block approval.
+A plain `review` performs static checks. Tasks that clear those checks remain `pending`. For training and standard Harbor export, provide at least one independently written valid patch in `alternatives/` and one known incorrect patch in `traps/`, each relative to the original baseline. Stage 4 can supply these files. Run `repototask review --task-dir <task_dir> --run-mechanical-gate`. The baseline and traps must fail actual tests. The reference must pass twice and all alternatives must pass. Skips, patch application errors and missing evidence block approval.
 
 - `snapshot --proof-dir ./proofs --export-harbor ./harbor_tasks` imports both patch directories and runs the gate.
 - Review and export select the same active suite. Pass `--no-evolved` to both commands for the frozen suite. Re-run review after changing any inputs. Batch export records blocked tasks in its manifest and exits with a nonzero status.
 - Add `--preview` to Harbor export or snapshot export for an offline preview. The `.preview` directory contains `task.preview.toml`, which Harbor will not automatically discover.
-- The proxy binds to `127.0.0.1` and checks a per-run credential. If Docker cannot reach loopback, set `REPOFORGE_PROXY_BIND_HOST` to a host interface reachable only from the containers.
-- Run `repoforge verify` without Docker. It lists skipped solver checks when `z3-solver` is absent. After building the image, run `python cs_auto_pipeline/test_docker_verification.py -v` for Docker grading tests.
+- The proxy binds to `127.0.0.1` and checks a per-run credential. If Docker cannot reach loopback, set `REPOTOTASK_PROXY_BIND_HOST` to a host interface reachable only from the containers.
+- Run `repototask verify` without Docker. It lists skipped solver checks when `z3-solver` is absent. After building the image, run `python cs_auto_pipeline/test_docker_verification.py -v` for Docker grading tests.
 
 ---
 
 ## External Plug-ins & Extension Architecture
 
-RepoForge separates **what never changes** (Docker air-gapping, 3× zero-FNR verification, anti-leak boundaries) from **everything you want to customize**. Every strategy is exposed as a hot-swappable external plug-in across **4 Pipeline Slots** and **4 Runtime Plug-ins**.
+RepoToTask separates **what never changes** (Docker air-gapping, 3× zero-FNR verification, anti-leak boundaries) from **everything you want to customize**. Every strategy is exposed as a hot-swappable external plug-in across **4 Pipeline Slots** and **4 Runtime Plug-ins**.
 
-Run `repoforge profiles` at any time to inspect the live registry.
+Run `repototask profiles` at any time to inspect the live registry.
 
 ### A. The 4 External Pipeline Plug-in Slots
 
@@ -125,7 +125,7 @@ Toggle any plug-in per run via `--enable-plugin <name>` / `--disable-plugin <nam
 
 ```bash
 # Example: enable commit fallback on a strict benchmark profile, or switch to fast K=8 RLVR selector
-repoforge mine beartype/beartype \
+repototask mine beartype/beartype \
   --profile code_sense \
   --enable-plugin commit_issue_fallback \
   --enable-plugin branchcov_reset_k8
@@ -135,10 +135,10 @@ repoforge mine beartype/beartype \
 
 | Runtime Plug-in | How to Plug It In | Supported Backends |
 | :--- | :--- | :--- |
-| **1. LLM Provider & Role Routing** | `.env` or `runtime.json` (`role_models`) | OpenAI, OpenRouter, DeepSeek, Qwen/DashScope, vLLM, Ollama, or any `/v1/chat/completions` & `/v1/responses` gateway. Assign strong/cheap/flash models per role (`packager`, `verifier_func`, `verifier_reg`, `precheck`). |
-| **2. Coding Agent Driver** | `REPOFORGE_AGENT_DRIVER=...` or `--driver` | `auto` (prefers CLI if installed in image, otherwise mounts zero-dep `builtin_python` agent with write-guards, sliding-window compaction, and **92% prompt cache**), `claude_cli`, `codex_cli`, or `custom_cmd` for your own agent. |
-| **3. External Dependency Caches** | `REPOFORGE_WHEELHOUSE_DIR` & `REPOFORGE_UV_CACHE_DIR` | Mounts host wheelhouse and BuildKit `uv` cache into repo builds — zero container bloat, dramatic speedup on repeated runs. Pair with `--base-env-profile minimal \| web_async \| scientific`. |
-| **4. Blind Experience Bank** | `repoforge eval --experience-bank experience_bank.jsonl` | Injects de-identified cross-task L1/L2/L3 debugging checklists distilled by Stage 4 into any Stage 3 Solver on `held_out_eval` — zero oracle leakage, clean A/B benchmarking. |
+| **1. LLM Provider & Role Routing** | `.env` or `runtime.json` (`role_models`) | OpenAI, OpenRouter, DeepSeek, Qwen/DashScope, vLLM, Ollama, or any `/v1/chat/completions` & `/v1/responses` gateway. Assign strong/cheap/flash models per role, or mix providers across gateways in Stage 3 via `REPOTOTASK_CHEAP_BASE_URL` / `REPOTOTASK_CHEAP_API_MODE` / `REPOTOTASK_CHEAP_API_KEY`. |
+| **2. Coding Agent Driver** | `REPOTOTASK_AGENT_DRIVER=...` or `--driver` | `auto` (prefers CLI if installed in image, otherwise mounts zero-dep `builtin_python` agent with write-guards, sliding-window compaction, and **92% prompt cache**), `claude_cli`, `codex_cli`, or `custom_cmd` for your own agent. |
+| **3. External Dependency Caches** | `REPOTOTASK_WHEELHOUSE_DIR` & `REPOTOTASK_UV_CACHE_DIR` | Mounts host wheelhouse and BuildKit `uv` cache into repo builds — zero container bloat, dramatic speedup on repeated runs. Pair with `--base-env-profile minimal \| web_async \| scientific`. |
+| **4. Blind Experience Bank** | `repototask eval --experience-bank experience_bank.jsonl` | Injects de-identified cross-task L1/L2/L3 debugging checklists distilled by Stage 4 into any Stage 3 Solver on `held_out_eval` — zero oracle leakage, clean A/B benchmarking. |
 
 <details>
 <summary><strong>View Copy-Pasteable Mermaid Architecture Diagram</strong></summary>
@@ -153,7 +153,7 @@ flowchart LR
         P4["Slot 4 · Eval & Runtime<br/>reviewer_mill · behavioral_penalty_filter · Drivers · Caches"]
     end
 
-    SNAP["Local Snapshot<br/>repoforge snapshot"] --> S2
+    SNAP["Local Snapshot<br/>repototask snapshot"] --> S2
     S0["Stage 0 · Repo Gate<br/>License · Scale · pythonpath"] --> S1["Stage 1 · Multi-Trap Mining<br/>1A Static → 1A.5 Precheck → 1B Docker F2P"]
     S1 --> S2["Stage 2 · Blind Verifier & Freeze<br/>Zero-Leak Brief · BranchCov-Reset · Buckets"]
     S2 --> S3["Stage 3 · Isolated Agent Eval<br/>--network none · --drivers · Telemetry"]
@@ -183,7 +183,7 @@ flowchart LR
 
 ## Real Output Showcase
 
-Everything RepoForge produces is plain JSON, JSONL, diffs, and standalone `pytest` files — ready to drop into your eval harness or RL trainer.
+Everything RepoToTask produces is plain JSON, JSONL, diffs, and standalone `pytest` files — ready to drop into your eval harness or RL trainer.
 
 ### 1. Live Stage 4 Reward-Hacking Catch (`python-poetry/poetry #7088`)
 
@@ -267,7 +267,7 @@ End-to-end validation across three external repositories (`pallets/click`, `pyth
 | **`code_sense`** | Strict leaderboard benchmark (independent GitHub Issues only, `K=16`) | `cs_k16_per_trap_cap` (Patch-AST v3) | Strict reject + strong/weak contrast | Disabled by default |
 | **`code_sense_k24`** | High-density `K=24` benchmark w/ per-module quota + lazy-fix hard gate (`<=50%`) | `cs_k16_per_trap_cap` (`K=24`, auto-scaled pool) | Strict reject + `qwen < 60%` + strong/weak contrast | Disabled by default |
 
-> **Tuning Knobs (Equalizer Design)**: Copy any JSON in `cs_auto_pipeline/profiles/` and tune `k` (`8`/`16`/`24`/`32`, candidate pool auto-scales), `per_module_blind_quota`, `surface_lazy_hard_gate`, `qwen_max_pass_rate`, `--mining-mode cluster`, `--coevolution-rounds`, and `REPOFORGE_DOCKER_ISOLATION=warm-fork|cold`. See [docs/profiles_and_plugins.md](docs/profiles_and_plugins.md#4-tuning-knobs-equalizer-design--recipe-playbook) for the full 6-axis knob matrix and recipes.
+> **Tuning Knobs (Equalizer Design)**: Copy any JSON in `cs_auto_pipeline/profiles/` and tune `k` (`8`/`16`/`24`/`32`, candidate pool auto-scales), `per_module_blind_quota`, `surface_lazy_hard_gate`, `qwen_max_pass_rate`, `--mining-mode cluster`, `--coevolution-rounds`, and `REPOTOTASK_DOCKER_ISOLATION=warm-fork|cold`. See [docs/profiles_and_plugins.md](docs/profiles_and_plugins.md#4-tuning-knobs-equalizer-design--recipe-playbook) for the full 6-axis knob matrix and recipes.
 
 ---
 
@@ -287,16 +287,16 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 
 | Command | Description |
 | :--- | :--- |
-| `repoforge doctor` | Preflight check for Python, Git, Docker, base image, LLM API key, and GitHub token |
-| `repoforge init --provider <name>` | Generate `.env` from a provider preset (`openai`, `openrouter`, `deepseek`, `qwen`, `ollama`, `custom`; optional `--build-image`) |
-| `repoforge profiles` | Display all built-in profiles and every external plug-in across the 4 slots |
-| `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos (`--runs-dir`, `--prompt-lang zh\|en`, `--exclude-benchmark-repos`, `--skip-license-audit`, `--no-allow-reused-repos`) |
-| `repoforge eval --run-dir <dir>` | Evaluate agents in `--network none` containers (`--drivers` multi-harness mixing, `--experience-bank`, `behavioral_penalty` & `shaped_reward`) |
-| `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (`--no-auto-augment` / `--no-regrade` to disable; emits `traps/` & `alternatives/`) |
-| `repoforge review --task-dir <dir>` | Static review. Use `--run-mechanical-gate` to qualify for export. |
-| `repoforge export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` (supports `--randomize-workspace`) or TRL/verl DPO JSONL |
-| `repoforge snapshot <local_repo>` | Package any local Git failure snapshot + fix diff into a replayable task (zero GitHub PR needed) |
-| `repoforge verify` | Run six quality gates and report passed, skipped and failed checks. |
+| `repototask doctor` | Preflight check for Python, Git, Docker, base image, LLM API key, and GitHub token |
+| `repototask init --provider <name>` | Generate `.env` from a provider preset (`openai`, `openrouter`, `deepseek`, `qwen`, `ollama`, `custom`; optional `--build-image`) |
+| `repototask profiles` | Display all built-in profiles and every external plug-in across the 4 slots |
+| `repototask mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos (`--runs-dir`, `--prompt-lang zh\|en`, `--exclude-benchmark-repos`, `--skip-license-audit`, `--no-allow-reused-repos`) |
+| `repototask eval --run-dir <dir>` | Evaluate agents in `--network none` containers (`--drivers` multi-harness mixing, `--experience-bank`, `behavioral_penalty` & `shaped_reward`) |
+| `repototask evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (`--no-auto-augment` / `--no-regrade` to disable; `--seed-ablation-traps` to backfill empty `traps/` from Stage 2 ablations for Docker Mechanical Gate review) |
+| `repototask review --task-dir <dir>` | Static review. Use `--run-mechanical-gate` to qualify for export. |
+| `repototask export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` (supports `--randomize-workspace`) or TRL/verl DPO JSONL |
+| `repototask snapshot <local_repo>` | Package any local Git failure snapshot + fix diff into a replayable task (zero GitHub PR needed) |
+| `repototask verify` | Run six quality gates and report passed, skipped and failed checks. |
 
 ---
 
@@ -305,12 +305,12 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 - **Air-gapped execution**: Every Stage 1B, Stage 2, Stage 3, and Stage 4 verification container runs with `--network none --cap-drop ALL --security-opt no-new-privileges`. Stage 3 agents communicate *only* through an internal TCP relay to the host's local dual-protocol LLM proxy — API keys never enter containers.
 - **Hard train / held-out wall**: Stage 4 (`coevolution_flywheel.py`) raises `PermissionError` if ever invoked with `--split held_out_eval`.
 - **Write-protected workspace**: Built-in Stage 3 agent blocks `edit_file` / `write_file` writes to `reproduce_issue.py` and existing test directories (`protected_rel`), and host-side post-run diff verification enforces zero reward if a shell command tampers with protected files.
-- **Opt-in benchmark exclusions**: Stage 0 allows any Python repository by default; SWE-bench 12 and historical benchmark exclusions are opt-in via `--exclude-benchmark-repos` (enabled automatically in `code_sense` / `code_sense_k24` profiles, and overridable with `--no-exclude-benchmark-repos` or `REPOFORGE_ALLOW_HISTORICAL_REPOS=1`).
+- **Opt-in benchmark exclusions**: Stage 0 allows any Python repository by default; SWE-bench 12 and historical benchmark exclusions are opt-in via `--exclude-benchmark-repos` (enabled automatically in `code_sense` / `code_sense_k24` profiles, and overridable with `--no-exclude-benchmark-repos` or `REPOTOTASK_ALLOW_HISTORICAL_REPOS=1`).
 
 ---
 
 ## Contributing & License
 
-Contributions (new external plug-ins, provider presets, language support) are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and run `repoforge verify` before opening a PR.
+Contributions (new external plug-ins, provider presets, language support) are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) and run `repototask verify` before opening a PR.
 
 Released under the [MIT License](LICENSE).

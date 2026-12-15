@@ -6,8 +6,8 @@ set -euo pipefail
 
 REPOS=("${@:-python-poetry/poetry}")
 
-repoforge doctor
-repoforge mine "${REPOS[@]}" \
+repototask doctor
+repototask mine "${REPOS[@]}" \
   --profile data_factory_tiered \
   --skip-eval \
   --max-tasks 6 \

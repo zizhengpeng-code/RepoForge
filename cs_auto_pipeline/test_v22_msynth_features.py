@@ -1,4 +1,4 @@
-"""End-to-end tests for RepoForge v2.2 MSynth-inspired breakthroughs:
+"""End-to-end tests for RepoToTask v2.2 MSynth-inspired breakthroughs:
   1. Official Harbor Task `(Query, World, Verifier)` & TRL/verl DPO JSONL export
   2. Closed-loop Failure-Pattern Cards -> Stage 1A targeted weakness mining
   3. Workspace Snapshot Replay (`snapshot_replay.py`) with zero GitHub PR required
@@ -35,7 +35,7 @@ from test_cross_stage_integration import _init_synthetic_git_repo
 from trajectory_telemetry import analyze_trajectory_behavior, summarize_behavioral_telemetry
 
 
-class RepoForgeV22Tests(unittest.TestCase):
+class RepoToTaskV22Tests(unittest.TestCase):
     def test_harbor_and_dpo_export_prefers_evolved_suite(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -63,7 +63,7 @@ class RepoForgeV22Tests(unittest.TestCase):
             (task_dir / "version_manifest.json").write_text(
                 json.dumps({
                     "task_id": "CS-HARBOR-01",
-                    "runner_image": "repoforge-base:v1",
+                    "runner_image": "repototask-base:v1",
                     "source_repository": "https://github.com/demo/app",
                     "commit_sha": "abc12345",
                     "baseline_commit": "00011122",
@@ -303,7 +303,7 @@ class RepoForgeV22Tests(unittest.TestCase):
             (tdir / "version_manifest.json").write_text(
                 json.dumps({
                     "task_id": "CS-MILL-01",
-                    "runner_image": "repoforge-base:v1",
+                    "runner_image": "repototask-base:v1",
                     "pythonpath_rel": ["."],
                     "bucket": "code_sense_hard",
                 }),

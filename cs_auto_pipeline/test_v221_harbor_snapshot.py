@@ -50,7 +50,7 @@ def _make_minimal_task(task_dir: Path, *, instruction: str = "Fix bug cleanly.\n
     (task_dir / "version_manifest.json").write_text(
         json.dumps({
             "task_id": task_dir.name,
-            "runner_image": "repoforge-base:v1",
+            "runner_image": "repototask-base:v1",
             "source_repository": "https://github.com/demo/app",
             "commit_sha": "deadbeef1234",
             "baseline_commit": "000011112222",
@@ -193,7 +193,7 @@ class HarborAndSnapshotV221Tests(unittest.TestCase):
             self.assertIn("--no-backup-if-mismatch", solve_txt)
 
     def test_harbor_test_sh_hardening_and_fractional_nonzero_rc_cap(self):
-        manifest = {"task_id": "T-SCORE", "runner_image": "repoforge-base:v1", "pythonpath_rel": ["src"]}
+        manifest = {"task_id": "T-SCORE", "runner_image": "repototask-base:v1", "pythonpath_rel": ["src"]}
         test_sh = _render_test_sh(manifest, reward_mode="fractional", per_test_timeout=7, verifier_timeout_sec=120)
         self.assertIn('rm -f "$JUNIT_XML" "$LOG_DIR/reward.txt" "$LOG_DIR/reward.json"', test_sh)
         self.assertIn("-o addopts=", test_sh)

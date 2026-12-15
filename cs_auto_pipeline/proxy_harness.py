@@ -26,32 +26,42 @@ def _env(*names: str, default: str = "") -> str:
     return next((v for n in names if (v := (os.environ.get(n) or "").strip())), default)
 def _default_auth_files() -> tuple[Path, ...]:
     try:
-        return (Path.home() / ".config" / "repoforge" / "auth.json",)
+        return (
+            Path.home() / ".config" / "repototask" / "auth.json",
+            Path.home() / ".config" / "repoforge" / "auth.json",
+        )
     except RuntimeError:
         return ()
 
-RUNNER_IMAGE = _env("REPOFORGE_BASE_IMAGE", "CS_BASE_RUNNER_IMAGE", default="repoforge-base:v1")
-DOCKER_PLATFORM = _env("REPOFORGE_DOCKER_PLATFORM", "CS_DOCKER_PLATFORM", default="linux/amd64")
-CONTAINER_PYTHON_BIN = _env("REPOFORGE_CONTAINER_PYTHON", "CS_CONTAINER_PYTHON_BIN", default="/opt/eval/bin/python3")
-LLM_BASE_URL = _env("REPOFORGE_LLM_BASE_URL", "CS_LLM_BASE_URL", "OPENAI_BASE_URL", "SUB2API_BASE_URL", default="https://api.openai.com/v1")
-LLM_API_MODE = _env("REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE", default="chat").lower()
+RUNNER_IMAGE = _env("REPOTOTASK_BASE_IMAGE", "REPOFORGE_BASE_IMAGE", "CS_BASE_RUNNER_IMAGE", default="repototask-base:v1")
+DOCKER_PLATFORM = _env("REPOTOTASK_DOCKER_PLATFORM", "REPOFORGE_DOCKER_PLATFORM", "CS_DOCKER_PLATFORM", default="linux/amd64")
+CONTAINER_PYTHON_BIN = _env("REPOTOTASK_CONTAINER_PYTHON", "REPOFORGE_CONTAINER_PYTHON", "CS_CONTAINER_PYTHON_BIN", default="/opt/eval/bin/python3")
+LLM_BASE_URL = _env("REPOTOTASK_LLM_BASE_URL", "REPOFORGE_LLM_BASE_URL", "CS_LLM_BASE_URL", "OPENAI_BASE_URL", "SUB2API_BASE_URL", default="https://api.openai.com/v1")
+LLM_API_MODE = _env("REPOTOTASK_LLM_API_MODE", "REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE", default="chat").lower()
+CHEAP_BASE_URL = _env("REPOTOTASK_CHEAP_BASE_URL", "REPOFORGE_CHEAP_BASE_URL", "CS_CHEAP_BASE_URL", default="")
+CHEAP_API_MODE = _env("REPOTOTASK_CHEAP_API_MODE", "REPOFORGE_CHEAP_API_MODE", "CS_CHEAP_API_MODE", default="").lower()
 CHEAP_API_KEY = _env(
+    "REPOTOTASK_CHEAP_API_KEY",
     "REPOFORGE_CHEAP_API_KEY",
     "CS_CHEAP_API_KEY",
     "SUB2API_QWEN_KEY",
     "CS_FLASH_API_KEY",
+    "REPOTOTASK_API_KEY",
     "REPOFORGE_API_KEY",
     "CS_LLM_API_KEY",
     "OPENAI_API_KEY",
 )
-DEFAULT_STRONG_MODEL = _env("REPOFORGE_MODEL_STRONG", "CS_MODEL_STRONG", default="gpt-4.1")
-DEFAULT_CHEAP_MODEL = _env("REPOFORGE_MODEL_CHEAP", "CS_MODEL_CHEAP", default="gpt-4.1-mini")
+DEFAULT_STRONG_MODEL = _env("REPOTOTASK_MODEL_STRONG", "REPOFORGE_MODEL_STRONG", "CS_MODEL_STRONG", default="gpt-4.1")
+DEFAULT_CHEAP_MODEL = _env("REPOTOTASK_MODEL_CHEAP", "REPOFORGE_MODEL_CHEAP", "CS_MODEL_CHEAP", default="gpt-4.1-mini")
 SUB2API_BASE, SUB2API_QWEN_KEY = LLM_BASE_URL, CHEAP_API_KEY
-SUB2API_CLAUDE_KEY, SUB2API_KIMI_KEY = _env("REPOFORGE_ANTHROPIC_API_KEY", "SUB2API_CLAUDE_KEY"), _env("REPOFORGE_KIMI_API_KEY", "SUB2API_KIMI_KEY")
+SUB2API_CLAUDE_KEY = _env("REPOTOTASK_ANTHROPIC_API_KEY", "REPOFORGE_ANTHROPIC_API_KEY", "SUB2API_CLAUDE_KEY")
+SUB2API_KIMI_KEY = _env("REPOTOTASK_KIMI_API_KEY", "REPOFORGE_KIMI_API_KEY", "SUB2API_KIMI_KEY")
 _STRONG_ENVS = (
+    "REPOTOTASK_STRONG_API_KEY",
     "REPOFORGE_STRONG_API_KEY",
     "CS_STRONG_API_KEY",
     "SUB2API_ASTRA_KEY",
+    "REPOTOTASK_API_KEY",
     "REPOFORGE_API_KEY",
     "CS_LLM_API_KEY",
     "OPENAI_API_KEY",
@@ -74,6 +84,7 @@ def load_strong_api_key() -> str:
                         "api_key",
                         "apiKey",
                         "OPENAI_API_KEY",
+                        "REPOTOTASK_API_KEY",
                         "REPOFORGE_API_KEY",
                         "key",
                         "token",
@@ -85,7 +96,7 @@ def load_strong_api_key() -> str:
                 pass
         if m := re.search(r"(?<![A-Za-z0-9_-])(sk-[A-Za-z0-9_-]{12,})", txt):
             return m.group(1)
-    raise RuntimeError("Could not load API key from env (OPENAI_API_KEY / REPOFORGE_API_KEY / CS_LLM_API_KEY)")
+    raise RuntimeError("Could not load API key from env (OPENAI_API_KEY / REPOTOTASK_API_KEY / CS_LLM_API_KEY)")
 load_sub2api_astra_key = load_strong_api_key
 def scrub_secrets(text: str, secrets_list) -> str:
     for s in secrets_list:
@@ -353,21 +364,53 @@ def _read_responses_upstream(resp) -> dict:
         return obj
     raise RuntimeError("Empty /responses payload")
 
-def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str | None = None, bypass_proxy: bool | None = None):
+def start_dual_proxy(
+    keys: dict,
+    *,
+    api_mode: str | None = None,
+    base_url: str | None = None,
+    cheap_api_mode: str | None = None,
+    cheap_base_url: str | None = None,
+    bypass_proxy: bool | None = None,
+    cheap_bypass_proxy: bool | None = None,
+):
     token = secrets.token_urlsafe(32)
     all_secrets = [*keys.values(), token]
-    eff_mode = (api_mode or _env("REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE") or LLM_API_MODE or "chat").lower()
+    eff_mode = (api_mode or _env("REPOTOTASK_LLM_API_MODE", "REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE") or LLM_API_MODE or "chat").lower()
     eff_base = (base_url or _env(
+        "REPOTOTASK_LLM_BASE_URL",
         "REPOFORGE_LLM_BASE_URL",
         "CS_LLM_BASE_URL",
         "OPENAI_BASE_URL",
         "SUB2API_BASE_URL",
     ) or SUB2API_BASE or LLM_BASE_URL).rstrip("/")
+    eff_cheap_mode = (
+        cheap_api_mode
+        or _env("REPOTOTASK_CHEAP_API_MODE", "REPOFORGE_CHEAP_API_MODE", "CS_CHEAP_API_MODE")
+        or CHEAP_API_MODE
+        or eff_mode
+    ).lower()
+    eff_cheap_base = (
+        cheap_base_url
+        or _env("REPOTOTASK_CHEAP_BASE_URL", "REPOFORGE_CHEAP_BASE_URL", "CS_CHEAP_BASE_URL")
+        or CHEAP_BASE_URL
+        or eff_base
+    ).rstrip("/")
     eff_bypass = bypass_proxy if bypass_proxy is not None else (_env(
+        "REPOTOTASK_LLM_BYPASS_PROXY",
         "REPOFORGE_LLM_BYPASS_PROXY",
         "CS_LLM_BYPASS_PROXY",
         default="0",
     ).lower() in ("1", "true", "yes"))
+    raw_cb = _env("REPOTOTASK_CHEAP_BYPASS_PROXY", "REPOFORGE_CHEAP_BYPASS_PROXY", "CS_CHEAP_BYPASS_PROXY").lower()
+    if cheap_bypass_proxy is not None:
+        eff_cheap_bypass = bool(cheap_bypass_proxy)
+    elif raw_cb in ("1", "true", "yes", "on"):
+        eff_cheap_bypass = True
+    elif raw_cb in ("0", "false", "no", "off"):
+        eff_cheap_bypass = False
+    else:
+        eff_cheap_bypass = eff_bypass
     class DualProxyHandler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         def log_message(self, *args):
@@ -404,8 +447,9 @@ def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str |
             else:
                 raw = self.rfile.read(n) if (n := int(self.headers.get("Content-Length") or "0")) > 0 else b"{}"
             return gzip.decompress(raw) if ("gzip" in (self.headers.get("Content-Encoding") or "").lower() and raw) else raw
-        def _post(self, url: str, body: bytes, hdrs: dict, tries: int = 4):
-            op, last_err = (urllib.request.build_opener(urllib.request.ProxyHandler({})) if eff_bypass else urllib.request.build_opener()), None
+        def _post(self, url: str, body: bytes, hdrs: dict, tries: int = 4, *, bypass: bool | None = None):
+            use_bypass = eff_bypass if bypass is None else bypass
+            op, last_err = (urllib.request.build_opener(urllib.request.ProxyHandler({})) if use_bypass else urllib.request.build_opener()), None
             for i in range(tries):
                 try:
                     return op.open(urllib.request.Request(url, data=body, headers=hdrs, method="POST"), timeout=180), None
@@ -435,32 +479,36 @@ def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str |
             except Exception as exc:
                 return self._err(400, "invalid_request_error", str(exc))
             want_stream, req_model, api_key = bool(req_json.get("stream")), req_json.get("model") or short, keys[short]
-            tmodel = _env("REPOFORGE_MODEL_STRONG", "CS_MODEL_STRONG", default="gpt-4.1") if short == "astra" else _env(
+            tmodel = _env("REPOTOTASK_MODEL_STRONG", "REPOFORGE_MODEL_STRONG", "CS_MODEL_STRONG", default="gpt-4.1") if short == "astra" else _env(
+                "REPOTOTASK_MODEL_CHEAP",
                 "REPOFORGE_MODEL_CHEAP",
                 "CS_MODEL_CHEAP",
                 "CS_MODEL_QWEN",
                 default="gpt-4.1-mini",
             )
+            route_base = eff_base if short == "astra" else eff_cheap_base
+            route_mode = eff_mode if short == "astra" else eff_cheap_mode
+            route_bypass = eff_bypass if short == "astra" else eff_cheap_bypass
             hdrs = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Connection": "close"}
-            if eff_mode == "chat":
-                url, body, tries = f"{eff_base}/chat/completions", json.dumps(anthropic_to_chat_payload(req_json, model_override=tmodel), ensure_ascii=False).encode("utf-8"), 4
+            if route_mode == "chat":
+                url, body, tries = f"{route_base}/chat/completions", json.dumps(anthropic_to_chat_payload(req_json, model_override=tmodel), ensure_ascii=False).encode("utf-8"), 4
                 hdrs["Accept"] = "application/json"
             else:
-                url, body, tries = f"{eff_base}/responses", json.dumps(anthropic_to_responses_payload(req_json, model_override=tmodel), ensure_ascii=False).encode("utf-8"), 6
+                url, body, tries = f"{route_base}/responses", json.dumps(anthropic_to_responses_payload(req_json, model_override=tmodel), ensure_ascii=False).encode("utf-8"), 6
                 hdrs.update({"User-Agent": "codex-cli", "Accept": "text/event-stream, application/json", "Accept-Encoding": "identity"})
-            resp, err = self._post(url, body, hdrs, tries=tries)
+            resp, err = self._post(url, body, hdrs, tries=tries, bypass=route_bypass)
             if err:
                 return self._err(err[0] if 400 <= err[0] < 600 else 502, "api_error", f"HTTP {err[0]}: {err[1][:500]}")
             try:
                 with resp:
-                    anth = chat_to_anthropic(json.loads(resp.read().decode("utf-8", errors="replace")), req_model) if eff_mode == "chat" else responses_to_anthropic(_read_responses_upstream(resp), req_model)
+                    anth = chat_to_anthropic(json.loads(resp.read().decode("utf-8", errors="replace")), req_model) if route_mode == "chat" else responses_to_anthropic(_read_responses_upstream(resp), req_model)
             except Exception as exc:
                 return self._err(502, "api_error", scrub_secrets(str(exc), all_secrets)[:400])
             if want_stream:
                 self._send(200, "text/event-stream; charset=utf-8", render_anthropic_sse(anth), {"Cache-Control": "no-cache"})
             else:
                 self._json(200, anth)
-    host = _env("REPOFORGE_PROXY_BIND_HOST", default="127.0.0.1")
+    host = _env("REPOTOTASK_PROXY_BIND_HOST", "REPOFORGE_PROXY_BIND_HOST", default="127.0.0.1")
     srv = QuietThreadingHTTPServer((host, 0), DualProxyHandler)
     srv.session_token = token
     threading.Thread(target=srv.serve_forever, daemon=True).start()

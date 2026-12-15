@@ -1048,6 +1048,7 @@ def run_coevolution_round(
     apply_to_task: bool = False,
     experience_ask_fn=None,
     bank_dir: Path | None = None,
+    seed_ablation_traps: bool = False,
 ) -> dict[str, Any]:
     """Run one full Verifier-Solver co-evolution round on a frozen task directory."""
     require_train_build_split(split)
@@ -1106,6 +1107,7 @@ def run_coevolution_round(
         r_rounds,
         n_exp,
         n_hn,
+        seeded_traps=None,
     ):
         rep = {
             "task_id": manifest["task_id"],
@@ -1130,6 +1132,7 @@ def run_coevolution_round(
             "reset_rounds": r_rounds,
             "experience_rules_count": n_exp,
             "hard_negatives_count": n_hn,
+            "seeded_ablation_traps": list(seeded_traps or []),
             "audited_rollouts": [{k: v for k, v in r.items() if k != "patch"} for r in audited_rs],
         }
         write_json(out_dir / "coevolution_report.json", rep)
@@ -1209,8 +1212,9 @@ def run_coevolution_round(
                     dedup_key="pair_id",
                     fingerprint_fn=hard_negative_pair_fingerprint,
                 )
-            from reviewer_mill import export_rollouts_to_proof_artifacts
+            from reviewer_mill import export_rollouts_to_proof_artifacts, seed_ablation_traps as _seed_ablation_traps
             export_rollouts_to_proof_artifacts(task_dir, audited)
+            seeded_traps = _seed_ablation_traps(task_dir) if seed_ablation_traps else []
             return _mk_report(
                 audited,
                 round_metrics,
@@ -1235,6 +1239,7 @@ def run_coevolution_round(
                 r_rounds=prev_trace.get("reset_rounds", 0),
                 n_exp=n_exp_written,
                 n_hn=n_hn_written,
+                seeded_traps=seeded_traps,
             )
 
         eff_aug = list(augmented_tests or [])
@@ -1363,8 +1368,9 @@ def run_coevolution_round(
             dedup_key="pair_id",
             fingerprint_fn=hard_negative_pair_fingerprint,
         )
-        from reviewer_mill import export_rollouts_to_proof_artifacts
+        from reviewer_mill import export_rollouts_to_proof_artifacts, seed_ablation_traps as _seed_ablation_traps
         export_rollouts_to_proof_artifacts(task_dir, distill_rs)
+        seeded_traps = _seed_ablation_traps(task_dir) if seed_ablation_traps else []
         return _mk_report(
             audited,
             round_metrics,
@@ -1383,6 +1389,7 @@ def run_coevolution_round(
             r_rounds=evolved["selection_trace"].get("reset_rounds", 0),
             n_exp=n_exp_written,
             n_hn=n_hn_written,
+            seeded_traps=seeded_traps,
         )
     finally:
         if tok is not None:
@@ -1404,6 +1411,7 @@ def run_coevolution_loop(
     augment_ask_fn=None,
     experience_ask_fn=None,
     bank_dir: Path | None = None,
+    seed_ablation_traps: bool = False,
 ) -> dict[str, Any]:
     require_train_build_split(split)
     rounds: list[dict[str, Any]] = []
@@ -1420,6 +1428,7 @@ def run_coevolution_loop(
             apply_to_task=apply_to_task,
             experience_ask_fn=experience_ask_fn,
             bank_dir=bank_dir,
+            seed_ablation_traps=seed_ablation_traps,
         )
         rounds.append(rep)
         if rep.get("converged") or rep.get("rolled_back"):
@@ -1437,6 +1446,7 @@ def run_coevolution_loop(
         "total_augmented": sum(len(r.get("augmented_tests") or []) for r in rounds),
         "total_experience_rules": sum(int(r.get("experience_rules_count") or 0) for r in rounds),
         "total_hard_negatives": sum(int(r.get("hard_negatives_count") or 0) for r in rounds),
+        "seeded_ablation_traps": sorted({t for r in rounds for t in (r.get("seeded_ablation_traps") or [])}),
         "evolved_suite_path": last.get("evolved_suite_path"),
         "applied_to_task": any(bool(r.get("applied_to_task")) for r in rounds),
         "rounds": rounds,
@@ -1468,6 +1478,11 @@ def main() -> None:
         action="store_true",
         help="Replace task tests/test_suite.py with evolved suite when golden passes 100%%",
     )
+    ap.add_argument(
+        "--seed-ablation-traps",
+        action="store_true",
+        help="When traps/ is empty, seed Stage 2 surface_partial and single_file_reverts patches for Mechanical Gate verification",
+    )
     ap.add_argument("--bank-dir", default=None)
     a = ap.parse_args()
     prof = load_profile(a.profile, param_overrides={"prompt_lang": a.prompt_lang} if a.prompt_lang else None)
@@ -1483,6 +1498,7 @@ def main() -> None:
             regrade_in_docker=do_regrade,
             apply_to_task=a.apply_to_task,
             bank_dir=bank,
+            seed_ablation_traps=a.seed_ablation_traps,
         )
         print(json.dumps({k: v for k, v in s.items() if k != "rounds"}, ensure_ascii=False, indent=2))
         return
@@ -1495,9 +1511,10 @@ def main() -> None:
         regrade_in_docker=do_regrade,
         apply_to_task=a.apply_to_task,
         bank_dir=bank,
+        seed_ablation_traps=a.seed_ablation_traps,
     )
     print(json.dumps(
-        {k: rep[src] for k, src in (("task_id", "task_id"), ("round", "round_idx"), ("oracle_golden_passed", "oracle_golden_passed"), ("before_verifier_metrics", "verifier_metrics"), ("after_verifier_metrics", "after_verifier_metrics"), ("after_golden_passed", "after_golden_passed"), ("pruned", "pruned_brittle_tests"), ("augmented", "augmented_tests"), ("hybrid_cols", "hybrid_rollout_cols_added"), ("k_actual", "k_actual"), ("evolved_suite_path", "evolved_suite_path"), ("applied_to_task", "applied_to_task"))},
+        {k: rep[src] for k, src in (("task_id", "task_id"), ("round", "round_idx"), ("oracle_golden_passed", "oracle_golden_passed"), ("before_verifier_metrics", "verifier_metrics"), ("after_verifier_metrics", "after_verifier_metrics"), ("after_golden_passed", "after_golden_passed"), ("pruned", "pruned_brittle_tests"), ("augmented", "augmented_tests"), ("hybrid_cols", "hybrid_rollout_cols_added"), ("k_actual", "k_actual"), ("evolved_suite_path", "evolved_suite_path"), ("applied_to_task", "applied_to_task"), ("seeded_ablation_traps", "seeded_ablation_traps"))},
         ensure_ascii=False,
         indent=2,
     ))

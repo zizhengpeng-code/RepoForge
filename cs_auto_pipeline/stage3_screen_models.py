@@ -16,7 +16,7 @@ from typing import Any
 
 from audit_suspected_fnr import audit_trial_for_suspected_fnr
 from coevolution_flywheel import format_experience_prompt_block, retrieve_experience_rules
-from config import AGENT_DRIVER, CONTAINER_PYTHON_BIN, DEFAULT_MAX_TURNS, DEFAULT_TRIAL_TIMEOUT, DOCKER_PLATFORM, LLM_API_MODE, LLM_BASE_URL, LLM_BYPASS_PROXY, MODEL_ASTRA, MODEL_QWEN, PER_TEST_TIMEOUT_SEC, PIPELINE_ROOT, load_harness, utc_now, write_json
+from config import AGENT_DRIVER, CHEAP_API_MODE, CHEAP_BASE_URL, CONTAINER_PYTHON_BIN, DEFAULT_MAX_TURNS, DEFAULT_TRIAL_TIMEOUT, DOCKER_PLATFORM, LLM_API_MODE, LLM_BASE_URL, LLM_BYPASS_PROXY, MODEL_ASTRA, MODEL_QWEN, PER_TEST_TIMEOUT_SEC, PIPELINE_ROOT, load_harness, utc_now, write_json
 from docker_exec import build_isolated_python_run_cmd, format_container_pythonpath
 from experience_plugins import ExperienceProfile, build_stage3_agent_command, compute_diversity_metrics, evaluate_stage3_cheap_gate, evaluate_stage3_strong_gate, load_profile
 from rules_registry import DOCKER_SECURITY_FLAGS, PROTECTED_PATH_PREFIXES, PYTEST_SAFE_FLAGS, is_ignored_artifact_path
@@ -360,14 +360,27 @@ def run_stage3(
 
     H = load_harness()
     astra_k = (getattr(H, "load_strong_api_key", None) or H.load_sub2api_astra_key)()
-    qwen_k = os.environ.get("REPOFORGE_CHEAP_API_KEY") or getattr(H, "CHEAP_API_KEY", "") or getattr(
-        H,
-        "SUB2API_QWEN_KEY",
-        "",
-    ) or os.environ.get("REPOFORGE_API_KEY") or os.environ.get("OPENAI_API_KEY") or astra_k
+    qwen_k = (
+        os.environ.get("REPOTOTASK_CHEAP_API_KEY")
+        or os.environ.get("REPOFORGE_CHEAP_API_KEY")
+        or os.environ.get("CS_CHEAP_API_KEY")
+        or getattr(H, "CHEAP_API_KEY", "")
+        or getattr(H, "SUB2API_QWEN_KEY", "")
+        or os.environ.get("REPOTOTASK_API_KEY")
+        or os.environ.get("REPOFORGE_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+        or astra_k
+    )
     keys = {"qwen_sub": qwen_k, "astra": astra_k}
     all_secrets = [v for v in keys.values() if v]
-    srv, port = H.start_dual_proxy(keys, api_mode=LLM_API_MODE, base_url=LLM_BASE_URL, bypass_proxy=LLM_BYPASS_PROXY)
+    srv, port = H.start_dual_proxy(
+        keys,
+        api_mode=LLM_API_MODE,
+        base_url=LLM_BASE_URL,
+        cheap_api_mode=CHEAP_API_MODE or None,
+        cheap_base_url=CHEAP_BASE_URL or None,
+        bypass_proxy=LLM_BYPASS_PROXY,
+    )
 
     all_secrets.append(srv.session_token)
     stage2_by_id = {t["task_id"]: t for t in all_archived}

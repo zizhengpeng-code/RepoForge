@@ -1,4 +1,4 @@
-"""显式运行的断网 Docker 回归测试，使用已安装的 RepoForge 兼容镜像。"""
+"""显式运行的断网 Docker 回归测试，使用已安装的 RepoToTask 兼容镜像。"""
 from __future__ import annotations
 
 from unittest import mock
@@ -68,7 +68,7 @@ def test_first_run():
 """
         self.suite.write_text(suite, encoding="utf-8")
         for mode in ("warm-fork", "cold"):
-            with self.subTest(mode=mode), mock.patch.dict(os.environ, {"REPOFORGE_DOCKER_ISOLATION": mode}):
+            with self.subTest(mode=mode), mock.patch.dict(os.environ, {"REPOTOTASK_DOCKER_ISOLATION": mode}):
                 report = review_task_and_rollouts(self.task, run_mechanical_gate=True)
                 self.assertTrue(report["promote_to_rl_pool"], report["mechanical_gate"])
 

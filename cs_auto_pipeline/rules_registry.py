@@ -1,4 +1,4 @@
-"""Single declarative source of truth for RepoForge domain invariants and rules.
+"""Single declarative source of truth for RepoToTask domain invariants and rules.
 
 Lifts the 33 [ESSENTIAL_DOMAIN] rules and eliminates all 18 cross-module
 [CONTRADICTION_DRIFT] conflicts (D-01..D-18) across Stages 0-4, Harbor,
@@ -58,22 +58,28 @@ HELD_OUT_SPLITS: frozenset[str] = frozenset({"held_out_eval", "test", "eval"})
 
 
 # D-09 / D-17 / A-17 / A-18: Stage 0, Stage 1A & Stage 2 Domain Floors
-def _env_int(name: str, default: int, *, minimum: int = 0) -> int:
-    raw = (os.environ.get(name) or "").strip()
-    if raw:
-        try:
-            return max(minimum, int(raw))
-        except ValueError:
-            pass
+def _env_int(name: str | tuple[str, ...], default: int, *, minimum: int = 0) -> int:
+    names = (name,) if isinstance(name, str) else name
+    for key in names:
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            try:
+                return max(minimum, int(raw))
+            except ValueError:
+                pass
     return default
 
 
-STAGE0_DEFAULT_MIN_PY: int = _env_int("REPOFORGE_MIN_PY_FILES", 20, minimum=0)
+STAGE0_DEFAULT_MIN_PY: int = _env_int(("REPOTOTASK_MIN_PY_FILES", "REPOFORGE_MIN_PY_FILES"), 20, minimum=0)
 
 
 def get_stage0_min_py(default: int | None = None) -> int:
-    """Resolve Stage 0 min `.py` count (honoring runtime `REPOFORGE_MIN_PY_FILES` override)."""
-    return _env_int("REPOFORGE_MIN_PY_FILES", STAGE0_DEFAULT_MIN_PY if default is None else default, minimum=0)
+    """Resolve Stage 0 min `.py` count (honoring runtime `REPOTOTASK_MIN_PY_FILES` override)."""
+    return _env_int(
+        ("REPOTOTASK_MIN_PY_FILES", "REPOFORGE_MIN_PY_FILES"),
+        STAGE0_DEFAULT_MIN_PY if default is None else default,
+        minimum=0,
+    )
 
 
 STAGE1A_DEFAULTS: dict[str, int] = {

@@ -1,9 +1,9 @@
-# Universal zero-pollution base runner image for RepoForge.
+# Universal zero-pollution base runner image for RepoToTask.
 # Contains ONLY pipeline essentials: Python 3.11 venv at /opt/eval, git, uv, pytest, pytest-socket, coverage.
 # Zero globally forced pytest11 plugins (avoids pytest-asyncio / pytest-lazy-fixtures / pytest-emoji conflicts).
 #
 # Build:
-#   docker build -t repoforge-base:v1 .
+#   docker build -t repototask-base:v1 .
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

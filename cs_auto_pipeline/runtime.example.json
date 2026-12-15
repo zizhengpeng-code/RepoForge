@@ -1,5 +1,5 @@
 {
-  "base_runner_image": "repoforge-base:v1",
+  "base_runner_image": "repototask-base:v1",
   "docker_platform": "linux/amd64",
   "container_python_bin": "/opt/eval/bin/python3",
   "base_env_profile": "minimal",
@@ -7,6 +7,8 @@
   "uv_cache_dir": "",
   "llm_base_url": "https://api.openai.com/v1",
   "llm_api_mode": "chat",
+  "cheap_base_url": "",
+  "cheap_api_mode": "",
   "llm_bypass_proxy": false,
   "model_cheap": "gpt-4.1-mini",
   "model_strong": "gpt-4.1",

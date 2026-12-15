@@ -200,7 +200,12 @@ class WarmDockerPool:
     ) -> None:
         self.image, self.base_repo, self.pythonpath_rel = image, Path(base_repo).resolve(), normalize_pythonpath_rel(pythonpath_rel)
         self.python_bin, self.platform, self.pull_never = python_bin, platform, pull_never
-        self.isolation = (isolation or os.environ.get("REPOFORGE_DOCKER_ISOLATION") or "warm-fork").strip().lower()
+        self.isolation = (
+            isolation
+            or os.environ.get("REPOTOTASK_DOCKER_ISOLATION")
+            or os.environ.get("REPOFORGE_DOCKER_ISOLATION")
+            or "warm-fork"
+        ).strip().lower()
         self.slots, self._proc, self._cname, self._lock = max(1, min(8, int(slots))), None, None, threading.Lock()
     def _start(self) -> None:
         if self._proc is not None and self._proc.poll() is None:

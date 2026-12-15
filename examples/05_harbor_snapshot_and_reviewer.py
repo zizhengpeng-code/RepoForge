@@ -51,7 +51,7 @@ def main() -> None:
             encoding="utf-8",
         )
 
-        # 1. Capture working-tree snapshot into a replayable RepoForge task
+        # 1. Capture working-tree snapshot into a replayable RepoToTask task
         snap = capture_workspace_snapshot(
             repo,
             tmp / "snapshots",

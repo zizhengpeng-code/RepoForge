@@ -389,6 +389,48 @@ def export_rollouts_to_proof_artifacts(task_dir: Path, audited_rollouts: list[di
     return {"traps": sorted(traps), "alternatives": sorted(alts)}
 
 
+def seed_ablation_traps(task_dir: Path, *, only_when_empty: bool = True) -> list[str]:
+    """Optionally backfill `traps/` with Stage 2 ablation patches when no model traps exist.
+
+    Imports non-empty, non-golden `solution/surface_partial.patch` and
+    `solution/single_file_reverts/*.patch` files into `traps/` so the Docker
+    Mechanical Gate can independently verify them.
+    """
+    task_dir = Path(task_dir).resolve()
+    traps_dir = task_dir / "traps"
+    if only_when_empty and traps_dir.is_dir():
+        for existing in traps_dir.glob("*.patch"):
+            if existing.is_file() and existing.read_text(encoding="utf-8", errors="ignore").strip():
+                return []
+
+    sol_dir = task_dir / "solution"
+    golden_norm = (
+        (sol_dir / "golden.patch").read_text(encoding="utf-8", errors="ignore").strip()
+        if (sol_dir / "golden.patch").is_file()
+        else ""
+    )
+    candidates: list[tuple[str, Path]] = [("ablation_surface_partial.patch", sol_dir / "surface_partial.patch")]
+    reverts_dir = sol_dir / "single_file_reverts"
+    if reverts_dir.is_dir():
+        for p in sorted(reverts_dir.glob("*.patch")):
+            candidates.append((f"ablation_{p.name}", p))
+
+    seen_bodies: set[str] = set()
+    seeded: list[str] = []
+    for dest_name, src_path in candidates:
+        if not src_path.is_file():
+            continue
+        raw = src_path.read_text(encoding="utf-8", errors="ignore")
+        norm = raw.strip()
+        if not norm or (golden_norm and norm == golden_norm) or norm in seen_bodies:
+            continue
+        seen_bodies.add(norm)
+        traps_dir.mkdir(parents=True, exist_ok=True)
+        (traps_dir / dest_name).write_text(raw.rstrip("\r\n") + "\n", encoding="utf-8")
+        seeded.append(dest_name)
+    return sorted(seeded)
+
+
 def run_mechanical_gate_in_docker(
     task_dir: Path,
     *,
@@ -627,7 +669,7 @@ def review_task_and_rollouts(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Run Context-Isolated Reviewer Mill + optional Agent-Free Mechanical Gate on a RepoForge task.")
+    ap = argparse.ArgumentParser(description="Run Context-Isolated Reviewer Mill + optional Agent-Free Mechanical Gate on a RepoToTask task.")
     ap.add_argument("--task-dir", required=True, help="Frozen or snapshot task directory")
     ap.add_argument("--use-llm", action="store_true", help="Enable optional LLM Reviewer pass")
     ap.add_argument("--run-mechanical-gate", action="store_true", help="Run Agent-Free Mechanical Gate in Docker")

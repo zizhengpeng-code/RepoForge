@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-End Orchestrator & Markdown Funnel Report Generator for RepoForge."""
+"""End-to-End Orchestrator & Markdown Funnel Report Generator for RepoToTask."""
 from __future__ import annotations
 
 import argparse
@@ -328,16 +328,16 @@ def resolve_runs_root(cli_runs_dir: str | None = None) -> Path:
     """Resolve output root for pipeline runs without writing into site-packages."""
     if cli_runs_dir:
         return Path(cli_runs_dir).expanduser().resolve()
-    if env_dir := (os.environ.get("REPOFORGE_RUNS_DIR") or "").strip():
+    if env_dir := (os.environ.get("REPOTOTASK_RUNS_DIR") or os.environ.get("REPOFORGE_RUNS_DIR") or "").strip():
         return Path(env_dir).expanduser().resolve()
     parts = {p.lower() for p in PIPELINE_ROOT.parts}
     in_site_packages = bool(parts & {"site-packages", "dist-packages"})
     is_source_checkout = (PIPELINE_ROOT.parent / "pyproject.toml").is_file() and not in_site_packages
     if is_source_checkout and os.access(PIPELINE_ROOT, os.W_OK):
         return PIPELINE_ROOT / "runs"
-    caller_cwd = (os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
+    caller_cwd = (os.environ.get("REPOTOTASK_CALLER_CWD") or os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
     base = Path(caller_cwd).expanduser().resolve() if caller_cwd else Path.cwd().resolve()
-    return base / "repoforge_runs"
+    return base / "repototask_runs"
 
 
 def main() -> None:
@@ -346,7 +346,7 @@ def main() -> None:
     ap.add_argument(
         "--runs-dir",
         default=None,
-        help="Parent directory for run outputs (defaults to ./repoforge_runs when installed in site-packages, or cs_auto_pipeline/runs in a source checkout)",
+        help="Parent directory for run outputs (defaults to ./repototask_runs when installed in site-packages, or cs_auto_pipeline/runs in a source checkout)",
     )
     ap.add_argument("--repos", nargs="+", default=DEFAULT_CANDIDATE_REPOS)
     ap.add_argument("--depth", type=int, default=350)
@@ -395,6 +395,7 @@ def main() -> None:
     ap.add_argument("--coevolution-rounds", type=int, default=0, help="If >0 on split=train_build, run Stage 4 coevolution loop")
     ap.add_argument("--coevolution-auto-augment", action="store_true")
     ap.add_argument("--coevolution-apply-to-task", action="store_true")
+    ap.add_argument("--coevolution-seed-ablation-traps", action="store_true")
     ap.add_argument("--skip-stage3", action="store_true")
     a = ap.parse_args()
     if a.github_token_file:
@@ -479,6 +480,7 @@ def main() -> None:
                 regrade_in_docker=True,
                 apply_to_task=a.coevolution_apply_to_task,
                 bank_dir=bank_dir,
+                seed_ablation_traps=a.coevolution_seed_ablation_traps,
             ))
         write_json(
             run_dir / "stage4_coevolution_report.json",

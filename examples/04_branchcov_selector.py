@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recipe 4: Use RepoForge's `BranchCov-Reset` as a standalone zero-mutant test selector.
+"""Recipe 4: Use RepoToTask's `BranchCov-Reset` as a standalone zero-mutant test selector.
 
 Run offline with zero dependencies:
     python examples/04_branchcov_selector.py

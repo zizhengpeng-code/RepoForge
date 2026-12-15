@@ -16,10 +16,10 @@ from proxy_harness import _flatten_text_blocks, _make_unified_diff_python  # noq
 
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="RepoForge isolated-container proxy harness (compat shim for cs_auto_pipeline/proxy_harness.py)."
+        description="RepoToTask isolated-container proxy harness (compat shim for cs_auto_pipeline/proxy_harness.py)."
     )
     ap.parse_args()
-    print("Use `repoforge eval --run-dir <run_dir>` or import `proxy_harness` via `config.load_harness()`.")
+    print("Use `repototask eval --run-dir <run_dir>` or import `proxy_harness` via `config.load_harness()`.")
 
 
 if __name__ == "__main__":

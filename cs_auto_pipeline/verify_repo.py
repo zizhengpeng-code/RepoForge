@@ -25,7 +25,7 @@ BUNDLE_DIR = PIPELINE_DIR.parent
 HARNESS_PATH = BUNDLE_DIR / "external_deps" / "run_eval_hardened.py"
 
 CLI_ENTRYPOINTS = [
-    BUNDLE_DIR / "repoforge" / "cli.py",
+    BUNDLE_DIR / "repototask" / "cli.py",
     *[PIPELINE_DIR / name for name in (
         "run_pipeline.py", "stage0_repo_gate.py", "stage1_mine_candidates.py",
         "stage2_package_and_calibrate.py", "stage3_screen_models.py", "stage3_builtin_agent.py",
@@ -35,7 +35,7 @@ CLI_ENTRYPOINTS = [
 ]
 TEST_MODULES = [
     "test_strict_contract", "test_generalization_upgrade", "test_cross_stage_integration",
-    "test_repoforge_cli", "test_v22_msynth_features", "test_v221_harbor_snapshot", "test_review_evidence",
+    "test_repototask_cli", "test_v22_msynth_features", "test_v221_harbor_snapshot", "test_review_evidence",
     "test_v301_hardening",
 ]
 
@@ -85,7 +85,7 @@ def _iter_hygiene_text_files() -> list[Path]:
         except Exception:
             pass
     out, runs_dir = [], PIPELINE_DIR / "runs"
-    for base in (d for d in (PIPELINE_DIR, BUNDLE_DIR / "repoforge", BUNDLE_DIR / "external_deps") if d.is_dir()):
+    for base in (d for d in (PIPELINE_DIR, BUNDLE_DIR / "repototask", BUNDLE_DIR / "external_deps") if d.is_dir()):
         for root, dirs, filenames in os.walk(base):
             rp = Path(root)
             dirs[:] = [d for d in sorted(dirs) if d not in _HYGIENE_SKIP_DIRS and not d.endswith((".egg-info", ".dist-info")) and not (rp == runs_dir and d not in _KNOWN_FIXTURE_RUN_DIRS)]
@@ -95,7 +95,7 @@ def _iter_hygiene_text_files() -> list[Path]:
 
 def _iter_source_py_files() -> list[Path]:
     files = sorted(PIPELINE_DIR.glob("*.py"))
-    for sub in (BUNDLE_DIR / "repoforge", BUNDLE_DIR / "examples"):
+    for sub in (BUNDLE_DIR / "repototask", BUNDLE_DIR / "examples"):
         if sub.is_dir():
             files.extend(sorted(sub.glob("*.py")))
     return files + ([HARNESS_PATH] if HARNESS_PATH.is_file() else [])

@@ -1,4 +1,4 @@
-"""Pluggable Experience Layer for RepoForge (`cs_auto_pipeline`)."""
+"""Pluggable Experience Layer for RepoToTask (`cs_auto_pipeline`)."""
 from __future__ import annotations
 
 from collections import Counter

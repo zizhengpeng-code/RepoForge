@@ -849,7 +849,7 @@ def run_all_formal_checks() -> tuple[bool, str, list[dict[str, Any]]]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Run RepoForge formal invariant verification checks (Gate 6).")
+    ap = argparse.ArgumentParser(description="Run RepoToTask formal invariant verification checks (Gate 6).")
     ap.add_argument("--json", action="store_true", help="Emit full machine-readable JSON output")
     ap.add_argument("--require-z3", action="store_true", help="Require Z3 for solver checks")
     args = ap.parse_args()

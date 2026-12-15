@@ -105,7 +105,7 @@ def capture_workspace_snapshot(
     deidentify_query: bool = False, export_harbor_dir: Path | None = None,
     proof_dir: Path | None = None, preview: bool = False,
 ) -> dict[str, Any]:
-    """Package a local Git workspace failure snapshot into a replayable RepoForge task directory."""
+    """Package a local Git workspace failure snapshot into a replayable RepoToTask task directory."""
     repo_dir = Path(repo_dir).resolve()
     if not (repo_dir / ".git").exists():
         raise ValueError(f"Not a Git repository: {repo_dir}")
@@ -202,7 +202,7 @@ def capture_workspace_snapshot(
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Package a local Git workspace failure snapshot + fix diff into a replayable RepoForge / Harbor task.")
+    ap = argparse.ArgumentParser(description="Package a local Git workspace failure snapshot + fix diff into a replayable RepoToTask / Harbor task.")
     ap.add_argument("repo_dir", help="Path to local Git repository")
     ap.add_argument("--out-dir", default="runs/snapshots", help="Output directory where <task_id>/ will be created")
     ap.add_argument("--task-id", default=None, help="Custom task ID (default: SNAP-<repo>-<sha8>)")

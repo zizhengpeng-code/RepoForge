@@ -29,7 +29,7 @@ import stage2_package_and_calibrate as s2
 import stage3_screen_models
 import strict_contract
 import verify_repo
-from repoforge import cli as rf_cli
+from repototask import cli as rf_cli
 
 
 def _init_private_git_repo(repo_dir: Path, *, with_license: bool = False) -> None:
@@ -59,7 +59,16 @@ class V301HardeningTests(unittest.TestCase):
             clean_env = {
                 k: v
                 for k, v in os.environ.items()
-                if k not in ("REPOFORGE_ALLOW_HISTORICAL_REPOS", "REPOFORGE_EXCLUDE_BENCHMARK_REPOS", "REPOFORGE_EXCLUDED_REPOS", "REPOFORGE_EXCLUDED_NAMES")
+                if k not in (
+                    "REPOTOTASK_ALLOW_HISTORICAL_REPOS",
+                    "REPOTOTASK_EXCLUDE_BENCHMARK_REPOS",
+                    "REPOTOTASK_EXCLUDED_REPOS",
+                    "REPOTOTASK_EXCLUDED_NAMES",
+                    "REPOFORGE_ALLOW_HISTORICAL_REPOS",
+                    "REPOFORGE_EXCLUDE_BENCHMARK_REPOS",
+                    "REPOFORGE_EXCLUDED_REPOS",
+                    "REPOFORGE_EXCLUDED_NAMES",
+                )
             }
             with mock.patch.dict(os.environ, clean_env, clear=True):
                 # Default: no silent blacklisting of SWE-bench / historical repo names
@@ -84,8 +93,8 @@ class V301HardeningTests(unittest.TestCase):
                 self.assertEqual(rec_excl["status"], "REJECT")
                 self.assertEqual(rec_excl["reject_reason"], "excluded_benchmark_or_historical_repo")
 
-            # REPOFORGE_ALLOW_HISTORICAL_REPOS=1 still overrides opt-in exclusion
-            with mock.patch.dict(os.environ, {**clean_env, "REPOFORGE_ALLOW_HISTORICAL_REPOS": "1"}, clear=True):
+            # REPOTOTASK_ALLOW_HISTORICAL_REPOS=1 still overrides opt-in exclusion
+            with mock.patch.dict(os.environ, {**clean_env, "REPOTOTASK_ALLOW_HISTORICAL_REPOS": "1"}, clear=True):
                 rec_override = stage0_repo_gate.screen_repo(
                     str(django_repo),
                     root / "r3" / "repos",
@@ -191,18 +200,18 @@ class V301HardeningTests(unittest.TestCase):
             custom = base / "my_runs"
             self.assertEqual(run_pipeline.resolve_runs_root(str(custom)), custom)
 
-            with mock.patch.dict(os.environ, {"REPOFORGE_RUNS_DIR": str(custom)}, clear=False):
+            with mock.patch.dict(os.environ, {"REPOTOTASK_RUNS_DIR": str(custom)}, clear=False):
                 self.assertEqual(run_pipeline.resolve_runs_root(None), custom)
 
             fake_site_pkg = base / "venv" / "lib" / "python3.12" / "site-packages" / "cs_auto_pipeline"
             fake_site_pkg.mkdir(parents=True)
-            clean_env = {k: v for k, v in os.environ.items() if k != "REPOFORGE_RUNS_DIR"}
-            clean_env["REPOFORGE_CALLER_CWD"] = str(base)
+            clean_env = {k: v for k, v in os.environ.items() if k not in ("REPOTOTASK_RUNS_DIR", "REPOFORGE_RUNS_DIR")}
+            clean_env["REPOTOTASK_CALLER_CWD"] = str(base)
             with (
                 mock.patch.object(run_pipeline, "PIPELINE_ROOT", fake_site_pkg),
                 mock.patch.dict(os.environ, clean_env, clear=True),
             ):
-                self.assertEqual(run_pipeline.resolve_runs_root(None), base / "repoforge_runs")
+                self.assertEqual(run_pipeline.resolve_runs_root(None), base / "repototask_runs")
 
             captured: list[list[str]] = []
 
@@ -369,7 +378,7 @@ class V301HardeningTests(unittest.TestCase):
 
         with mock.patch.dict(
             os.environ,
-            {**env_loop, "REPOFORGE_DOCKER_BUILD_PROXY_HOST": "192.168.1.5"},
+            {**env_loop, "REPOTOTASK_DOCKER_BUILD_PROXY_HOST": "192.168.1.5"},
             clear=True,
         ):
             custom_args = env_deps.docker_build_proxy_args(platform="linux")
@@ -516,7 +525,7 @@ class V301HardeningTests(unittest.TestCase):
                     "source_repository": "https://github.com/acme/demo",
                     "commit_sha": "abc1234",
                     "baseline_commit": "def5678",
-                    "runner_image": "repoforge-base:v1",
+                    "runner_image": "repototask-base:v1",
                     "pythonpath_rel": ["."],
                     "bucket": "code_sense_hard",
                 }),
@@ -719,7 +728,7 @@ class V301HardeningTests(unittest.TestCase):
             (tdir / "version_manifest.json").write_text(
                 json.dumps({
                     "task_id": "CS-DEDUP-01",
-                    "runner_image": "repoforge-base:v1",
+                    "runner_image": "repototask-base:v1",
                     "source_repository": "https://github.com/acme/demo",
                     "pythonpath_rel": ["."],
                     "issue_source": "github_independent_issue",
@@ -842,6 +851,277 @@ class V301HardeningTests(unittest.TestCase):
             self.assertTrue(dpo_rows[0]["chosen"].endswith(" \n"))
             self.assertTrue(dpo_rows[0]["rejected"].endswith(" \n"))
             self.assertTrue(dpo_rows[0]["metadata"]["content_fingerprint"])
+
+    def test_cross_gateway_cheap_model_routing_and_legacy_env_fallback(self):
+        import http.server
+        import threading
+        import urllib.request
+
+        # 1. Dual proxy routes `astra` and `qwen_sub` to distinct upstream gateways, API modes, and keys
+        strong_seen: list[dict[str, object]] = []
+        cheap_seen: list[dict[str, object]] = []
+
+        class _StrongUpstream(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or "0")).decode("utf-8"))
+                strong_seen.append({
+                    "path": self.path,
+                    "auth": self.headers.get("Authorization"),
+                    "model": body.get("model"),
+                })
+                raw = json.dumps({
+                    "output": [{"type": "message", "content": [{"type": "output_text", "text": "strong-ok"}]}],
+                    "usage": {"input_tokens": 10, "output_tokens": 2},
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        class _CheapUpstream(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or "0")).decode("utf-8"))
+                cheap_seen.append({
+                    "path": self.path,
+                    "auth": self.headers.get("Authorization"),
+                    "model": body.get("model"),
+                })
+                raw = json.dumps({
+                    "id": "chatcmpl_cheap",
+                    "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "cheap-ok"}}],
+                    "usage": {"prompt_tokens": 8, "completion_tokens": 3},
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        s_srv = http.server.HTTPServer(("127.0.0.1", 0), _StrongUpstream)
+        c_srv = http.server.HTTPServer(("127.0.0.1", 0), _CheapUpstream)
+        threading.Thread(target=s_srv.serve_forever, daemon=True).start()
+        threading.Thread(target=c_srv.serve_forever, daemon=True).start()
+        s_url = f"http://127.0.0.1:{s_srv.server_address[1]}/v1"
+        c_url = f"http://127.0.0.1:{c_srv.server_address[1]}/v1"
+        try:
+            H = config.load_harness()
+            env_mix = {
+                "REPOTOTASK_MODEL_STRONG": "strong-x",
+                "REPOTOTASK_MODEL_CHEAP": "cheap-y",
+                "REPOTOTASK_CHEAP_BASE_URL": c_url,
+                "REPOTOTASK_CHEAP_API_MODE": "chat",
+                "REPOTOTASK_PROXY_BIND_HOST": "127.0.0.1",
+            }
+            with mock.patch.dict(os.environ, env_mix, clear=False):
+                p_srv, p_port = H.start_dual_proxy(
+                    {"astra": "strong-token-abc", "qwen_sub": "cheap-token-xyz"},
+                    api_mode="responses",
+                    base_url=s_url,
+                    bypass_proxy=True,
+                )
+                try:
+                    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    for route, expected_txt in (("astra", "strong-ok"), ("qwen_sub", "cheap-ok")):
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{p_port}/{route}/v1/messages",
+                            data=json.dumps({
+                                "model": "ignored",
+                                "messages": [{"role": "user", "content": "hi"}],
+                                "stream": False,
+                            }).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "x-api-key": p_srv.session_token},
+                            method="POST",
+                        )
+                        with opener.open(req, timeout=10) as resp:
+                            out = json.loads(resp.read().decode("utf-8"))
+                        self.assertEqual(out["content"][0]["text"], expected_txt)
+                finally:
+                    p_srv.shutdown()
+                    p_srv.server_close()
+
+            self.assertEqual(len(strong_seen), 1)
+            self.assertEqual(strong_seen[0], {"path": "/v1/responses", "auth": "Bearer strong-token-abc", "model": "strong-x"})
+            self.assertEqual(len(cheap_seen), 1)
+            self.assertEqual(cheap_seen[0], {"path": "/v1/chat/completions", "auth": "Bearer cheap-token-xyz", "model": "cheap-y"})
+
+            # 2. resolve_role_endpoint("solver_cheap") honors REPOTOTASK_CHEAP_BASE_URL / MODE and falls back cleanly
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "REPOTOTASK_CHEAP_BASE_URL": c_url,
+                    "REPOTOTASK_CHEAP_API_MODE": "chat",
+                    "REPOTOTASK_CHEAP_API_KEY": "cheap-only-key",
+                },
+                clear=False,
+            ):
+                ep_c = llm_client.resolve_role_endpoint("solver_cheap")
+                self.assertEqual(ep_c["base_url"], c_url)
+                self.assertEqual(ep_c["api_mode"], "chat")
+                self.assertEqual(ep_c["api_key"], "cheap-only-key")
+
+            # 3. Legacy REPOFORGE_* fallback continues working when REPOTOTASK_* is unset
+            clean_legacy = {
+                k: v for k, v in os.environ.items()
+                if not any(k.startswith(p) for p in ("REPOTOTASK_", "REPOFORGE_", "CS_"))
+            }
+            clean_legacy["REPOFORGE_CHEAP_BASE_URL"] = c_url
+            clean_legacy["REPOFORGE_CHEAP_API_MODE"] = "responses"
+            clean_legacy["REPOFORGE_CHEAP_API_KEY"] = "legacy-cheap-key"
+            with mock.patch.dict(os.environ, clean_legacy, clear=True):
+                ep_leg = llm_client.resolve_role_endpoint("solver_cheap")
+                self.assertEqual(ep_leg["base_url"], c_url)
+                self.assertEqual(ep_leg["api_mode"], "responses")
+                self.assertEqual(ep_leg["api_key"], "legacy-cheap-key")
+        finally:
+            s_srv.shutdown()
+            s_srv.server_close()
+            c_srv.shutdown()
+            c_srv.server_close()
+
+    def test_seed_ablation_traps_backfills_empty_traps_without_clobbering_existing(self):
+        from reviewer_mill import review_task_and_rollouts, seed_ablation_traps
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tdir = root / "CS-ABL-SEED-01"
+            (tdir / "tests").mkdir(parents=True)
+            (tdir / "solution" / "single_file_reverts").mkdir(parents=True)
+            (tdir / "comput_run").mkdir(parents=True)
+            (tdir / "workspace" / "repo").mkdir(parents=True)
+            (tdir / "instruction.md").write_text(
+                "Return an empty list for empty inputs without altering non-empty behavior.\n",
+                encoding="utf-8",
+            )
+            (tdir / "tests" / "test_suite.py").write_text("def test_single_001():\n    assert 1 == 1\n", encoding="utf-8")
+            gold = "diff --git a/a.py b/a.py\n+x = 1\n+y = 2\n"
+            surf = "diff --git a/a.py b/a.py\n+x = 1\n \n"
+            rev0 = "diff --git a/a.py b/a.py\n+y = 2\n"
+            (tdir / "solution" / "golden.patch").write_text(gold, encoding="utf-8")
+            (tdir / "solution" / "surface_partial.patch").write_text(surf, encoding="utf-8")
+            (tdir / "solution" / "single_file_reverts" / "revert_file_0.patch").write_text(rev0, encoding="utf-8")
+            # Empty, identical-to-golden, and duplicate revert patches must all be skipped
+            (tdir / "solution" / "single_file_reverts" / "revert_file_1.patch").write_text("", encoding="utf-8")
+            (tdir / "solution" / "single_file_reverts" / "revert_file_2.patch").write_text(gold, encoding="utf-8")
+            (tdir / "solution" / "single_file_reverts" / "revert_file_3.patch").write_text(rev0, encoding="utf-8")
+            (tdir / "comput_run" / "matrix.json").write_text(
+                json.dumps({"rows": {"func": {}, "reg": {}}, "columns": {"func": [], "reg": []}}),
+                encoding="utf-8",
+            )
+            (tdir / "comput_run" / "audit.json").write_text("{}", encoding="utf-8")
+            (tdir / "version_manifest.json").write_text(
+                json.dumps({
+                    "task_id": "CS-ABL-SEED-01",
+                    "source_repository": "https://github.com/acme/demo",
+                    "commit_sha": "abc1234",
+                    "baseline_commit": "def5678",
+                    "runner_image": "repototask-base:v1",
+                    "pythonpath_rel": ["."],
+                    "bucket": "code_sense_hard",
+                }),
+                encoding="utf-8",
+            )
+            # Strong solves cleanly; weak times out with empty 0-edit patch -> traps/ stays empty by default
+            for rid, score, rate, failed, ptxt in (
+                ("astra_run1", 1, 1.0, [], "diff --git a/a.py b/a.py\n+x = 1\n+y = 2 # alt\n"),
+                ("qwen_run1", 0, 0.0, ["test_single_001"], ""),
+            ):
+                mdir = tdir / "model_trials" / rid
+                mdir.mkdir(parents=True)
+                (mdir / "result.json").write_text(
+                    json.dumps({"model_id": "m", "whole_task_score": score, "ut_pass_rate": rate, "failed_tests": failed}),
+                    encoding="utf-8",
+                )
+                (mdir / "answer.patch").write_text(ptxt, encoding="utf-8")
+            fake_oracle = {
+                "golden": {"passed": True, "failed_tests": []},
+                "astra_run1": {"passed": True, "failed_tests": []},
+                "qwen_run1": {"passed": False, "failed_tests": ["test_oracle"]},
+            }
+
+            # 1. Default (seed_ablation_traps=False) keeps traps/ empty
+            rep_no = coevolution_flywheel.run_coevolution_round(
+                tdir,
+                round_idx=1,
+                split="train_build",
+                oracle_results=fake_oracle,
+                regrade_in_docker=False,
+                bank_dir=root / "bank1",
+                seed_ablation_traps=False,
+            )
+            self.assertEqual(rep_no["seeded_ablation_traps"], [])
+            self.assertFalse((tdir / "traps").exists())
+            self.assertTrue((tdir / "alternatives" / "astra_run1.patch").is_file())
+
+            # 2. Opt-in (seed_ablation_traps=True) backfills non-empty unique ablation traps preserving trailing space
+            rep_yes = coevolution_flywheel.run_coevolution_loop(
+                tdir,
+                max_rounds=1,
+                split="train_build",
+                oracle_results=fake_oracle,
+                regrade_in_docker=False,
+                bank_dir=root / "bank2",
+                seed_ablation_traps=True,
+            )
+            self.assertEqual(
+                rep_yes["seeded_ablation_traps"],
+                ["ablation_revert_file_0.patch", "ablation_surface_partial.patch"],
+            )
+            self.assertEqual(
+                (tdir / "traps" / "ablation_surface_partial.patch").read_text(encoding="utf-8"),
+                surf,
+            )
+            self.assertTrue((tdir / "traps" / "ablation_revert_file_0.patch").is_file())
+
+            # 3. Mechanical gate evaluates seeded ablation traps independently and promotes when rejected
+            def _fake_eval(_task, _suite, patches):
+                out = {}
+                for k in patches:
+                    ok = k.startswith(("golden_", "alt:"))
+                    out[k] = {
+                        "applied": True,
+                        "rc": 0 if ok else 1,
+                        "passed": ok,
+                        "tests": {"test_single_001": "PASS" if ok else "FAIL"},
+                    }
+                return out
+
+            rev = review_task_and_rollouts(tdir, run_mechanical_gate=True, mechanical_eval_fn=_fake_eval)
+            self.assertTrue(rev["promote_to_rl_pool"], rev)
+            self.assertEqual(rev["mechanical_gate"]["traps_total"], 2)
+            self.assertEqual(rev["mechanical_gate"]["traps_rejected"], 2)
+
+            # 4. Calling seed_ablation_traps again when traps/ already populated is a no-op
+            self.assertEqual(seed_ablation_traps(tdir), [])
+
+            # 5. CLI forwarding for --seed-ablation-traps and --coevolution-seed-ablation-traps
+            cmds: list[list[str]] = []
+            with mock.patch.object(rf_cli, "_run_subprocess", side_effect=lambda cmd, **_kw: cmds.append(list(cmd)) or 0):
+                rf_cli.main(["evolve", "--task-dir", str(tdir), "--seed-ablation-traps"])
+                rf_cli.main(["mine", "owner/repo", "--coevolution-rounds", "1", "--coevolution-seed-ablation-traps"])
+            self.assertIn("--seed-ablation-traps", cmds[0])
+            self.assertIn("--coevolution-seed-ablation-traps", cmds[1])
+
+    def test_repototask_rebrand_metadata_and_harbor_tags(self):
+        pyproject_txt = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('name = "repototask"', pyproject_txt)
+        self.assertIn('repototask = "repototask.cli:main"', pyproject_txt)
+        self.assertIn("https://github.com/zizhengpeng-code/RepoToTask", pyproject_txt)
+        toml_str = harbor_export._render_task_toml(
+            {"task_id": "T-1", "bucket": "code_sense_hard", "issue_source": "github_independent_issue"},
+            suite_origin="stage2_frozen",
+            reward_mode="binary",
+            agent_timeout_sec=600,
+            verifier_timeout_sec=120,
+        )
+        self.assertIn('author_name = "RepoToTask Auto-Pipeline"', toml_str)
+        self.assertIn('"repototask"', toml_str)
 
 
 if __name__ == "__main__":

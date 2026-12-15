@@ -7,7 +7,7 @@ TASK_DIR="${1:?Pass path to a frozen task directory containing model_trials/}"
 BANK_DIR="${2:-$(dirname "$(dirname "$TASK_DIR")")/coevolution}"
 
 # 1) Evolve verifier on train_build (Prune FP + Augment FN + Real Branch Arcs + Rollback Guard)
-repoforge evolve \
+repototask evolve \
   --task-dir "$TASK_DIR" \
   --max-rounds 2 \
   --split train_build \

@@ -1,4 +1,4 @@
-name: RepoForge CI
+name: RepoToTask CI
 
 on:
   push:
@@ -23,17 +23,17 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install RepoForge (editable, zero host deps)
+      - name: Install RepoToTask (editable, zero host deps)
         run: python -m pip install -e .
 
       - name: Run CLI smoke checks
         run: |
-          repoforge --help
-          repoforge profiles
-          repoforge doctor --json
+          repototask --help
+          repototask profiles
+          repototask doctor --json
 
       - name: Run offline verification suite
-        run: repoforge verify
+        run: repototask verify
 
   grading:
     runs-on: ubuntu-latest
@@ -49,5 +49,5 @@ jobs:
           python cs_auto_pipeline/formal_verify.py --require-z3
       - name: Test patch isolation and exported grading
         run: |
-          docker build -t repoforge-base:v1 .
+          docker build -t repototask-base:v1 .
           python cs_auto_pipeline/test_docker_verification.py -v

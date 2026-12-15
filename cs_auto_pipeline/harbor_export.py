@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standard Harbor Task & RLVR/DPO Dataset Exporter for RepoForge (`harbor_export.py`)."""
+"""Standard Harbor Task & RLVR/DPO Dataset Exporter for RepoToTask (`harbor_export.py`)."""
 from __future__ import annotations
 
 import argparse
@@ -106,9 +106,9 @@ def _render_task_toml(
     verifier_timeout_sec: int,
 ) -> str:
     bucket, issue_source = str(manifest.get("bucket") or "code_sense_medium"), str(manifest.get("issue_source") or "github_independent_issue")
-    tags = ", ".join(_toml_quote(t) for t in dict.fromkeys(["coding", "python", "repoforge", bucket, issue_source]))
+    tags = ", ".join(_toml_quote(t) for t in dict.fromkeys(["coding", "python", "repototask", bucket, issue_source]))
     return "\n".join([
-        'version = "1.0"', "", "[metadata]", f"author_name = {_toml_quote('RepoForge Auto-Pipeline')}",
+        'version = "1.0"', "", "[metadata]", f"author_name = {_toml_quote('RepoToTask Auto-Pipeline')}",
         f"difficulty = {_toml_quote(_BUCKET_TO_DIFFICULTY.get(bucket, 'medium'))}", f"category = {_toml_quote('software-engineering')}",
         f"tags = [{tags}]", f"task_id = {_toml_quote(str(manifest['task_id']))}",
         f"source_repository = {_toml_quote(str(manifest.get('source_repository') or ''))}",
@@ -229,7 +229,7 @@ def export_task_to_harbor(
     randomize_workspace_dir: bool = False, agent_timeout_sec: int = DEFAULT_TRIAL_TIMEOUT,
     verifier_timeout_sec: int = 300, per_test_timeout: int = PER_TEST_TIMEOUT_SEC, preview: bool = False,
 ) -> dict[str, Any]:
-    """Export one frozen RepoForge task directory into a standalone Harbor Task folder."""
+    """Export one frozen RepoToTask task directory into a standalone Harbor Task folder."""
     task_dir = Path(task_dir).resolve()
     if not (manifest_p := task_dir / "version_manifest.json").is_file():
         raise FileNotFoundError(f"Missing version_manifest.json in {task_dir}")
@@ -330,7 +330,7 @@ def export_run_to_harbor(
     buckets: list[str] | None = None,
     preview: bool = False,
 ) -> dict[str, Any]:
-    """Batch-export all frozen tasks inside a RepoForge run directory to Harbor format."""
+    """Batch-export all frozen tasks inside a RepoToTask run directory to Harbor format."""
     run_dir, out_dir = Path(run_dir).resolve(), Path(out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     allowed, exported, skipped = set(buckets or []), [], []
@@ -428,7 +428,7 @@ def export_dpo_preference_jsonl(source_path: Path, out_file: Path) -> dict[str, 
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Export RepoForge tasks to standard Harbor Task or DPO JSONL format.")
+    ap = argparse.ArgumentParser(description="Export RepoToTask tasks to standard Harbor Task or DPO JSONL format.")
     ap.add_argument("--format", choices=["harbor", "dpo-jsonl"], default="harbor")
     ap.add_argument("--task-dir", default=None, help="Single frozen task directory (for --format harbor)")
     ap.add_argument("--run-dir", default=None, help="Pipeline run directory (batch export)")

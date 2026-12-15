@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified developer-friendly CLI for RepoForge."""
+"""Unified developer-friendly CLI for RepoToTask."""
 from __future__ import annotations
 
 import argparse
@@ -20,12 +20,12 @@ if str(PIPELINE_DIR) not in sys.path:
 from config import _load_dotenv_file, _parse_dotenv_value  # noqa: E402
 
 PROVIDER_PRESETS: dict[str, dict[str, str]] = {
-    "openai": {"REPOFORGE_LLM_BASE_URL": "https://api.openai.com/v1", "REPOFORGE_LLM_API_MODE": "chat", "REPOFORGE_MODEL_STRONG": "gpt-4.1", "REPOFORGE_MODEL_CHEAP": "gpt-4.1-mini", "REPOFORGE_MODEL_FLASH": "gpt-4.1-nano", "OPENAI_API_KEY": "YOUR_OPENAI_API_KEY"},
-    "openrouter": {"REPOFORGE_LLM_BASE_URL": "https://openrouter.ai/api/v1", "REPOFORGE_LLM_API_MODE": "chat", "REPOFORGE_MODEL_STRONG": "anthropic/claude-sonnet-4", "REPOFORGE_MODEL_CHEAP": "openai/gpt-4.1-mini", "REPOFORGE_MODEL_FLASH": "google/gemini-2.5-flash", "OPENAI_API_KEY": "YOUR_OPENROUTER_API_KEY"},
-    "deepseek": {"REPOFORGE_LLM_BASE_URL": "https://api.deepseek.com/v1", "REPOFORGE_LLM_API_MODE": "chat", "REPOFORGE_MODEL_STRONG": "deepseek-reasoner", "REPOFORGE_MODEL_CHEAP": "deepseek-chat", "REPOFORGE_MODEL_FLASH": "deepseek-chat", "OPENAI_API_KEY": "YOUR_DEEPSEEK_API_KEY"},
-    "qwen": {"REPOFORGE_LLM_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1", "REPOFORGE_LLM_API_MODE": "chat", "REPOFORGE_MODEL_STRONG": "qwen3-coder-plus", "REPOFORGE_MODEL_CHEAP": "qwen-plus", "REPOFORGE_MODEL_FLASH": "qwen-turbo", "OPENAI_API_KEY": "YOUR_DASHSCOPE_API_KEY"},
-    "ollama": {"REPOFORGE_LLM_BASE_URL": "http://localhost:11434/v1", "REPOFORGE_LLM_API_MODE": "chat", "REPOFORGE_MODEL_STRONG": "qwen2.5-coder:32b", "REPOFORGE_MODEL_CHEAP": "qwen2.5-coder:14b", "REPOFORGE_MODEL_FLASH": "qwen2.5-coder:7b", "OPENAI_API_KEY": "ollama"},
-    "custom": {"REPOFORGE_LLM_BASE_URL": "https://your-openai-compatible-gateway/v1", "REPOFORGE_LLM_API_MODE": "chat", "REPOFORGE_MODEL_STRONG": "your-strong-model", "REPOFORGE_MODEL_CHEAP": "your-cheap-model", "REPOFORGE_MODEL_FLASH": "your-fast-model", "OPENAI_API_KEY": "YOUR_API_KEY"},
+    "openai": {"REPOTOTASK_LLM_BASE_URL": "https://api.openai.com/v1", "REPOTOTASK_LLM_API_MODE": "chat", "REPOTOTASK_MODEL_STRONG": "gpt-4.1", "REPOTOTASK_MODEL_CHEAP": "gpt-4.1-mini", "REPOTOTASK_MODEL_FLASH": "gpt-4.1-nano", "OPENAI_API_KEY": "YOUR_OPENAI_API_KEY"},
+    "openrouter": {"REPOTOTASK_LLM_BASE_URL": "https://openrouter.ai/api/v1", "REPOTOTASK_LLM_API_MODE": "chat", "REPOTOTASK_MODEL_STRONG": "anthropic/claude-sonnet-4", "REPOTOTASK_MODEL_CHEAP": "openai/gpt-4.1-mini", "REPOTOTASK_MODEL_FLASH": "google/gemini-2.5-flash", "OPENAI_API_KEY": "YOUR_OPENROUTER_API_KEY"},
+    "deepseek": {"REPOTOTASK_LLM_BASE_URL": "https://api.deepseek.com/v1", "REPOTOTASK_LLM_API_MODE": "chat", "REPOTOTASK_MODEL_STRONG": "deepseek-reasoner", "REPOTOTASK_MODEL_CHEAP": "deepseek-chat", "REPOTOTASK_MODEL_FLASH": "deepseek-chat", "OPENAI_API_KEY": "YOUR_DEEPSEEK_API_KEY"},
+    "qwen": {"REPOTOTASK_LLM_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1", "REPOTOTASK_LLM_API_MODE": "chat", "REPOTOTASK_MODEL_STRONG": "qwen3-coder-plus", "REPOTOTASK_MODEL_CHEAP": "qwen-plus", "REPOTOTASK_MODEL_FLASH": "qwen-turbo", "OPENAI_API_KEY": "YOUR_DASHSCOPE_API_KEY"},
+    "ollama": {"REPOTOTASK_LLM_BASE_URL": "http://localhost:11434/v1", "REPOTOTASK_LLM_API_MODE": "chat", "REPOTOTASK_MODEL_STRONG": "qwen2.5-coder:32b", "REPOTOTASK_MODEL_CHEAP": "qwen2.5-coder:14b", "REPOTOTASK_MODEL_FLASH": "qwen2.5-coder:7b", "OPENAI_API_KEY": "ollama"},
+    "custom": {"REPOTOTASK_LLM_BASE_URL": "https://your-openai-compatible-gateway/v1", "REPOTOTASK_LLM_API_MODE": "chat", "REPOTOTASK_MODEL_STRONG": "your-strong-model", "REPOTOTASK_MODEL_CHEAP": "your-cheap-model", "REPOTOTASK_MODEL_FLASH": "your-fast-model", "OPENAI_API_KEY": "YOUR_API_KEY"},
 }
 _PATH_FLAGS = {
     "--out-dir",
@@ -93,9 +93,9 @@ def _load_dotenv_into_env(env_path: Path, env: dict[str, str]) -> None:
 def _build_subprocess_env(*, propagate_caller_env: bool = True) -> dict[str, str]:
     env = os.environ.copy()
     if propagate_caller_env:
-        preset = (env.get("REPOFORGE_CALLER_CWD") or "").strip()
+        preset = (env.get("REPOTOTASK_CALLER_CWD") or env.get("REPOFORGE_CALLER_CWD") or "").strip()
         caller_cwd = Path(preset).expanduser().resolve() if preset else Path.cwd().resolve()
-        env.setdefault("REPOFORGE_CALLER_CWD", str(caller_cwd))
+        env.setdefault("REPOTOTASK_CALLER_CWD", str(caller_cwd))
         _load_dotenv_into_env(caller_cwd / ".env", env)
     return env
 
@@ -178,28 +178,34 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     checks.append((
         "PASS" if docker_ok else "WARN",
         "Docker daemon",
-        "reachable" if docker_ok else "Not running (needed for Stage 1B/2/3/4; offline `repoforge verify` still works)",
+        "reachable" if docker_ok else "Not running (needed for Stage 1B/2/3/4; offline `repototask verify` still works)",
     ))
 
     base_img = config.BASE_RUNNER_IMAGE
     img_ok = docker_ok and _check_docker_image(base_img)
-    alt_ok = docker_ok and not img_ok and base_img != "cs-general-base:v1" and _check_docker_image("cs-general-base:v1")
+    alt_img = next(
+        (cand for cand in ("repoforge-base:v1", "cs-general-base:v1") if docker_ok and not img_ok and base_img != cand and _check_docker_image(cand)),
+        None,
+    )
     checks.append(("PASS", "Base runner image", f"{base_img} (present)") if img_ok else ((
         "PASS",
         "Base runner image",
-        "cs-general-base:v1 present (set REPOFORGE_BASE_IMAGE=cs-general-base:v1 or re-tag)",
-    ) if alt_ok else ("WARN", "Base runner image", f"{base_img} not built -> run: docker build -t {base_img} .")))
+        f"{alt_img} present (set REPOTOTASK_BASE_IMAGE={alt_img} or re-tag: docker tag {alt_img} {base_img})",
+    ) if alt_img else ("WARN", "Base runner image", f"{base_img} not built -> run: docker build -t {base_img} .")))
 
     strong_k, flash_k = (resolve_role_endpoint("packager")["api_key"] or "").strip(), (resolve_role_endpoint("precheck")["api_key"] or "").strip()
     strong_ok, flash_ok = bool(strong_k) and not _is_placeholder_secret(strong_k), bool(flash_k) and not _is_placeholder_secret(flash_k)
-    cfg_desc = f"configured (base={config.LLM_BASE_URL}, mode={config.LLM_API_MODE}, strong={config.MODEL_ASTRA}, cheap={config.MODEL_QWEN}, flash={config.MODEL_FLASH})"
+    cheap_extra = ""
+    if config.CHEAP_BASE_URL or config.CHEAP_API_MODE:
+        cheap_extra = f", cheap_base={config.CHEAP_BASE_URL or config.LLM_BASE_URL}, cheap_mode={config.CHEAP_API_MODE or config.LLM_API_MODE}"
+    cfg_desc = f"configured (base={config.LLM_BASE_URL}, mode={config.LLM_API_MODE}, strong={config.MODEL_ASTRA}, cheap={config.MODEL_QWEN}, flash={config.MODEL_FLASH}{cheap_extra})"
     if strong_ok:
         checks.append(("PASS", "LLM API key", cfg_desc))
     elif strong_k:
         checks.append((
             "WARN",
             "LLM API key",
-            "Placeholder strong API key detected (e.g. YOUR_*_API_KEY) -> replace OPENAI_API_KEY or REPOFORGE_STRONG_API_KEY in .env with a real key before running LLM stages",
+            "Placeholder strong API key detected (e.g. YOUR_*_API_KEY) -> replace OPENAI_API_KEY or REPOTOTASK_STRONG_API_KEY in .env with a real key before running LLM stages",
         ))
     elif flash_ok:
         checks.append(("PASS", "LLM API key", cfg_desc))
@@ -210,7 +216,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "Placeholder API key detected (e.g. YOUR_*_API_KEY) -> replace OPENAI_API_KEY in .env with a real key before running LLM stages",
         ))
     else:
-        checks.append(("WARN", "LLM API key", "Not set -> run `repoforge init --provider openai` or export OPENAI_API_KEY=..."))
+        checks.append(("WARN", "LLM API key", "Not set -> run `repototask init --provider openai` or export OPENAI_API_KEY=..."))
 
     gh_env = (os.environ.get("GITHUB_TOKEN") or "").strip() or (os.environ.get("GH_TOKEN") or "").strip()
     if (gh_env and not _is_placeholder_secret(gh_env)) or config.DEFAULT_GITHUB_TOKEN_FILE.is_file():
@@ -223,7 +229,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps({"checks": [{"status": s, "name": n, "detail": d} for s, n, d in checks]}, indent=2))
     else:
-        print("RepoForge Environment Doctor\n\n" + "\n".join(f"  [{s:4s}] {n:24s}  {d}" for s, n, d in checks) + "\n")
+        print("RepoToTask Environment Doctor\n\n" + "\n".join(f"  [{s:4s}] {n:24s}  {d}" for s, n, d in checks) + "\n")
     return 1 if any(s == "FAIL" for s, _, _ in checks) else 0
 
 
@@ -234,18 +240,22 @@ def cmd_init(args: argparse.Namespace) -> int:
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
         lines = [
-            f"# RepoForge configuration (provider preset: {args.provider})",
-            "# Generated by `repoforge init`. Replace placeholder API keys before running.", "",
+            f"# RepoToTask configuration (provider preset: {args.provider})",
+            "# Generated by `repototask init`. Replace placeholder API keys before running.", "",
             *[f"{k}={preset[k]}" for k in (
                 "OPENAI_API_KEY",
-                "REPOFORGE_LLM_BASE_URL",
-                "REPOFORGE_LLM_API_MODE",
-                "REPOFORGE_MODEL_STRONG",
-                "REPOFORGE_MODEL_CHEAP",
-                "REPOFORGE_MODEL_FLASH",
+                "REPOTOTASK_LLM_BASE_URL",
+                "REPOTOTASK_LLM_API_MODE",
+                "REPOTOTASK_MODEL_STRONG",
+                "REPOTOTASK_MODEL_CHEAP",
+                "REPOTOTASK_MODEL_FLASH",
             )],
-            "", "# Docker runner & caching", "REPOFORGE_BASE_IMAGE=repoforge-base:v1", "REPOFORGE_DOCKER_PLATFORM=linux/amd64",
-            "REPOFORGE_AGENT_DRIVER=auto", "# REPOFORGE_PROMPT_LANG=zh  # zh | en", "# REPOFORGE_RUNS_DIR=/path/to/runs", "# REPOFORGE_WHEELHOUSE_DIR=/path/to/wheelhouse", "# REPOFORGE_UV_CACHE_DIR=/path/to/uv-cache",
+            "# Optional cross-gateway cheap solver overrides:",
+            "# REPOTOTASK_CHEAP_BASE_URL=",
+            "# REPOTOTASK_CHEAP_API_MODE=",
+            "# REPOTOTASK_CHEAP_API_KEY=",
+            "", "# Docker runner & caching", "REPOTOTASK_BASE_IMAGE=repototask-base:v1", "REPOTOTASK_DOCKER_PLATFORM=linux/amd64",
+            "REPOTOTASK_AGENT_DRIVER=auto", "# REPOTOTASK_PROMPT_LANG=zh  # zh | en", "# REPOTOTASK_RUNS_DIR=/path/to/runs", "# REPOTOTASK_WHEELHOUSE_DIR=/path/to/wheelhouse", "# REPOTOTASK_UV_CACHE_DIR=/path/to/uv-cache",
             "# GITHUB_TOKEN=ghp_optional_token_for_higher_rate_limits", "",
         ]
         target.write_text("\n".join(lines), encoding="utf-8")
@@ -253,7 +263,12 @@ def cmd_init(args: argparse.Namespace) -> int:
     if args.build_image:
         dockerfile = REPO_ROOT / "Dockerfile" if (REPO_ROOT / "Dockerfile").is_file() else PIPELINE_DIR / "Dockerfile.base"
         build_cmd = ["docker", "build"]
-        if plat := (os.environ.get("REPOFORGE_DOCKER_PLATFORM") or os.environ.get("CS_DOCKER_PLATFORM") or "").strip():
+        if plat := (
+            os.environ.get("REPOTOTASK_DOCKER_PLATFORM")
+            or os.environ.get("REPOFORGE_DOCKER_PLATFORM")
+            or os.environ.get("CS_DOCKER_PLATFORM")
+            or ""
+        ).strip():
             build_cmd.extend(["--platform", plat])
         build_cmd.extend(["-f", str(dockerfile), "-t", args.image_tag, str(REPO_ROOT)])
         print(f"[DOCKER] Building {args.image_tag} from {dockerfile}...")
@@ -330,7 +345,7 @@ def _dispatch_subprocess(
 
 _DISPATCH_TABLE: dict[str, tuple[str, list[tuple[str, str, str]]]] = {
     "eval": ("stage3_screen_models.py", [("run_dir", "--run-dir", "path"), ("profile", "--profile", "profile"), ("max_turns", "--max-turns", "val"), ("driver", "--agent-driver", "val"), ("drivers", "--drivers", "list"), ("experience_bank", "--experience-bank", "path"), ("include_bucketed", "--include-bucketed", "flag")]),
-    "evolve": ("coevolution_flywheel.py", [("task_dir", "--task-dir", "path"), ("max_rounds", "--max-rounds", "val"), ("split", "--split", "val"), ("profile", "--profile", "profile"), ("prompt_lang", "--prompt-lang", "val"), ("auto_augment", "--auto-augment", "flag"), ("regrade", "--regrade", "flag"), ("apply_to_task", "--apply-to-task", "flag"), ("bank_dir", "--bank-dir", "path")]),
+    "evolve": ("coevolution_flywheel.py", [("task_dir", "--task-dir", "path"), ("max_rounds", "--max-rounds", "val"), ("split", "--split", "val"), ("profile", "--profile", "profile"), ("prompt_lang", "--prompt-lang", "val"), ("auto_augment", "--auto-augment", "flag"), ("regrade", "--regrade", "flag"), ("apply_to_task", "--apply-to-task", "flag"), ("seed_ablation_traps", "--seed-ablation-traps", "flag"), ("bank_dir", "--bank-dir", "path")]),
     "snapshot": ("snapshot_replay.py", [("out_dir", "--out-dir", "path"), ("base_ref", "--base-ref", "val"), ("bucket", "--bucket", "val"), ("task_id", "--task-id", "val"), ("fix_ref", "--fix-ref", "val"), ("query", "--query", "val"), ("query_file", "--query-file", "path"), ("test_file", "--test-file", "path"), ("repro_file", "--repro-file", "path"), ("deidentify_query", "--deidentify-query", "flag"), ("export_harbor", "--export-harbor", "path"), ("preview", "--preview", "flag"), ("proof_dir", "--proof-dir", "path")]),
     "review": ("reviewer_mill.py", [("task_dir", "--task-dir", "path"), ("use_llm", "--use-llm", "flag"), ("run_mechanical_gate", "--run-mechanical-gate", "flag"), ("no_evolved", "--no-evolved", "flag")]),
 }
@@ -364,6 +379,8 @@ def cmd_mine(args: argparse.Namespace, passthrough: list[str]) -> int:
             pos.append("--coevolution-auto-augment")
         if args.coevolution_apply_to_task:
             pos.append("--coevolution-apply-to-task")
+        if args.coevolution_seed_ablation_traps:
+            pos.append("--coevolution-seed-ablation-traps")
     return _dispatch_subprocess("run_pipeline.py", args, spec, passthrough, positional=pos)
 
 
@@ -395,8 +412,8 @@ def _add_sub(sub, name: str, help_txt: str, args_spec: list[tuple[str, dict[str,
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="repoforge",
-        description="RepoForge — Turn any Python repository into verified Docker coding tasks, anti-cheat blind test suites, and RLVR/DPO training data.",
+        prog="repototask",
+        description="RepoToTask — Turn any Python repository into verified Docker coding tasks, anti-cheat blind test suites, and RLVR/DPO training data.",
     )
     sub = p.add_subparsers(dest="command", required=True)
     _add_sub(
@@ -414,7 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
             ("--output", {"default": ".env", "help": "Target .env file path"}),
             ("--force", {"action": "store_true", "help": "Overwrite existing .env"}),
             ("--build-image", {"action": "store_true", "help": "Also build the universal base Docker image"}),
-            ("--image-tag", {"default": "repoforge-base:v1", "help": "Docker tag to build with --build-image"}),
+            ("--image-tag", {"default": "repototask-base:v1", "help": "Docker tag to build with --build-image"}),
         ],
     )
     _add_sub(
@@ -428,7 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--run-id",
             {
                 "default": None,
-                "help": "Run folder name under --runs-dir (default: cs_auto_pipeline/runs in source checkout or ./repoforge_runs when installed)",
+                "help": "Run folder name under --runs-dir (default: cs_auto_pipeline/runs in source checkout or ./repototask_runs when installed)",
             },
         ), ("--runs-dir", {"default": None, "help": "Parent directory for pipeline run outputs"}),
         (
@@ -471,6 +488,9 @@ def build_parser() -> argparse.ArgumentParser:
         ("--coevolution-auto-augment", {"action": "store_true", "help": "Auto-synthesize gap tests in Stage 4"}), (
             "--coevolution-apply-to-task",
             {"action": "store_true", "help": "Promote converged evolved suite into tests/test_suite.py"},
+        ), (
+            "--coevolution-seed-ablation-traps",
+            {"action": "store_true", "help": "When Stage 4 traps/ is empty, seed Stage 2 ablation patches for Mechanical Gate verification"},
         ),
         ("--experience-bank", {"default": None, "help": "Path to experience_bank.jsonl for blind Solver injection"}), (
             "--failure-cards",
@@ -514,6 +534,13 @@ def build_parser() -> argparse.ArgumentParser:
                 {"action": argparse.BooleanOptionalAction, "default": True, "help": "Re-grade rollouts in Docker with rollback guard"},
             ),
             ("--apply-to-task", {"action": "store_true", "help": "Overwrite tests/test_suite.py once converged"}),
+            (
+                "--seed-ablation-traps",
+                {
+                    "action": "store_true",
+                    "help": "When traps/ is empty, seed Stage 2 surface_partial and single_file_reverts patches for Mechanical Gate verification",
+                },
+            ),
             ("--bank-dir", {"default": None, "help": "Directory for experience_bank.jsonl and hard_negatives.jsonl"}),
         ],
     )

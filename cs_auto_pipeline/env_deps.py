@@ -82,13 +82,15 @@ def docker_build_proxy_args(*, platform: str | None = None) -> list[str]:
     On native Linux Docker, `--network=host` lets container builds reach `127.0.0.1` proxies.
     On macOS/Windows VM-backed Docker (Docker Desktop / OrbStack), container `--network=host`
     resolves to the Linux VM loopback rather than the host, so loopback proxies are rewritten
-    to `host.docker.internal` (override via `REPOFORGE_DOCKER_BUILD_PROXY_HOST`, or set it to
+    to `host.docker.internal` (override via `REPOTOTASK_DOCKER_BUILD_PROXY_HOST`, or set it to
     `none`/`off` to skip rewriting).
     """
     http_p = (os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "").strip()
     https_p = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "").strip()
     eff_plat = (platform or sys.platform).strip().lower()
-    raw_override = os.environ.get("REPOFORGE_DOCKER_BUILD_PROXY_HOST")
+    raw_override = os.environ.get("REPOTOTASK_DOCKER_BUILD_PROXY_HOST")
+    if raw_override is None:
+        raw_override = os.environ.get("REPOFORGE_DOCKER_BUILD_PROXY_HOST")
     if raw_override is not None:
         override = raw_override.strip()
         vm_host = "" if override.lower() in ("", "none", "off", "false", "0") else override
