@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -62,16 +63,48 @@ def docker_buildkit_available() -> bool:
     return _BUILDKIT_AVAILABLE_CACHE
 
 
-def docker_build_proxy_args() -> list[str]:
-    """Forward host HTTP(S) proxy into `docker build` (adding `--network=host` for loopback proxies)."""
+_LOOPBACK_PROXY_HOST_RE = re.compile(
+    r"(?i)^((?:[a-z][a-z0-9+.-]*://)?(?:[^/@\s]+@)?)(?:127\.0\.0\.1|localhost)(?=[:/]|$)"
+)
+
+
+def _rewrite_loopback_proxy(url: str, target_host: str) -> tuple[str, bool]:
+    """Rewrite loopback proxy host to `target_host`, returning `(rewritten_url, changed)`."""
+    if not url or not target_host:
+        return url, False
+    rewritten, count = _LOOPBACK_PROXY_HOST_RE.subn(rf"\g<1>{target_host}", url, count=1)
+    return rewritten, count > 0
+
+
+def docker_build_proxy_args(*, platform: str | None = None) -> list[str]:
+    """Forward host HTTP(S) proxy into `docker build`, adapting loopback proxies per platform.
+
+    On native Linux Docker, `--network=host` lets container builds reach `127.0.0.1` proxies.
+    On macOS/Windows VM-backed Docker (Docker Desktop / OrbStack), container `--network=host`
+    resolves to the Linux VM loopback rather than the host, so loopback proxies are rewritten
+    to `host.docker.internal` (override via `REPOFORGE_DOCKER_BUILD_PROXY_HOST`, or set it to
+    `none`/`off` to skip rewriting).
+    """
     http_p = (os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "").strip()
     https_p = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "").strip()
+    eff_plat = (platform or sys.platform).strip().lower()
+    raw_override = os.environ.get("REPOFORGE_DOCKER_BUILD_PROXY_HOST")
+    if raw_override is not None:
+        override = raw_override.strip()
+        vm_host = "" if override.lower() in ("", "none", "off", "false", "0") else override
+    else:
+        vm_host = "host.docker.internal" if eff_plat in ("darwin", "win32") else ""
+
+    if vm_host:
+        http_p, _ = _rewrite_loopback_proxy(http_p, vm_host)
+        https_p, _ = _rewrite_loopback_proxy(https_p, vm_host)
+
     args: list[str] = []
     if http_p:
         args += ["--build-arg", f"http_proxy={http_p}", "--build-arg", f"HTTP_PROXY={http_p}"]
     if https_p:
         args += ["--build-arg", f"https_proxy={https_p}", "--build-arg", f"HTTPS_PROXY={https_p}"]
-    if any(tok in f"{http_p} {https_p}" for tok in ("127.0.0.1", "localhost")):
+    if any(_LOOPBACK_PROXY_HOST_RE.match(p) for p in (http_p, https_p) if p):
         args += ["--network=host"]
     return args
 

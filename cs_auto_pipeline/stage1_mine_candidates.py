@@ -29,7 +29,13 @@ from hunk_ablation import build_subset_patch, parse_unified_diff_hunks
 from issue_diff_precheck import check_issue_diff_alignment
 from llm_client import call_llm_unified, resolve_role_endpoint
 from rules_registry import NON_CODE_DIR_NAMES, PYTEST_SAFE_FLAGS, STAGE1A_DEFAULTS, is_test_path
-from strict_contract import build_deidentified_commit_fallback_reports, effective_churn, fetch_independent_issues, load_github_token
+from strict_contract import (
+    build_deidentified_commit_fallback_reports,
+    effective_churn,
+    extract_linked_issue_ids,
+    fetch_independent_issues,
+    load_github_token,
+)
 
 EXCLUDE_SUBJECT_RE = re.compile(
     r"(?i)(?:^(?:chore|docs|ci|build|style|test|tests|refactor|deps|bump|release|revert|typing|lint|perf|remove|drop|delete|feat)\b"
@@ -101,17 +107,26 @@ def collect_previously_archived_commits(runs_root: Path, current_run_dir: Path |
     if not runs_root or not runs_root.is_dir():
         return seen
     cur_res = current_run_dir.resolve() if current_run_dir else None
-    for s2 in runs_root.glob("*/stage2_report*.json"):
-        if cur_res and s2.parent.resolve() == cur_res:
-            continue
+    try:
+        children = list(runs_root.iterdir())
+    except OSError:
+        return seen
+    for child in children:
         try:
-            tasks = json.loads(s2.read_text(encoding="utf-8")).get("tasks") or []
-        except Exception:
+            if not child.is_dir() or (cur_res and child.resolve() == cur_res):
+                continue
+            reports = list(child.glob("stage2_report*.json"))
+        except OSError:
             continue
-        for t in tasks:
-            if t.get("status") in ("FROZEN_PASS", "FROZEN_BUCKETED"):
-                if (rl := str(t.get("repo") or "").strip().lower()) and (sha := str(t.get("commit_sha") or "").strip().lower()[:12]):
-                    seen.add((rl, sha))
+        for s2 in reports:
+            try:
+                tasks = json.loads(s2.read_text(encoding="utf-8")).get("tasks") or []
+            except Exception:
+                continue
+            for t in tasks:
+                if t.get("status") in ("FROZEN_PASS", "FROZEN_BUCKETED"):
+                    if (rl := str(t.get("repo") or "").strip().lower()) and (sha := str(t.get("commit_sha") or "").strip().lower()[:12]):
+                        seen.add((rl, sha))
     return seen
 
 
@@ -230,7 +245,7 @@ def mine_repo_commits_static(
 
         inv_hits = len({m.group(0).lower() for m in INVARIANT_SIGNAL_RE.finditer(f"{eff_subj}\n{body[:600]}\n{' '.join(func_files)}")})
         ref_blob = f"{eff_subj}\n{body[:800]}"
-        has_expl = bool(re.search(r"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed))\s*:?\s*#\d+", ref_blob))
+        has_expl = bool(extract_linked_issue_ids(ref_blob, slug, include_refs=False))
         fc_bonus, fc_meta = score_candidate_against_failure_cards(
             failure_cards,
             src_files=func_files,
@@ -760,6 +775,7 @@ def run_stage1(
             continue
 
         repos_tried += 1
+        t_build0 = time.monotonic()
         img, note = build_repo_docker_image(
             slug,
             Path(r["local_path"]),
@@ -770,6 +786,7 @@ def run_stage1(
         docker_builds[slug] = {
             "image": img,
             "note": note,
+            "build_elapsed_sec": round(time.monotonic() - t_build0, 2),
             "dep_repair_attempts": 0,
             "max_dep_retries": MAX_REPO_IMAGE_DEP_RETRIES,
             "stop_loss_triggered": False,
@@ -790,6 +807,7 @@ def run_stage1(
                     local_repo_modules=_collect_local_repo_top_modules(Path(c["local_repo"]), slug),
                 )
                 if dep_att < MAX_REPO_IMAGE_DEP_RETRIES and missing:
+                    t_patch0 = time.monotonic()
                     p_img, pnote, dep_att = patch_repo_image_once(
                         img,
                         slug,
@@ -798,7 +816,11 @@ def run_stage1(
                         attempts_used=dep_att,
                         max_retries=MAX_REPO_IMAGE_DEP_RETRIES,
                     )
-                    docker_builds[slug].update(dep_repair_attempts=dep_att, dep_patch_note=pnote)
+                    docker_builds[slug].update(
+                        dep_repair_attempts=dep_att,
+                        dep_patch_note=pnote,
+                        dep_patch_elapsed_sec=round(time.monotonic() - t_patch0, 2),
+                    )
                     if p_img:
                         img = docker_builds[slug]["image"] = p_img
                         res = probe(img)

@@ -395,7 +395,10 @@ def export_dpo_preference_jsonl(source_path: Path, out_file: Path) -> dict[str, 
         raw_pid = str(rec.get("pair_id") or "").strip()
         if raw_pid and raw_pid in seen_ids:
             continue
-        chosen, rejected, prompt = str(rec.get("chosen_patch") or "").strip(), str(rec.get("rejected_patch") or "").strip(), str(rec.get("instruction") or "").strip()
+        raw_c, raw_r = str(rec.get("chosen_patch") or ""), str(rec.get("rejected_patch") or "")
+        chosen = (raw_c.rstrip("\r\n") + "\n") if raw_c.strip() else ""
+        rejected = (raw_r.rstrip("\r\n") + "\n") if raw_r.strip() else ""
+        prompt = str(rec.get("instruction") or "").strip()
         if not (prompt and chosen and rejected) or chosen == rejected:
             continue
         if raw_pid:

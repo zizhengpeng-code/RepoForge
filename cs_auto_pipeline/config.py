@@ -188,6 +188,7 @@ SUB2API_BASE_URL = _cfg_str(
 )
 LLM_BASE_URL = SUB2API_BASE_URL
 LLM_API_MODE = _cfg_str(("REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE"), "llm_api_mode", "chat")
+LLM_REASONING_EFFORT = _cfg_str(("REPOFORGE_REASONING_EFFORT", "CS_REASONING_EFFORT"), "reasoning_effort", "")
 LLM_BYPASS_PROXY = _cfg_bool(("REPOFORGE_LLM_BYPASS_PROXY", "CS_LLM_BYPASS_PROXY"), "llm_bypass_proxy", False)
 
 MODEL_QWEN = _cfg_str(("REPOFORGE_MODEL_CHEAP", "CS_MODEL_CHEAP"), "model_cheap", "gpt-4.1-mini")

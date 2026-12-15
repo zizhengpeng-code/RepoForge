@@ -14,10 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from config import (
+    FLASH_API_MODE,
     FLASH_THINKING_BUDGET,
     LLM_API_MODE,
     LLM_BASE_URL,
     LLM_BYPASS_PROXY,
+    LLM_REASONING_EFFORT,
     MODEL_ASTRA,
     MODEL_FLASH,
     MODEL_QWEN,
@@ -26,6 +28,7 @@ from config import (
 
 _JSON_KEY_FIELDS = ("api_key", "apiKey", "OPENAI_API_KEY", "REPOFORGE_API_KEY", "key", "token", "access_token", "auth_token", "secret")
 _FLASH_ROLES = frozenset({"verifier_reg", "precheck", "domain_stems", "lazy_probe"})
+_STRONG_ROLES = frozenset({"packager", "verifier_func", "reviewer", "solver_strong"})
 _STRONG_KEY_ENVS = (
     "REPOFORGE_STRONG_API_KEY",
     "CS_STRONG_API_KEY",
@@ -119,7 +122,7 @@ def resolve_role_endpoint(
         "solver_cheap": MODEL_QWEN, "verifier_reg": MODEL_FLASH, "precheck": MODEL_FLASH, "domain_stems": MODEL_FLASH, "lazy_probe": MODEL_FLASH,
     }
     model = (model_override or "").strip() or env_model or str(role_models.get(role) or "").strip() or defaults.get(role, MODEL_FLASH)
-    is_flash = role in _FLASH_ROLES or (role != "solver_cheap" and model == MODEL_FLASH)
+    is_flash = role in _FLASH_ROLES or (role not in _STRONG_ROLES and role != "solver_cheap" and model == MODEL_FLASH)
     key = (api_key or "").strip()
     if not key:
         if role == "solver_cheap":
@@ -131,9 +134,10 @@ def resolve_role_endpoint(
     return {
         "role": role, "model": model, "api_key": key,
         "base_url": (base_url_override or "").strip() or LLM_BASE_URL,
-        "api_mode": (api_mode_override or "").strip() or ("chat" if is_flash else LLM_API_MODE),
+        "api_mode": (api_mode_override or "").strip() or (FLASH_API_MODE if is_flash else LLM_API_MODE),
         "bypass_proxy": LLM_BYPASS_PROXY,
         "thinking_budget": FLASH_THINKING_BUDGET if is_flash else None,
+        "reasoning_effort": LLM_REASONING_EFFORT,
     }
 
 
@@ -178,9 +182,16 @@ def _extract_responses_json_text(resp_obj: dict[str, Any]) -> str:
     return "".join(parts)
 
 
-def _parse_sse_lines(raw_lines, *, api_mode: str) -> tuple[str, dict[str, int]]:
+def _parse_sse_lines(
+    raw_lines,
+    *,
+    api_mode: str,
+    deadline: float | None = None,
+) -> tuple[str, dict[str, int]]:
     deltas, final_text, usage = [], "", {"input_tokens": 0, "output_tokens": 0}
     for raw in raw_lines:
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError(f"SSE stream exceeded wall-clock timeout from /{api_mode}")
         line = (raw.decode("utf-8", errors="ignore") if isinstance(raw, (bytes, bytearray)) else str(raw)).strip()
         if not line.startswith("data:") or not (ds := line[5:].lstrip()):
             continue
@@ -219,6 +230,7 @@ def call_llm_unified(
     api_mode: str = "chat", thinking_budget: int | None = None, temperature: float = 0.2,
     max_tokens: int = 8192, timeout: int = 180, bypass_proxy: bool = LLM_BYPASS_PROXY,
     retries: int = 2, extra_headers: dict[str, str] | None = None,
+    reasoning_effort: str | None = None,
 ) -> tuple[str, dict[str, int], float]:
     """Call an OpenAI-compatible `/chat/completions` or `/responses` endpoint."""
     if not api_key:
@@ -226,6 +238,11 @@ def call_llm_unified(
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if bypass_proxy else urllib.request.build_opener()
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", **(extra_headers or {})}
     t0, last_err = time.time(), None
+    eff_reasoning = (
+        reasoning_effort
+        if reasoning_effort is not None
+        else (os.environ.get("REPOFORGE_REASONING_EFFORT") or os.environ.get("CS_REASONING_EFFORT") or LLM_REASONING_EFFORT)
+    ).strip()
 
     if api_mode == "responses":
         url = f"{base_url.rstrip('/')}/responses"
@@ -235,6 +252,8 @@ def call_llm_unified(
             "input": [{"role": "user", "content": [{"type": "input_text", "text": user_prompt}]}],
             "stream": True,
         }
+        if eff_reasoning:
+            payload["reasoning"] = {"effort": eff_reasoning}
         for hk, hv in (
             ("Accept", "text/event-stream, application/json"),
             ("Accept-Encoding", "identity"),
@@ -254,15 +273,17 @@ def call_llm_unified(
             payload.update({"enable_thinking": True, "thinking_budget": int(thinking_budget)})
 
     req_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    sse_wall_timeout = max(float(timeout) * 3.0, 480.0)
     for attempt in range(max(1, retries)):
         try:
+            deadline = time.monotonic() + sse_wall_timeout
             with opener.open(urllib.request.Request(url, data=req_bytes, headers=headers, method="POST"), timeout=timeout) as resp:
                 if "text/event-stream" in (resp.headers.get("Content-Type") or "").lower():
-                    text, usage = _parse_sse_lines(resp, api_mode=api_mode)
+                    text, usage = _parse_sse_lines(resp, api_mode=api_mode, deadline=deadline)
                     return text, usage, round(time.time() - t0, 2)
                 raw_body = resp.read().decode("utf-8", errors="replace")
                 if raw_body.lstrip().startswith("data:"):
-                    text, usage = _parse_sse_lines(raw_body.splitlines(), api_mode=api_mode)
+                    text, usage = _parse_sse_lines(raw_body.splitlines(), api_mode=api_mode, deadline=deadline)
                     return text, usage, round(time.time() - t0, 2)
                 data = json.loads(raw_body)
                 if isinstance(data, dict) and isinstance(data.get("choices"), list) and data["choices"]:

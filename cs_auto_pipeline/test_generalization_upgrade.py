@@ -77,7 +77,7 @@ class GeneralizationUpgradeTests(unittest.TestCase):
 
         # Unified role endpoint resolves models and modes cleanly
         ep_reg = resolve_role_endpoint("verifier_reg", api_key="dummy-key")
-        self.assertEqual(ep_reg["api_mode"], "chat")
+        self.assertEqual(ep_reg["api_mode"], config.FLASH_API_MODE)
         self.assertEqual(ep_reg["model"], config.MODEL_FLASH)
         ep_pre = resolve_role_endpoint("precheck", api_key="dummy-key", model_override="custom-mini")
         self.assertEqual(ep_pre["model"], "custom-mini")
@@ -914,7 +914,15 @@ class GeneralizationUpgradeTests(unittest.TestCase):
         up_port = up_srv.server_address[1]
         threading.Thread(target=up_srv.serve_forever, daemon=True).start()
         try:
-            with mock.patch.dict(os.environ, {"CS_MODEL_CHEAP": "cheap-v9", "REPOFORGE_PROXY_BIND_HOST": ""}):
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "REPOFORGE_MODEL_CHEAP": "",
+                    "CS_MODEL_CHEAP": "cheap-v9",
+                    "CS_MODEL_QWEN": "",
+                    "REPOFORGE_PROXY_BIND_HOST": "",
+                },
+            ):
                 proxy_srv, proxy_port = H.start_dual_proxy(
                     {"qwen_sub": "sk-dummy-secret"},
                     api_mode="chat",

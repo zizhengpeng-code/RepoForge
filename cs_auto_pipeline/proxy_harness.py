@@ -156,10 +156,11 @@ def anthropic_to_responses_payload(req_json: dict, model_override: str = DEFAULT
                     })
             if tparts:
                 items.append({"role": role, "content": tparts})
+    eff_reasoning = (os.environ.get("REPOFORGE_REASONING_EFFORT") or os.environ.get("CS_REASONING_EFFORT") or "medium").strip()
     p: dict[str, Any] = {
         "model": model_override,
         "input": items,
-        "reasoning": {"effort": "medium"},
+        "reasoning": {"effort": eff_reasoning},
         "max_output_tokens": min(int(req_json.get("max_tokens") or 16384), 32768),
         "stream": True,
     }

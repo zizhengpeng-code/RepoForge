@@ -21,13 +21,37 @@ _REPEAT_CONN_RE = re.compile(r"分别|此外|另外")
 _EN_REPEAT_CONN_RE = re.compile(r"(?i)\b(?:respectively|additionally|furthermore|moreover)\b")
 _FENCE_RE = re.compile(r"```[\s\S]*?```")
 _WS_RE = re.compile(r"\s+")
-_DIRECT_ISSUE_RE = re.compile(r"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed)|refs?)\s*:?\s*(?:#|:(?:bug|issue):`)(\d+)")
-_ISSUE_CHAIN_RE = re.compile(r"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed))\s*:?\s*(?:(?:https?://github\.com/[^/\s]+/[^/\s]+/issues/|#)\d+(?:[\s,/&]+(?:and\s+)?(?:https?://github\.com/[^/\s]+/[^/\s]+/issues/|#)\d+)*)")
+_ISSUE_TOKEN_PART = r"(?:https?://github\.com/(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/|(?:[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)?#|:(?:bug|issue):`)\d+"
+_DIRECT_ISSUE_RE = re.compile(
+    r"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed)|refs?)\s*:?\s*"
+    r"(?:(?:https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/)"
+    r"|(?:([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)?#)"
+    r"|:(?:bug|issue):`)(\d+)"
+)
+_ISSUE_CHAIN_RE = re.compile(
+    rf"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed))\s*:?\s*{_ISSUE_TOKEN_PART}"
+    rf"(?:[\s,/&]+(?:and\s+)?{_ISSUE_TOKEN_PART})*"
+)
+_ISSUE_CHAIN_WITH_REFS_RE = re.compile(
+    rf"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed)|refs?)\s*:?\s*{_ISSUE_TOKEN_PART}"
+    rf"(?:[\s,/&]+(?:and\s+)?{_ISSUE_TOKEN_PART})*"
+)
+_ISSUE_REF_ITEM_RE = re.compile(
+    r"(?:https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/"
+    r"|(?:([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)?#)"
+    r"|:(?:bug|issue):`)(\d+)"
+)
 _ISSUE_NUM_RE = re.compile(r"(?:https?://github\.com/[^/\s]+/[^/\s]+/issues/|#)(\d+)")
 _PR_REF_RE = re.compile(r"(?i)(?:merge pull request\s*#(\d+)|\(#(\d+)\))")
-_PR_LINK_RE = re.compile(r"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed))\s*:?\s*(?:https?://github\.com/[^/\s]+/[^/\s]+/issues/|#)(\d+)")
+_PR_LINK_RE = re.compile(
+    r"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed))\s*:?\s*"
+    r"(?:https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/"
+    r"|(?:([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)?#))(\d+)"
+)
 _PR_SECTION_RE = re.compile(r"(?im)^(?:#+\s*)?(?:issues?\s+resolved|resolved\s+issues?|related\s+issues?|fixes|closes)\s*:?\s*\n((?:[^\n]*\n){1,16})")
-_PR_BULLET_RE = re.compile(r"^(?:[-*•]\s*)?(?:#\d+|https?://github\.com/[^/\s]+/[^/\s]+/issues/\d+)")
+_PR_BULLET_RE = re.compile(
+    r"^(?:[-*•]\s*)?(?:(?:[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)?#\d+|https?://github\.com/[^/\s]+/[^/\s]+/issues/\d+)"
+)
 _DEID_PASS1_RE = re.compile(r"```[\s\S]*?```|https?://\S+|(?m:^\s*File\s+\"[^\"]+\",\s*line\s+\d+.*$)|`+[^`]*`+|(?:[\w.-]+/)+[\w.-]+\.\w+\b")
 _DEID_PASS2_RE = re.compile(r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+\b(?:\(\))?|\b\w+(?:\.\w+)+\(|\b\w*_\w+\b|\b_\w+\b|\b\w*[a-z][0-9]*[A-Z]\w*\b|\b[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*\b|\b[A-Z]{2,}[A-Z][a-z]\w*\b")
 
@@ -212,6 +236,42 @@ def fetch_commit_closing_issues_graphql(repo: str, commit_sha: str, *, token: st
     return out
 
 
+def _allowed_issue_prefixes(repo: str) -> set[str]:
+    norm = (repo or "").strip().lower()
+    if "/" in norm:
+        owner, name = norm.split("/", 1)
+        return {"", norm, owner, name}
+    return {"", norm} if norm else {""}
+
+
+def _filter_same_repo_issue_matches(
+    matches: list[tuple[str, str, str]],
+    repo: str,
+) -> list[str]:
+    allowed = _allowed_issue_prefixes(repo)
+    out: list[str] = []
+    for url_slug, short_prefix, num in matches:
+        prefix = (url_slug or short_prefix or "").strip().lower()
+        if prefix in allowed and num not in out:
+            out.append(num)
+    return out
+
+
+def extract_linked_issue_ids(
+    text: str,
+    repo: str = "",
+    *,
+    include_refs: bool = True,
+) -> list[str]:
+    """Extract same-repo closing/referenced issue numbers (`#123`, `owner#123`, `owner/repo#123`, or URL)."""
+    src = text or ""
+    matches: list[tuple[str, str, str]] = []
+    chain_pat = _ISSUE_CHAIN_WITH_REFS_RE if include_refs else _ISSUE_CHAIN_RE
+    for m in chain_pat.finditer(src):
+        matches.extend(_ISSUE_REF_ITEM_RE.findall(m.group(0)))
+    return _filter_same_repo_issue_matches(matches, repo)
+
+
 def fetch_independent_issues(
     repo: str,
     commit_body: str,
@@ -224,9 +284,7 @@ def fetch_independent_issues(
     if not _GH_REPO_SLUG_RE.match(repo or ""):
         return []
     tok, text = (token if token is not None else load_github_token()), f"{subject}\n{commit_body or ''}"
-    direct_ids = _DIRECT_ISSUE_RE.findall(text)
-    for m in _ISSUE_CHAIN_RE.finditer(text):
-        direct_ids.extend(_ISSUE_NUM_RE.findall(m.group(0)))
+    direct_ids = extract_linked_issue_ids(text, repo, include_refs=True)
     pr_nums = list(dict.fromkeys(a or b for a, b in _PR_REF_RE.findall(text)))
 
     reports_by_num: dict[int, dict] = {}
@@ -259,13 +317,11 @@ def fetch_independent_issues(
                 )
                 continue
             pr_body = pr_obj.get("body") or ""
-            linked = _PR_LINK_RE.findall(pr_body)
-            for m in _ISSUE_CHAIN_RE.finditer(pr_body):
-                linked.extend(_ISSUE_NUM_RE.findall(m.group(0)))
+            linked = extract_linked_issue_ids(pr_body, repo, include_refs=False)
             if (sec_m := _PR_SECTION_RE.search(pr_body)):
                 for ln in sec_m.group(1).splitlines():
                     if _PR_BULLET_RE.match(ln.strip()):
-                        linked.extend(_ISSUE_NUM_RE.findall(ln.strip()))
+                        linked.extend(_filter_same_repo_issue_matches(_ISSUE_REF_ITEM_RE.findall(ln.strip()), repo))
             for lid in dict.fromkeys(linked):
                 if lid not in candidate_issue_ids:
                     candidate_issue_ids.append(lid)

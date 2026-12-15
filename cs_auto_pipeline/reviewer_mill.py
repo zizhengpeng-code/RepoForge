@@ -376,14 +376,15 @@ def export_rollouts_to_proof_artifacts(task_dir: Path, audited_rollouts: list[di
     traps: list[str] = []
     alts: list[str] = []
     for r in audited_rollouts or []:
-        if not (ptxt := str(r.get("patch") or "").strip()):
+        raw_patch = str(r.get("patch") or "")
+        if not raw_patch.strip():
             continue
         rid, q = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(r.get("rollout_id") or "rollout")), str(r.get("quadrant") or "")
         tgt = ("alternatives", alts) if q in ("TP_CORRECT", "FP_BRITTLE_REJECTION") else (("traps", traps) if q in ("FN_ESCAPED_DEFECT", "TN_CAUGHT") else None)
         if tgt:
             d = task_dir / tgt[0]
             d.mkdir(parents=True, exist_ok=True)
-            (d / f"{rid}.patch").write_text(ptxt + "\n", encoding="utf-8")
+            (d / f"{rid}.patch").write_text(raw_patch.rstrip("\r\n") + "\n", encoding="utf-8")
             tgt[1].append(f"{rid}.patch")
     return {"traps": sorted(traps), "alternatives": sorted(alts)}
 

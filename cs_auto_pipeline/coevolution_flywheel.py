@@ -812,7 +812,9 @@ def export_hard_negative_pairs(
     )
     clean_v = [r for r in valid_rs if str(r.get("trajectory_quality") or "high") != "degenerate"]
     best = clean_v[0] if clean_v else (valid_rs[0] if valid_rs else None)
-    chosen_patch, chosen_rid = str((best["patch"] if best else golden_patch) or "").strip(), (str(best.get("rollout_id") or "") if best else "")
+    raw_chosen = str((best["patch"] if best else golden_patch) or "")
+    chosen_patch = (raw_chosen.rstrip("\r\n") + "\n") if raw_chosen.strip() else ""
+    chosen_rid = str(best.get("rollout_id") or "") if best else ""
     chosen_src = f"rollout:{chosen_rid}" if best else "golden_patch"
     chosen_rew = safe_float(
         best.get("shaped_reward"),
@@ -845,8 +847,9 @@ def export_hard_negative_pairs(
         }
 
     for r in audited_rollouts:
-        quad, ptxt, rid, s_rew = r.get("quadrant"), str(r.get("patch") or "").strip(), str(r["rollout_id"]), r.get("shaped_reward")
-        if not (ptxt and chosen_patch) or ptxt == chosen_patch or (chosen_rid and rid == chosen_rid) or f"rollout:{rid}" == chosen_src:
+        raw_ptxt = str(r.get("patch") or "")
+        quad, ptxt, rid, s_rew = r.get("quadrant"), ((raw_ptxt.rstrip("\r\n") + "\n") if raw_ptxt.strip() else ""), str(r["rollout_id"]), r.get("shaped_reward")
+        if not (ptxt and chosen_patch) or ptxt.strip() == chosen_patch.strip() or (chosen_rid and rid == chosen_rid) or f"rollout:{rid}" == chosen_src:
             continue
         if quad in ("TP_CORRECT", "FP_BRITTLE_REJECTION"):
             if str(r.get("trajectory_quality") or "high") == "degenerate" and (s_rew is None or safe_float(s_rew, 0.68) < chosen_rew):
@@ -1093,6 +1096,8 @@ def run_coevolution_round(
                 )
                 _append_jsonl(bank_root / "experience_bank.jsonl", c_rules, dedup_key="rule_id")
                 _append_jsonl(bank_root / "hard_negatives.jsonl", c_hns, dedup_key="pair_id")
+            from reviewer_mill import export_rollouts_to_proof_artifacts
+            export_rollouts_to_proof_artifacts(task_dir, audited)
             return _mk_report(
                 audited,
                 round_metrics,

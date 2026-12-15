@@ -15,7 +15,14 @@ from pathlib import Path
 import config
 from config import DEFAULT_CANDIDATE_REPOS, HISTORICAL_EXCLUDED_NAMES, SWEBENCH_12, safe_slug, utc_now, write_json
 from env_deps import extract_declared_dep_names
-from rules_registry import DOCKER_SECURITY_FLAGS, PYTEST_SAFE_FLAGS, STAGE0_DEFAULT_MIN_PY, get_stage0_min_py, is_test_path
+from rules_registry import (
+    DOCKER_SECURITY_FLAGS,
+    NON_CODE_DIR_NAMES,
+    PYTEST_SAFE_FLAGS,
+    STAGE0_DEFAULT_MIN_PY,
+    get_stage0_min_py,
+    is_test_path,
+)
 
 PERMISSIVE_PATTERNS = [
     ("MIT", re.compile(r"\bMIT License\b|Permission is hereby granted, free of charge", re.I)),
@@ -232,10 +239,18 @@ def _resolve_skip_license_audit(skip_license_audit: bool | None) -> bool:
 
 def _previous_run_repos(repos_root: Path) -> set[str]:
     prev: set[str] = set()
-    for f in repos_root.parent.parent.glob("*/stage0_report.json"):
-        if f.parent == repos_root.parent:
+    runs_parent = repos_root.parent.parent
+    try:
+        children = list(runs_parent.iterdir()) if runs_parent.is_dir() else []
+    except OSError:
+        return prev
+    for child in children:
+        if child == repos_root.parent:
             continue
+        f = child / "stage0_report.json"
         try:
+            if not f.is_file():
+                continue
             rep_data = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError, ValueError):
             continue
@@ -248,6 +263,18 @@ def _previous_run_repos(repos_root: Path) -> set[str]:
                 )):
                     prev.add(str(r["repo"]).lower())
     return prev
+
+
+def _is_core_probe_test(rel: Path) -> bool:
+    """Return True for non-example, non-integration test modules suitable for Stage 0 smoke probes."""
+    dir_parts = {seg.lower() for seg in rel.parts[:-1]}
+    if ".git" in dir_parts or (dir_parts & NON_CODE_DIR_NAMES):
+        return False
+    return (
+        (rel.name.startswith("test_") or rel.name.endswith("_test.py"))
+        and is_test_path(rel)
+        and not re.search("integration|network|security|vuln|exploit", rel.as_posix(), re.I)
+    )
 
 
 def screen_repo(
@@ -353,9 +380,11 @@ def screen_repo(
         return _done(ext_reason)
 
     tests = sorted(
-        (p.relative_to(dest).as_posix() for p in dest.rglob("*.py")
-         if (p.name.startswith("test_") or p.name.endswith("_test.py")) and is_test_path(p.relative_to(dest))
-         and not re.search("integration|network|security|vuln|exploit", p.relative_to(dest).as_posix(), re.I)),
+        (
+            rel.as_posix()
+            for p in dest.rglob("*.py")
+            if _is_core_probe_test(rel := p.relative_to(dest))
+        ),
         key=lambda p: (not bool(re.search("unit|model|core|array|parser|format", p)), p),
     )[:3]
     if not tests:

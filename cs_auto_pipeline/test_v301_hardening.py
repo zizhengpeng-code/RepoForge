@@ -15,11 +15,15 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import _ut_helpers
 import coevolution_flywheel
 import config
+import env_deps
 import experience_plugins
+import llm_client
 import run_pipeline
 import stage0_repo_gate
+import stage1_mine_candidates as s1
 import stage2_package_and_calibrate as s2
 import stage3_screen_models
 import strict_contract
@@ -313,6 +317,264 @@ class V301HardeningTests(unittest.TestCase):
         self.assertNotIn("openmausbot", pat)
         self.assertIsNotNone(verify_repo._SECRET_OR_PATH_RE.search("/Users/alice/secret"))
         self.assertIsNotNone(verify_repo._SECRET_OR_PATH_RE.search("sk-1234567890abcdefghij1234"))
+
+    def test_stage0_core_probe_skips_examples_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "sample_web"
+            _init_private_git_repo(repo, with_license=True)
+            ex_tests = repo / "examples" / "tutorial" / "tests"
+            ex_tests.mkdir(parents=True)
+            (ex_tests / "test_alpha.py").write_text("def test_ex():\n    assert True\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "add example tests"],
+                check=True,
+            )
+            rec = stage0_repo_gate.screen_repo(
+                str(repo),
+                root / "run" / "repos",
+                min_py=2,
+                dedup_previous_runs=False,
+                require_base_smoke=False,
+            )
+            self.assertEqual(rec["status"], "PASS", rec)
+            probe_files = rec["core_probe"]["files"]
+            self.assertEqual(probe_files, ["tests/test_core.py"])
+
+    def test_extract_linked_issue_ids_handles_owner_prefix_and_blocks_cross_repo(self):
+        body = (
+            "Fix flag reconciliation (#2956)\n\n"
+            "Closes pallets#2952\n"
+            "Fixes pallets/click#2788, click#2746\n"
+            "Fixes pallets/werkzeug#999\n"
+            "Closes https://github.com/pallets/click/issues/2800\n"
+            "Closes https://github.com/other/repo/issues/12\n"
+        )
+        ids = strict_contract.extract_linked_issue_ids(body, "pallets/click", include_refs=False)
+        self.assertEqual(ids, ["2952", "2788", "2746", "2800"])
+
+    def test_docker_build_proxy_args_adapts_loopback_by_platform(self):
+        env_loop = {"HTTP_PROXY": "http://127.0.0.1:20444", "HTTPS_PROXY": "http://localhost:20444"}
+        with mock.patch.dict(os.environ, env_loop, clear=True):
+            mac_args = env_deps.docker_build_proxy_args(platform="darwin")
+            self.assertNotIn("--network=host", mac_args)
+            self.assertIn("HTTP_PROXY=http://host.docker.internal:20444", mac_args)
+            self.assertIn("HTTPS_PROXY=http://host.docker.internal:20444", mac_args)
+
+            linux_args = env_deps.docker_build_proxy_args(platform="linux")
+            self.assertIn("--network=host", linux_args)
+            self.assertIn("HTTP_PROXY=http://127.0.0.1:20444", linux_args)
+
+        with mock.patch.dict(
+            os.environ,
+            {**env_loop, "REPOFORGE_DOCKER_BUILD_PROXY_HOST": "192.168.1.5"},
+            clear=True,
+        ):
+            custom_args = env_deps.docker_build_proxy_args(platform="linux")
+            self.assertNotIn("--network=host", custom_args)
+            self.assertIn("HTTPS_PROXY=http://192.168.1.5:20444", custom_args)
+
+    def test_stage1_records_build_elapsed_sec_in_docker_builds(self):
+        with tempfile.TemporaryDirectory() as td:
+            run_dir = Path(td) / "runs" / "r1"
+            repo_dir = run_dir / "repos" / "acme__demo"
+            _init_private_git_repo(repo_dir, with_license=True)
+            stage0_rep = {
+                "stage": "stage0_repo_gate",
+                "repos": [{"repo": "acme/demo", "status": "PASS", "local_path": str(repo_dir)}],
+            }
+            (run_dir / "stage0_report.json").write_text(json.dumps(stage0_rep), encoding="utf-8")
+            fake_cand = {
+                "candidate_id": "acme__demo__1111111111",
+                "repo": "acme/demo",
+                "local_repo": str(repo_dir),
+                "commit_sha": "1111111111111111111111111111111111111111",
+                "subject": "fix demo",
+                "src_files": ["pkg/core.py"],
+                "golden_patch": "",
+            }
+            fake_static = {
+                "repo": "acme/demo",
+                "funnel": {"commits_scanned": 1, "static_passed": 1},
+                "selected_for_exec": [fake_cand],
+                "all_static_passed_count": 1,
+            }
+            with (
+                mock.patch.object(s1, "mine_repo_commits_static", return_value=fake_static),
+                mock.patch.object(s1, "precheck_candidate_before_docker", return_value=(True, {"passed": True})),
+                mock.patch.object(s1, "build_repo_docker_image", return_value=(None, "simulated_fail")),
+            ):
+                summary = s1.run_stage1(
+                    run_dir,
+                    max_commits=5,
+                    top_per_repo=1,
+                    max_repos_exec=1,
+                    profile=experience_plugins.load_profile("general_tiered"),
+                )
+            build_rec = summary["docker_builds"]["acme/demo"]
+            self.assertIn("build_elapsed_sec", build_rec)
+            self.assertIsInstance(build_rec["build_elapsed_sec"], float)
+            self.assertGreaterEqual(build_rec["build_elapsed_sec"], 0.0)
+
+    def test_llm_client_reasoning_effort_sse_deadline_and_flash_mode(self):
+        captured: dict[str, object] = {}
+
+        class _FakeResp:
+            headers = {"Content-Type": "application/json"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self):
+                return json.dumps({"output_text": "OK", "usage": {"input_tokens": 5, "output_tokens": 1}}).encode()
+
+        class _FakeOpener:
+            def open(self, req, timeout=0):
+                captured["payload"] = json.loads(req.data.decode("utf-8"))
+                return _FakeResp()
+
+        with mock.patch("urllib.request.build_opener", return_value=_FakeOpener()):
+            txt, _, _ = llm_client.call_llm_unified(
+                "sys",
+                "usr",
+                base_url="http://example.invalid/v1",
+                api_key="test-key",
+                model="gpt-demo",
+                api_mode="responses",
+                reasoning_effort="medium",
+                retries=1,
+            )
+        self.assertEqual(txt, "OK")
+        self.assertEqual(captured["payload"]["reasoning"], {"effort": "medium"})
+
+        with self.assertRaises(TimeoutError):
+            llm_client._parse_sse_lines([b"data: {}\n"], api_mode="responses", deadline=0.0)
+
+        with mock.patch.object(llm_client, "FLASH_API_MODE", "responses"):
+            ep = llm_client.resolve_role_endpoint("verifier_reg", api_key="test-key")
+            self.assertEqual(ep["api_mode"], "responses")
+
+        # Strong roles must keep LLM_API_MODE even when MODEL_FLASH == MODEL_ASTRA
+        with (
+            mock.patch.object(llm_client, "MODEL_ASTRA", "same-model"),
+            mock.patch.object(llm_client, "MODEL_FLASH", "same-model"),
+            mock.patch.object(llm_client, "LLM_API_MODE", "responses"),
+            mock.patch.object(llm_client, "FLASH_API_MODE", "chat"),
+        ):
+            ep_strong = llm_client.resolve_role_endpoint("verifier_func", api_key="test-key")
+            self.assertEqual(ep_strong["api_mode"], "responses")
+            ep_reg = llm_client.resolve_role_endpoint("verifier_reg", api_key="test-key")
+            self.assertEqual(ep_reg["api_mode"], "chat")
+
+    def test_comput_context_enforces_total_character_budget(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "bigrepo"
+            (repo / "pkg").mkdir(parents=True)
+            for i in range(10):
+                body = f"def fn_{i}(x):\n    return x + {i}\n" + ("# filler line\n" * 400)
+                (repo / "pkg" / f"m{i}.py").write_text(body, encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=t@e.invalid", "commit", "-qm", "init"],
+                check=True,
+            )
+            sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            _, blobs = _ut_helpers.context(
+                {
+                    "instruction": "Fix fn_0 and fn_1 handling.",
+                    "public_context_paths": [f"pkg/m{i}.py" for i in range(10)],
+                },
+                repo,
+                sha,
+                max_chars=12000,
+            )
+            total_len = sum(len(v) for v in blobs.values())
+            self.assertLessEqual(total_len, 12000)
+            self.assertIn("pkg/m0.py", blobs)
+
+    def test_coevolution_early_convergence_exports_proof_artifacts(self):
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td) / "CS-CONV-01"
+            (tdir / "tests").mkdir(parents=True)
+            (tdir / "solution").mkdir(parents=True)
+            (tdir / "comput_run").mkdir(parents=True)
+            (tdir / "workspace" / "repo").mkdir(parents=True)
+            (tdir / "instruction.md").write_text("# Bug\nFix empty list.\n", encoding="utf-8")
+            (tdir / "tests" / "test_suite.py").write_text("def test_single_001():\n    assert True\n", encoding="utf-8")
+            (tdir / "solution" / "golden.patch").write_text("diff --git a/a.py b/a.py\n+x = 1\n", encoding="utf-8")
+            (tdir / "comput_run" / "matrix.json").write_text(json.dumps({"rows": {"func": {}, "reg": {}}, "columns": {"func": [], "reg": []}}), encoding="utf-8")
+            (tdir / "comput_run" / "audit.json").write_text("{}", encoding="utf-8")
+            (tdir / "version_manifest.json").write_text(
+                json.dumps({
+                    "task_id": "CS-CONV-01",
+                    "source_repository": "https://github.com/acme/demo",
+                    "commit_sha": "abc1234",
+                    "baseline_commit": "def5678",
+                    "runner_image": "repoforge-base:v1",
+                    "pythonpath_rel": ["."],
+                    "bucket": "code_sense_hard",
+                }),
+                encoding="utf-8",
+            )
+            for rid, score, rate, failed, ptxt in (
+                ("alt_run1", 1, 1.0, [], "diff --git a/a.py b/a.py\n+x = 2\n"),
+                ("bad_run1", 0, 0.0, ["test_single_001"], "diff --git a/a.py b/a.py\n+x = 0\n"),
+            ):
+                mdir = tdir / "model_trials" / rid
+                mdir.mkdir(parents=True)
+                (mdir / "result.json").write_text(
+                    json.dumps({
+                        "model_id": "m",
+                        "whole_task_score": score,
+                        "ut_pass_rate": rate,
+                        "failed_tests": failed,
+                    }),
+                    encoding="utf-8",
+                )
+                (mdir / "answer.patch").write_text(ptxt, encoding="utf-8")
+            fake_oracle = {
+                "golden": {"passed": True, "failed_tests": []},
+                "alt_run1": {"passed": True, "failed_tests": []},
+                "bad_run1": {"passed": False, "failed_tests": ["test_oracle"]},
+            }
+            rep = coevolution_flywheel.run_coevolution_round(
+                tdir,
+                round_idx=1,
+                split="train_build",
+                oracle_results=fake_oracle,
+                regrade_in_docker=False,
+                bank_dir=Path(td) / "bank",
+            )
+            self.assertTrue(rep["converged"])
+            self.assertTrue((tdir / "alternatives" / "alt_run1.patch").is_file())
+            self.assertTrue((tdir / "traps" / "bad_run1.patch").is_file())
+
+    def test_export_rollouts_preserves_trailing_blank_context_line_space(self):
+        from reviewer_mill import export_rollouts_to_proof_artifacts
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            patch_with_trailing_space = (
+                "diff --git a/demo.py b/demo.py\n"
+                "--- a/demo.py\n"
+                "+++ b/demo.py\n"
+                "@@ -1,3 +1,3 @@\n"
+                "-x = 1\n"
+                "+x = 2\n"
+                " \n"
+            )
+            export_rollouts_to_proof_artifacts(
+                tdir,
+                [{"rollout_id": "alt_ctx", "quadrant": "TP_CORRECT", "patch": patch_with_trailing_space}],
+            )
+            written = (tdir / "alternatives" / "alt_ctx.patch").read_text(encoding="utf-8")
+            self.assertEqual(written, patch_with_trailing_space)
+            self.assertTrue(written.endswith(" \n"))
 
 
 if __name__ == "__main__":

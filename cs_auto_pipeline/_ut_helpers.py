@@ -53,10 +53,11 @@ def _excerpt_large(src: str, public_text: str, max_chars: int) -> str:
     except SyntaxError:
         return src[:max_chars]
     spans: list[tuple[int, int, int, str]] = []
+    head_limit = min(3000, max(600, max_chars // 4))
     head_end, acc = 0, 0
     for i, ln in enumerate(lines, 1):
         acc += len(ln)
-        if acc >= 3000:
+        if acc >= head_limit:
             head_end = i
             break
     head = "".join(lines[: head_end or len(lines)])
@@ -100,7 +101,13 @@ def _excerpt_large(src: str, public_text: str, max_chars: int) -> str:
     return head + "\n# ... [ast-excerpted baseline sections relevant to public spec] ...\n" + "\n".join(t for _, t in chosen)
 
 
-def context(task: dict[str, Any], repo: Path, base: str, max_chars: int = 65000) -> tuple[dict[str, str], dict[str, str]]:
+def context(
+    task: dict[str, Any],
+    repo: Path,
+    base: str,
+    max_chars: int = 65000,
+    max_total_chars: int | None = None,
+) -> tuple[dict[str, str], dict[str, str]]:
     ssot = ("instruction_file" in task) or ("instruction" in task)
     if ssot:
         legacy_keys = [k for k in ("problem_statement", "requirements", "interface") if task.get(k)]
@@ -119,7 +126,7 @@ def context(task: dict[str, Any], repo: Path, base: str, max_chars: int = 65000)
     paths = task.get("public_context_paths") if explicit else re.findall(r"(?<![\w./-])[\w./-]+\.py\b", pub_text)
     if not isinstance(paths, list):
         raise ValueError("paths must be a list")
-    blobs: dict[str, str] = {}
+    raw_files: list[tuple[str, str]] = []
     for name in dict.fromkeys(paths):
         p = PurePosixPath(name)
         bad = (not re.fullmatch(r"[\w./-]+\.py", name) or p.is_absolute() or ".." in p.parts
@@ -134,9 +141,25 @@ def context(task: dict[str, Any], repo: Path, base: str, max_chars: int = 65000)
             if explicit:
                 raise ValueError("missing public context: " + name)
         else:
-            blobs[name] = _excerpt_large(r.stdout.decode("utf-8", errors="replace"), pub_text, max_chars)
-    if not blobs:
+            raw_files.append((name, r.stdout.decode("utf-8", errors="replace")))
+    if not raw_files:
         raise ValueError("provide public_context_paths naming baseline source files")
+
+    total_budget = max(4000, int(max_total_chars if max_total_chars is not None else max_chars))
+    per_file_cap = min(max_chars, max(3000, total_budget // max(1, min(len(raw_files), 6))))
+    blobs: dict[str, str] = {}
+    remaining = total_budget
+    for idx, (name, src) in enumerate(raw_files):
+        if remaining < 800 and blobs:
+            break
+        files_left = len(raw_files) - idx
+        fair_share = max(1200, remaining // max(1, min(files_left, 4)))
+        cap = min(per_file_cap, remaining, max(fair_share, min(len(src), per_file_cap)))
+        excerpt = _excerpt_large(src, pub_text, cap)
+        if len(excerpt) > remaining:
+            excerpt = excerpt[:remaining]
+        blobs[name] = excerpt
+        remaining -= len(excerpt)
     return public, blobs
 
 
@@ -196,8 +219,8 @@ def call_llm(
     extra_headers: dict[str, str] | None = None,
     temperature: float = 0.2,
     max_tokens: int = 8192,
-    timeout: int = 180,
-    retries: int = 4,
+    timeout: int = 240,
+    retries: int = 2,
     **_extra: Any,
 ) -> str:
     txt, _, _ = call_llm_unified(
