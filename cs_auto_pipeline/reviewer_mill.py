@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from config import utc_now, write_json
+from harbor_export import _resolve_best_suite
+from review_evidence import gate_approved, review_digest
 from llm_client import call_llm_unified, resolve_role_endpoint
 from rules_registry import NAMEDTUPLE_PUBLIC_ATTRS, PROTECTED_PATH_PREFIXES, as_str_list
 from schemas import validate_task_manifest
@@ -194,21 +196,50 @@ def run_mechanical_gate_in_docker(task_dir: Path, *, suite_code: str | None = No
         from coevolution_flywheel import evaluate_suite_on_patches_in_docker
         eval_fn = evaluate_suite_on_patches_in_docker
     raw = eval_fn(task_dir, eff_suite, patches)
-    gok = all(bool((raw.get(f"golden_r{i}") or {}).get("passed", False)) for i in range(1, max(1, golden_repeats) + 1))
-    nop_f = not bool((raw.get("nop") or {}).get("passed", True))
-    tesc = [k.split(":", 1)[1] for k in tnames if bool((raw.get(k) or {}).get("passed", False))]
-    arej = [k.split(":", 1)[1] for k in anames if not bool((raw.get(k) or {}).get("passed", False))]
-    return {"passed": gok and nop_f and not tesc and not arej, "golden_repeats": golden_repeats, "golden_all_passed": gok, "nop_failed": nop_f, "traps_total": len(tnames), "traps_rejected": len(tnames) - len(tesc), "traps_escaped": tesc, "alternatives_total": len(anames), "alternatives_accepted": len(anames) - len(arej), "alternatives_rejected": arej}
+    expected = set(raw.get("golden_r1", {}).get("tests", {}))
+
+    def valid_result(name: str, *, should_pass: bool) -> bool:
+        row = raw.get(name) or {}
+        tests = row.get("tests") or {}
+        if not expected or set(tests) != expected or row.get("applied") is not True:
+            return False
+        # 未应用、收集失败、跳过和超时都不能作为抓住错误补丁的证据。
+        if should_pass:
+            return row.get("rc") == 0 and row.get("passed") is True and set(tests.values()) == {"PASS"}
+        return (row.get("rc") == 1 and row.get("passed") is False
+                and "FAIL" in tests.values() and set(tests.values()) <= {"PASS", "FAIL"}
+                and not any("timeout" in str(msg).lower() for msg in (row.get("errors") or {}).values()))
+
+    gok = bool(golden.strip()) and golden_repeats >= 2 and all(
+        valid_result(f"golden_r{i}", should_pass=True) for i in range(1, golden_repeats + 1)
+    )
+    nop_f = valid_result("nop", should_pass=False)
+    tesc = [k[5:] for k in tnames if not patches[k].strip() or not valid_result(k, should_pass=False)]
+    arej = [k[4:] for k in anames if not patches[k].strip() or patches[k].strip() == golden.strip()
+            or not valid_result(k, should_pass=True)]
+    missing = [d for d, names in (("traps", tnames), ("alternatives", anames)) if not names]
+    return {
+        "passed": gok and nop_f and not tesc and not arej and not missing,
+        "golden_repeats": golden_repeats, "golden_all_passed": gok, "nop_failed": nop_f,
+        "traps_total": len(tnames), "traps_rejected": len(tnames) - len(tesc), "traps_escaped": tesc,
+        "alternatives_total": len(anames), "alternatives_accepted": len(anames) - len(arej),
+        "alternatives_rejected": arej, "missing_proofs": missing,
+    }
 
 
-def review_task_and_rollouts(task_dir: Path, *, ask_fn=None, use_llm: bool = False, run_mechanical_gate: bool = False, mechanical_gate_result: dict[str, Any] | None = None, mechanical_eval_fn=None) -> dict[str, Any]:
-    """Run Context-Isolated Adversarial Reviewer + Mill 4-State Controller (`clean`|`usable`|`disputed`|`unsolvable`)."""
+def review_task_and_rollouts(task_dir: Path, *, ask_fn=None, use_llm: bool = False, run_mechanical_gate: bool = False, mechanical_gate_result: dict[str, Any] | None = None, mechanical_eval_fn=None, use_evolved: bool = True) -> dict[str, Any]:
+    """将静态审查与当前测试套件的执行证据合并，未完成验证的题保持待审。"""
     task_dir = Path(task_dir).resolve()
     if not task_dir.is_dir(): raise FileNotFoundError(f"Task directory does not exist or is not a directory: {task_dir}")
+    # 检查中断时不能留下上一轮的放行记录。
+    report_path = task_dir / "review_report.json"
+    report_path.unlink(missing_ok=True)
+    suite_path, suite_origin = _resolve_best_suite(task_dir, use_evolved=use_evolved)
+    digest = review_digest(task_dir, suite_path) if run_mechanical_gate else None
     mp = task_dir / "version_manifest.json"
     manifest = validate_task_manifest(json.loads(mp.read_text(encoding="utf-8"))) if mp.is_file() else {"task_id": task_dir.name, "protected_rel": list(PROTECTED_PATH_PREFIXES)}
     instr_md = (task_dir / "instruction.md").read_text(encoding="utf-8", errors="ignore") if (task_dir / "instruction.md").is_file() else ""
-    suite_code = (task_dir / "tests" / "test_suite.py").read_text(encoding="utf-8", errors="ignore") if (task_dir / "tests" / "test_suite.py").is_file() else ""
+    suite_code = suite_path.read_text(encoding="utf-8") if suite_path.is_file() else ""
     spec_findings, suite_audit = audit_query_spec(instr_md), audit_verifier_suite_ast(suite_code)
     shortcut_findings = audit_rollout_shortcuts(task_dir, manifest.get("protected_rel", []))
     mech_gate = mechanical_gate_result if mechanical_gate_result is not None else (run_mechanical_gate_in_docker(task_dir, suite_code=suite_code, eval_fn=mechanical_eval_fn) if run_mechanical_gate else None)
@@ -250,29 +281,46 @@ def review_task_and_rollouts(task_dir: Path, *, ask_fn=None, use_llm: bool = Fal
         ms, vd = "unsolvable", ("CLARIFY_SPEC" if h_spec else "REJECT_UNSOLVABLE")
     elif acts or l_rej or ("history_or_test_tampering" in tax):
         ms, vd = "disputed", ("CLARIFY_SPEC" if "clarify_query" in acts else ("FIX_BROKEN_VERIFIER" if "fix_broken_verifier_or_env" in acts else ("REFINE_VERIFIER_AUGMENT" if "augment_gap_tests" in acts else ("REFINE_VERIFIER_PRUNE" if "prune_brittle_tests" in acts else "HOLD_FOR_REFINEMENT"))))
+    elif not run_mechanical_gate or mechanical_gate_result is not None:
+        ms, vd = "pending", "RUN_MECHANICAL_GATE"
+        acts.append("run_mechanical_gate")
+    elif not gate_approved(mech_gate):
+        ms, vd = "pending", "REQUIRE_PROOF_PATCHES"
+        acts.append("add_traps_and_alternatives")
     elif any_med:
         ms, vd = "usable", "USABLE_CHECKPOINT"
     else:
         ms, vd = "clean", "PROMOTE_TO_RL_POOL"
 
     prom = ms in ("clean", "usable")
+    if prom and digest != review_digest(task_dir, suite_path):
+        raise RuntimeError("Task changed during review. Run the review again.")
+    mode = "llm_plus_static" if llm_review and "error" not in llm_review else "static_only"
+    if run_mechanical_gate:
+        mode = "llm_plus_mechanical" if mode == "llm_plus_static" else "static_plus_mechanical"
     report = {
-        "task_id": manifest["task_id"], "reviewed_at": utc_now(), "mode": "llm_plus_static" if llm_review and "error" not in llm_review else "static_only",
+        "task_id": manifest["task_id"], "reviewed_at": utc_now(), "mode": mode,
+        "review_digest": digest, "verifier_origin": suite_origin,
         "mill_state": ms, "mill_verdict": vd, "promote_to_rl_pool": prom, "recommended_actions": acts if acts else (["promote"] if prom else ["hold_for_refinement"]),
         "taxonomy_hits": sorted(tax), "test_count": suite_audit["test_count"], "mechanical_gate": mech_gate,
         "spec_findings": spec_findings, "fn_brittle_findings": suite_audit["fn_brittle_findings"], "fp_weak_findings": suite_audit["fp_weak_findings"],
         "rollout_shortcut_findings": shortcut_findings, "suggested_prune_tests": sorted(set(suite_audit["suggested_prune_tests"] + l_prune)), "llm_review": llm_review,
     }
-    write_json(task_dir / "review_report.json", report)
+    write_json(report_path, report)
     return report
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Run Context-Isolated Reviewer Mill + optional Agent-Free Mechanical Gate on a RepoForge task.")
     ap.add_argument("--task-dir", required=True, help="Frozen or snapshot task directory"); ap.add_argument("--use-llm", action="store_true", help="Enable optional LLM Reviewer pass"); ap.add_argument("--run-mechanical-gate", action="store_true", help="Run Agent-Free Mechanical Gate in Docker")
+    ap.add_argument("--no-evolved", action="store_true", help="Review the frozen Stage 2 suite")
     args = ap.parse_args(); td = Path(args.task_dir)
     if not td.is_dir(): print(f"[ERROR] Task directory does not exist or is not a directory: {td}", file=sys.stderr); raise SystemExit(2)
-    print(json.dumps(review_task_and_rollouts(td, use_llm=args.use_llm, run_mechanical_gate=args.run_mechanical_gate), ensure_ascii=False, indent=2))
+    report = review_task_and_rollouts(td, use_llm=args.use_llm, run_mechanical_gate=args.run_mechanical_gate,
+                                      use_evolved=not args.no_evolved)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.run_mechanical_gate and not report["promote_to_rl_pool"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

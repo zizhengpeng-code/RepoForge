@@ -2,6 +2,7 @@
 """Lean isolated-container dual-protocol LLM proxy, diff/JUnit utilities, and network relay."""
 from __future__ import annotations
 
+import secrets
 import datetime, difflib, gzip, http.server, json, os, re, socketserver, subprocess, sys, threading, time, urllib.error, urllib.request, uuid, xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -160,7 +161,8 @@ def _read_responses_upstream(resp) -> dict:
     raise RuntimeError("Empty /responses payload")
 
 def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str | None = None, bypass_proxy: bool | None = None):
-    all_secrets = list(keys.values())
+    token = secrets.token_urlsafe(32)
+    all_secrets = [*keys.values(), token]
     eff_mode = (api_mode or _env("REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE") or LLM_API_MODE or "chat").lower()
     eff_base = (base_url or _env("REPOFORGE_LLM_BASE_URL", "CS_LLM_BASE_URL", "OPENAI_BASE_URL", "SUB2API_BASE_URL") or SUB2API_BASE or LLM_BASE_URL).rstrip("/")
     eff_bypass = bypass_proxy if bypass_proxy is not None else (_env("REPOFORGE_LLM_BYPASS_PROXY", "CS_LLM_BYPASS_PROXY", default="0").lower() in ("1", "true", "yes"))
@@ -196,6 +198,10 @@ def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str |
                 time.sleep(min(2 * (i + 1), 6))
             return None, last_err or (502, "Unknown upstream failure")
         def do_POST(self):
+            # 仅转发持有本次运行临时凭证的请求，供应商密钥只保留在宿主机。
+            supplied = self.headers.get("x-api-key") or self.headers.get("Authorization", "").removeprefix("Bearer ")
+            if not secrets.compare_digest(supplied.encode("utf-8"), token.encode("ascii")):
+                return self._err(401, "authentication_error", "Invalid proxy credential")
             parts = [p for p in self.path.partition("?")[0].split("/") if p]
             if not parts or parts[0] not in keys: return self._err(404, "not_found_error", f"Unknown route {self.path}")
             short, sub = parts[0], "/" + "/".join(parts[1:])
@@ -215,7 +221,9 @@ def start_dual_proxy(keys: dict, *, api_mode: str | None = None, base_url: str |
             except Exception as exc: return self._err(502, "api_error", scrub_secrets(str(exc), all_secrets)[:400])
             if want_stream: self._send(200, "text/event-stream; charset=utf-8", render_anthropic_sse(anth), {"Cache-Control": "no-cache"})
             else: self._json(200, anth)
-    srv = QuietThreadingHTTPServer(("0.0.0.0", 0), DualProxyHandler)
+    host = _env("REPOFORGE_PROXY_BIND_HOST", default="127.0.0.1")
+    srv = QuietThreadingHTTPServer((host, 0), DualProxyHandler)
+    srv.session_token = token
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, srv.server_address[1]
 

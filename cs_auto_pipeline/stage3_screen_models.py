@@ -57,7 +57,7 @@ def _decode(val: bytes | str | None) -> str:
 
 
 def run_one_frozen_trial(
-    H, task_dir: Path, manifest: dict, *, short: str, model_id: str, proxy_port: int, all_secrets: list[str],
+    H, task_dir: Path, manifest: dict, *, short: str, model_id: str, proxy_port: int, proxy_token: str, all_secrets: list[str],
     net_name: str, relay_ip: str, max_turns: int, timeout_sec: int, run_index: int = 1,
     experience_bank: Path | None = None, experience_top_k: int = 5, driver_override: str | None = None,
     tag_driver_in_run_name: bool = False,
@@ -102,11 +102,12 @@ def run_one_frozen_trial(
         eff_instr = instr_text.rstrip() + "\n\n" + exp_block + "\n"
 
     agent_cmd = build_stage3_agent_command(eff_driver, model_id=model_id, max_turns=max_turns, instr_text=eff_instr, python_bin=CONTAINER_PYTHON_BIN, protected_rel=protected, experience_file=exp_cpath)
-    cmd = ["docker", "run", "--rm", "--platform", DOCKER_PLATFORM, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", *net_args, "-v", f"{iso_repo}:/workspace/repo:rw", *extra_mounts, "-w", "/workspace/repo", "-e", f"PYTHONPATH={pp_env}", "-e", f"ANTHROPIC_BASE_URL=http://host.docker.internal:{proxy_port}/{short}", "-e", "ANTHROPIC_API_KEY=local-proxy-only", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "DISABLE_TELEMETRY=1", manifest["runner_image"], *agent_cmd]
+    cmd = ["docker", "run", "--rm", "--platform", DOCKER_PLATFORM, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", *net_args, "-v", f"{iso_repo}:/workspace/repo:rw", *extra_mounts, "-w", "/workspace/repo", "-e", f"PYTHONPATH={pp_env}", "-e", f"ANTHROPIC_BASE_URL=http://host.docker.internal:{proxy_port}/{short}", "-e", "ANTHROPIC_API_KEY", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "-e", "DISABLE_TELEMETRY=1", manifest["runner_image"], *agent_cmd]
     started_at, t0 = H.utc_now(), time.time()
     print(f"[STAGE3 START] {task_id}/{run_name} ({model_id}, driver={eff_driver}, max_turns={max_turns})", flush=True)
     try:
-        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_sec)
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_sec,
+                              env={**os.environ, "ANTHROPIC_API_KEY": proxy_token})
         rc, timed_out = proc.returncode, False
         stdout_txt, stderr_txt = H.scrub_secrets(proc.stdout or "", all_secrets), H.scrub_secrets(proc.stderr or "", all_secrets)
     except subprocess.TimeoutExpired as exc:
@@ -178,6 +179,7 @@ def run_stage3(
     all_secrets = [v for v in keys.values() if v]
     srv, port = H.start_dual_proxy(keys, api_mode=LLM_API_MODE, base_url=LLM_BASE_URL, bypass_proxy=LLM_BYPASS_PROXY)
 
+    all_secrets.append(srv.session_token)
     stage2_by_id = {t["task_id"]: t for t in all_archived}
     manifests = {t["task_id"]: (Path(t["task_dir"]), validate_task_manifest(json.loads(Path(t["manifest_path"]).read_text(encoding="utf-8")))) for t in frozen_tasks}
     decisions, promoted_ids, extra_trials = {}, [], []
@@ -186,7 +188,7 @@ def run_stage3(
 
     def _run_batch(tids: list[str], *, short: str, model_id: str, workers: int, drv: str, iso_net, run_idx: int = 1, tag_drv: bool = False) -> dict[str, dict[str, Any]]:
         with cf.ThreadPoolExecutor(max_workers=max(1, min(workers, len(tids)))) as ex:
-            futs = {tid: ex.submit(run_one_frozen_trial, H, manifests[tid][0], manifests[tid][1], short=short, model_id=model_id, proxy_port=port, all_secrets=all_secrets, net_name=iso_net.net_name, relay_ip=iso_net.relay_ip, max_turns=max_turns, timeout_sec=timeout_sec, run_index=run_idx, experience_bank=experience_bank, experience_top_k=experience_top_k, driver_override=drv, tag_driver_in_run_name=tag_drv) for tid in tids}
+            futs = {tid: ex.submit(run_one_frozen_trial, H, manifests[tid][0], manifests[tid][1], short=short, model_id=model_id, proxy_port=port, proxy_token=srv.session_token, all_secrets=all_secrets, net_name=iso_net.net_name, relay_ip=iso_net.relay_ip, max_turns=max_turns, timeout_sec=timeout_sec, run_index=run_idx, experience_bank=experience_bank, experience_top_k=experience_top_k, driver_override=drv, tag_driver_in_run_name=tag_drv) for tid in tids}
             return {tid: fut.result() for tid, fut in futs.items()}
 
     try:
@@ -227,6 +229,7 @@ def run_stage3(
                     extra_trials.append(tr); decisions[tid].setdefault("extra_harness_trials", []).append(tr)
     finally:
         srv.shutdown()
+        srv.server_close()
 
     dec_list, bucket_entries = list(decisions.values()), []
     for dec in dec_list:

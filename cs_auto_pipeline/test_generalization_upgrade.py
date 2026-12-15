@@ -62,11 +62,13 @@ from task_bucketing import classify_stage2_bucket, classify_stage3_bucket, write
 
 class GeneralizationUpgradeTests(unittest.TestCase):
     def test_p0_portable_paths_and_zero_machine_hardcodes(self):
-        # Bundled relative resolution works out of the box without /Users/mac
-        self.assertTrue(config.resolve_comp_ut_src().is_dir())
-        self.assertTrue(config.resolve_harness_path().is_file())
-        self.assertNotIn("/Users/mac", str(config.resolve_comp_ut_src()))
-        self.assertNotIn("/Users/mac", str(config.resolve_harness_path()))
+        # 用实际安装位置校验相对路径，开发者主目录的名称不应影响测试。
+        with mock.patch.dict(os.environ, {"CS_COMP_UT_SRC": "", "CS_HARNESS_PATH": ""}), \
+                mock.patch.object(config, "RUNTIME_CONFIG", {}):
+            here = Path(__file__).resolve().parent
+            self.assertEqual(config.resolve_comp_ut_src(), here)
+            self.assertEqual(config.resolve_harness_path(), here / "proxy_harness.py")
+            self.assertTrue(config.resolve_harness_path().is_file())
 
         # Env override works cleanly
         with tempfile.TemporaryDirectory() as td:
@@ -912,7 +914,7 @@ class GeneralizationUpgradeTests(unittest.TestCase):
         up_port = up_srv.server_address[1]
         threading.Thread(target=up_srv.serve_forever, daemon=True).start()
         try:
-            with mock.patch.dict(os.environ, {"CS_MODEL_CHEAP": "cheap-v9"}):
+            with mock.patch.dict(os.environ, {"CS_MODEL_CHEAP": "cheap-v9", "REPOFORGE_PROXY_BIND_HOST": ""}):
                 proxy_srv, proxy_port = H.start_dual_proxy(
                     {"qwen_sub": "sk-dummy-secret"},
                     api_mode="chat",
@@ -927,6 +929,12 @@ class GeneralizationUpgradeTests(unittest.TestCase):
                         method="POST",
                     )
                     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                    self.assertEqual(proxy_srv.server_address[0], "127.0.0.1")
+                    with self.assertRaises(urllib.error.HTTPError) as rejected:
+                        opener.open(req, timeout=10)
+                    self.assertEqual(rejected.exception.code, 401)
+                    self.assertFalse(captured)
+                    req.add_header("x-api-key", proxy_srv.session_token)
                     with opener.open(req, timeout=10) as resp:
                         out = json.loads(resp.read().decode("utf-8"))
                     self.assertEqual(captured["path"], "/v1/chat/completions")

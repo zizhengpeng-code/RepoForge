@@ -145,7 +145,7 @@ def write_markdown_report(run_dir: Path, wall_sec: float) -> Path:
     if rm := _read_json_if(run_dir / "reviewer_mill_report.json"):
         lines += [
             "", "## 8. Reviewer Mill 独立对抗审计汇总 (`reviewer_mill_report.json`)", "",
-            f"- **审查任务数**：`{rm.get('tasks_reviewed', 0)}` | **准入 RL 池**：`{rm.get('promoted_count', 0)}` | **争议/不可解**：`{rm.get('disputed_count', 0)}` / `{rm.get('unsolvable_count', 0)}`", "",
+            f"- **审查任务数**：`{rm.get('tasks_reviewed', 0)}` | **准入 RL 池**：`{rm.get('promoted_count', 0)}` | **待验证**：`{rm.get('pending_count', 0)}` | **争议/不可解**：`{rm.get('disputed_count', 0)}` / `{rm.get('unsolvable_count', 0)}`", "",
         ]
 
     out_md = run_dir / "PIPELINE_REPORT.md"
@@ -205,7 +205,7 @@ def run_reviewer_mill_stage(run_dir: Path, profile, *, use_llm: bool = False, ru
         "generated_at": utc_now(),
         "tasks_reviewed": len(reviews),
         "promoted_count": sum(1 for r in reviews if r["promote_to_rl_pool"]),
-        **{f"{st}_count": sum(1 for r in reviews if r["mill_state"] == st) for st in ("clean", "usable", "disputed", "unsolvable", "error")},
+        **{f"{st}_count": sum(1 for r in reviews if r["mill_state"] == st) for st in ("clean", "usable", "pending", "disputed", "unsolvable", "error")},
         "tasks": reviews,
     }
     write_json(run_dir / "reviewer_mill_report.json", summary)
@@ -366,7 +366,7 @@ def main() -> None:
             print(f"[STAGE4-COEVO] Evolving {t['task_id']} (max_rounds={a.coevolution_rounds}, split={a.split})...", flush=True)
             coevo_tasks.append(run_coevolution_loop(tdir, max_rounds=a.coevolution_rounds, split=a.split, profile=prof, auto_augment=a.coevolution_auto_augment, regrade_in_docker=True, apply_to_task=a.coevolution_apply_to_task, bank_dir=bank_dir))
         write_json(run_dir / "stage4_coevolution_report.json", {"stage": "stage4_coevolution_flywheel", "generated_at": utc_now(), "split": a.split, "max_rounds": a.coevolution_rounds, "bank_dir": str(bank_dir), "tasks_processed": len(coevo_tasks), "tasks": [{k: v for k, v in x.items() if k != "rounds"} for x in coevo_tasks]})
-    run_reviewer_mill_stage(run_dir, prof)
+    run_reviewer_mill_stage(run_dir, prof, run_mechanical_gate=True)
     wall = round(time.time() - t0, 2)
     md = write_markdown_report(run_dir, wall)
     print(f"\n[COMPLETE] Pipeline finished in {wall}s -> {md}", flush=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Recipe 5: Local Workspace Snapshot Replay -> Reviewer Mill -> Official Harbor Task Export.
+"""Recipe 5: Local Workspace Snapshot Replay -> Reviewer Mill -> Offline Harbor Preview.
 
 Runs completely offline in <1 second with zero Docker or API key required:
     python examples/05_harbor_snapshot_and_reviewer.py
@@ -60,14 +60,14 @@ def main() -> None:
             query_text="Computing the average of an empty sequence currently crashes; return 0.0 while keeping non-empty averages unchanged.",
         )
 
-        # 2. Run Oracle-Free Adversarial Reviewer Mill (4-state controller)
+        # 2. 执行静态预审，保持待验证状态
         review = review_task_and_rollouts(Path(snap["task_dir"]))
 
-        # 3. Export to official Harbor Task format with randomized container path
+        # 3. 生成随机容器路径的离线预览
         harbor = export_task_to_harbor(
             Path(snap["task_dir"]),
             tmp / "harbor_out",
-            randomize_workspace_dir=True,
+            randomize_workspace_dir=True, preview=True,
         )
         print(json.dumps({
             "snapshot": {"task_id": snap["task_id"], "issue_source": snap["issue_source"], "suite_source": snap["suite_source"]},

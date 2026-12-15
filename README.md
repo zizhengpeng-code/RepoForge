@@ -33,8 +33,8 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 | Capability | Typical Manual / Naive Setup | RepoForge |
 | :--- | :--- | :--- |
 | **Repo → Docker Environment** | Hand-written Dockerfiles, `dev` dependency conflicts | Zero-pollution `minimal` base + auto `test`-group deps + external `uv` / Wheelhouse cache |
-| **Test Selection & Eval Speed** | 34–100 cold Docker containers (~60–180s / task) | **`int`-bitmask + CELF `selector.py` (32×)** + **`WarmDockerPool` parallel `os.fork()` (20×–52×, auto cold fallback)** + zero-mutant `BranchCov-Reset` |
-| **Formal Guarantees & Rules** | Scattered magic constants, silent drift | Single declarative **`rules_registry.py`** + Gate 6 **`formal_verify.py` (29/29 invariants proved via exhaustive/Z3 checks)** |
+| **Test Selection & Eval Speed** | 34–100 cold Docker containers (~60–180s / task) | Bitmask and CELF selection, parallel warm workers and a fresh workspace for each patch. |
+| **Rule checks** | Inconsistent rules across modules | Shared rules in `rules_registry.py`, regression cases, state enumeration and optional Z3 checks in Gate 6. |
 | **Private / No-Issue Repos** | Fails when GitHub Issues are missing | Optional `commit_issue_fallback` plugin with strict de-identification & provenance tags |
 | **Agent Sandboxing** | Full network access or hardwired to one CLI | `--network none --cap-drop ALL` + local dual-protocol proxy + **92% prompt cache** built-in agent |
 | **Reward-Hacking Defense** | Static tests stay broken forever | **Stage 4 Mill (`Author ↔ Solver ↔ Reviewer`)** + Mechanical Gate (`traps/` & `alternatives/`) auto-prunes brittle tests & catches escapes (**0% → 100%** live on `poetry #7088`) |
@@ -88,10 +88,18 @@ repoforge export --format dpo-jsonl --run-dir cs_auto_pipeline/runs/<run_id> --o
 # F) Local Workspace Snapshot Replay (Zero GitHub PR Required!)
 repoforge snapshot /path/to/local/repo --base-ref HEAD \
   --query "Empty input crashes parser; return [] without changing non-empty behavior." \
-  --export-harbor ./harbor_tasks
+  --proof-dir ./proofs --export-harbor ./harbor_tasks
 ```
 
-> **No Docker right now?** Run `repoforge verify` to execute the full **6-gate** zero-network test suite (**85 unit/integration tests + 29/29 formal invariant proofs**) in ~2.6s on Linux (~7s on Windows).
+### Verified export and offline preview
+
+A plain `review` performs static checks. Tasks that clear those checks remain `pending`. For training and standard Harbor export, provide at least one independently written valid patch in `alternatives/` and one known incorrect patch in `traps/`, each relative to the original baseline. Stage 4 can supply these files. Run `repoforge review --task-dir <task_dir> --run-mechanical-gate`. The baseline and traps must fail actual tests. The reference must pass twice and all alternatives must pass. Skips, patch application errors and missing evidence block approval.
+
+- `snapshot --proof-dir ./proofs --export-harbor ./harbor_tasks` imports both patch directories and runs the gate.
+- Review and export select the same active suite. Pass `--no-evolved` to both commands for the frozen suite. Re-run review after changing any inputs. Batch export records blocked tasks in its manifest and exits with a nonzero status.
+- Add `--preview` to Harbor export or snapshot export for an offline preview. The `.preview` directory contains `task.preview.toml`, which Harbor will not automatically discover.
+- The proxy binds to `127.0.0.1` and checks a per-run credential. If Docker cannot reach loopback, set `REPOFORGE_PROXY_BIND_HOST` to a host interface reachable only from the containers.
+- Run `repoforge verify` without Docker. It lists skipped solver checks when `z3-solver` is absent. After building the image, run `python cs_auto_pipeline/test_docker_verification.py -v` for Docker grading tests.
 
 ---
 
@@ -252,7 +260,7 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 - [`examples/02_fresh_benchmark.sh`](examples/02_fresh_benchmark.sh) — Build a contamination-free coding benchmark with concurrent Stage 2 workers.
 - [`examples/03_evolve_verifier.sh`](examples/03_evolve_verifier.sh) — Run Stage 4 co-evolution to catch reward hacking and export DPO pairs + experience checklists.
 - [`examples/04_branchcov_selector.py`](examples/04_branchcov_selector.py) — Use `BranchCov-Reset` directly as a fast zero-mutant Python library.
-- [`examples/05_harbor_snapshot_and_reviewer.py`](examples/05_harbor_snapshot_and_reviewer.py) — Offline end-to-end demo: `snapshot` → `Reviewer Mill` → randomized `Harbor Task` export in <1s.
+- [`examples/05_harbor_snapshot_and_reviewer.py`](examples/05_harbor_snapshot_and_reviewer.py) — Local snapshot, static review and offline Harbor preview.
 
 ---
 
@@ -266,10 +274,10 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 | `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos (`--no-allow-reused-repos` disables repo reuse) |
 | `repoforge eval --run-dir <dir>` | Evaluate agents in `--network none` containers (`--drivers` multi-harness mixing, `--experience-bank`, `behavioral_penalty` & `shaped_reward`) |
 | `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (`--no-auto-augment` / `--no-regrade` to disable; emits `traps/` & `alternatives/`) |
-| `repoforge review --task-dir <dir>` | Run Context-Isolated Reviewer Mill + optional `--run-mechanical-gate` (`clean / usable / disputed / unsolvable`) |
+| `repoforge review --task-dir <dir>` | Static review. Use `--run-mechanical-gate` to qualify for export. |
 | `repoforge export --format harbor\|dpo-jsonl` | Export frozen/evolved tasks to standard Harbor `(Query, World, Verifier)` (supports `--randomize-workspace`) or TRL/verl DPO JSONL |
 | `repoforge snapshot <local_repo>` | Package any local Git failure snapshot + fix diff into a replayable task (zero GitHub PR needed) |
-| `repoforge verify` | Run the **6-gate** zero-network self-test suite (compile, AST & secret hygiene, 12 CLI smoke, 4 profiles + `rules_registry`, 85 tests, **29/29 formal invariant proofs**) |
+| `repoforge verify` | Run six quality gates and report passed, skipped and failed checks. |
 
 ---
 

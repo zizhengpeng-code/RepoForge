@@ -33,8 +33,8 @@
 | 关键环节 | 传统手工 / 朴素 LLM 方案 | RepoForge 工程方案 |
 | :--- | :--- | :--- |
 | **任意仓 → Docker 环境** | 手写 Dockerfile，常被 `dev` 组与全局 `pytest` 插件污染 | 零污染 `minimal` 底座 + 仅装核心与 `test` 组依赖 + 外挂宿主机 `uv` / Wheelhouse 缓存 |
-| **选测与沙箱速度** | 34～100 次冷启动 Docker 容器（60～180 秒/题） | **`int` 位掩码 + CELF 选测器（32×）** + **`WarmDockerPool` 并行 `os.fork()` 温容器（20×～52×，失败自动回退冷容器）** + 零变异 `BranchCov-Reset` |
-| **形式验证与显性规则** | 隐性魔数散落各处、跨模块自相矛盾 | 唯一声明式规则库 **`rules_registry.py`** + Gate 6 **`formal_verify.py`（29/29 数学与状态机不变量全证明，支持 Z3 SMT）** |
+| **选测与沙箱速度** | 34～100 次冷启动 Docker 容器（60～180 秒/题） | 位掩码与 CELF 选测。热容器并发执行，每份补丁使用独立的工作目录。 |
+| **规则检查** | 跨模块规则不一致 | `rules_registry.py` 集中管理规则。第六阶段分别报告回归样例、状态枚举及可选的 Z3 检查结果。 |
 | **私仓 / 无 Issue 仓库** | 没有 GitHub Issue 直接报废 | 开启 `commit_issue_fallback` 外挂即可严格脱敏兜底，并自动打 `issue_source` 溯源标 |
 | **隔离 Agent 评测** | 裸机直跑不安全，或绑定某一家私有 CLI | `--network none --cap-drop ALL` 断网沙箱 + 双协议本地代理 + 内置零依赖 Agent（**实测 92.2% 提示缓存命中**） |
 | **防 Reward Hacking** | 静态测试集有漏洞永远发现不了 | **Stage 4 三角 Mill（`Author ↔ Solver ↔ Reviewer`）** + Mechanical Gate（`traps/` 全挂、`alternatives/` 全过），`poetry #7088` 实测准确率 **0% → 100%** |
@@ -88,10 +88,18 @@ repoforge export --format dpo-jsonl --run-dir cs_auto_pipeline/runs/<run_id> --o
 # 场景 F：本地工作区快照回放（不依赖 GitHub PR，把私仓翻车现场一键变成可回放任务）
 repoforge snapshot /path/to/local/repo --base-ref HEAD \
   --query "空输入会导致解析器崩溃，应返回空列表且不影响非空输入。" \
-  --export-harbor ./harbor_tasks
+  --proof-dir ./proofs --export-harbor ./harbor_tasks
 ```
 
-> **手头暂时没装 Docker？** 直接运行 `repoforge verify`，2.6 秒（Linux）/ 7 秒（Windows）内零网络跑完 **6 重工程门禁**（编译 + AST/密钥扫描 + 12 个 CLI 冒烟 + 4 档位与 `rules_registry` 校验 + **85 项测试** + **29/29 形式不变量证明**）。
+### 正式导出与离线预览
+
+默认 `review` 做静态预审。通过预审的题处于 `pending`，不能直接进入训练池。正式导出前，在题目录准备至少一份 `alternatives/*.patch` 等价解和一份 `traps/*.patch` 错误解，均相对于原始基线生成。等价解应独立编写，不能复制参考补丁。也可以用 Stage 4 生成的补丁。执行 `repoforge review --task-dir <题目录> --run-mechanical-gate`。空提交和错误解必须触发真实测试失败，参考解连续通过两次，所有等价解必须通过。跳过测试、补丁应用失败或缺少证据均不放行。
+
+- `snapshot --proof-dir ./proofs --export-harbor ./harbor_tasks` 从该目录的 `alternatives/` 和 `traps/` 读取补丁并执行审核。
+- 审核和导出默认选用同一份有效的演化测试。要使用原测试，两条命令均加 `--no-evolved`。题包或测试变更后需要重新审核。批量导出在清单记录被拒的题，发现拒绝时返回非零退出码。
+- 在 `export --format harbor` 或 `snapshot --export-harbor` 后加 `--preview` 可离线预览。预览目录以 `.preview` 结尾，配置文件为 `task.preview.toml`，Harbor 不会自动载入。
+- 代理默认监听 `127.0.0.1` 并验证每次运行的临时凭证。若 Docker 无法访问主机回环地址，可用 `REPOFORGE_PROXY_BIND_HOST` 指定仅容器可达的主机接口。
+- `repoforge verify` 无需 Docker。未安装 `z3-solver` 时会列出跳过的求解项。构建镜像后运行 `python cs_auto_pipeline/test_docker_verification.py -v` 可单独复验 Docker 判分。
 
 ---
 
@@ -239,7 +247,7 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 - [`examples/02_fresh_benchmark.sh`](examples/02_fresh_benchmark.sh) — 从最新开源 PR 并发挖掘防污染代码基准
 - [`examples/03_evolve_verifier.sh`](examples/03_evolve_verifier.sh) — 单独跑 Stage 4 飞轮，抓 Reward Hacking 并导出 DPO 难负例
 - [`examples/04_branchcov_selector.py`](examples/04_branchcov_selector.py) — 把 `BranchCov-Reset` 当作纯 Python 库直接集成到你自己的测试筛选脚本里
-- [`examples/05_harbor_snapshot_and_reviewer.py`](examples/05_harbor_snapshot_and_reviewer.py) — 零依赖离线体验：`snapshot` 本地快照 → `Reviewer Mill` 四态审校 → 导出随机路径 `Harbor Task`（<1s）
+- [`examples/05_harbor_snapshot_and_reviewer.py`](examples/05_harbor_snapshot_and_reviewer.py) — 本地快照、离线预审与 Harbor 预览。
 
 ---
 
@@ -253,10 +261,10 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 | `repoforge mine <仓库...>` | 对 GitHub 仓、Git URL 或本地仓库路径一键跑全链路（支持 `--no-allow-reused-repos` 关闭复挖） |
 | `repoforge eval --run-dir <目录>` | 在断网容器内评测任意模型/Agent（支持 `--drivers` 多 Harness 混合、`--experience-bank` 与过程行为惩罚统计） |
 | `repoforge evolve --task-dir <目录>` | 在 `train_build` 上跑 Stage 4 协同飞轮（支持 `--no-auto-augment` / `--no-regrade`；同步生成 `traps/` 与 `alternatives/`） |
-| `repoforge review --task-dir <目录>` | 运行上下文隔离的 Reviewer Mill + 可选 `--run-mechanical-gate` 四态审校 |
+| `repoforge review --task-dir <目录>` | 静态预审，正式审核加 `--run-mechanical-gate`。 |
 | `repoforge export --format harbor\|dpo-jsonl` | 一键导出标准 Harbor 任务目录（支持 `--randomize-workspace`）或 DPO JSONL |
 | `repoforge snapshot <本地仓>` | 把任意本地 Git 翻车现场 + 修复 diff 封装为可回放任务（零 GitHub PR 依赖） |
-| `repoforge verify` | 零网络运行 **6 重质量门禁**（编译、AST 与密钥扫描、12 CLI 冒烟、4 档位与 `rules_registry`、85 项测试、**29/29 形式不变量证明**） |
+| `repoforge verify` | 运行六组检查，分别报告通过、跳过及失败的项目。 |
 
 ---
 

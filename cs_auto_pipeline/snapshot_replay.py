@@ -97,6 +97,7 @@ def capture_workspace_snapshot(
     fix_ref: str | None = None, query_text: str = "", test_file: Path | None = None,
     repro_file: Path | None = None, runner_image: str = BASE_RUNNER_IMAGE, bucket: str = "rlvr_train",
     deidentify_query: bool = False, export_harbor_dir: Path | None = None,
+    proof_dir: Path | None = None, preview: bool = False,
 ) -> dict[str, Any]:
     """Package a local Git workspace failure snapshot into a replayable RepoForge task directory."""
     repo_dir = Path(repo_dir).resolve()
@@ -177,8 +178,16 @@ def capture_workspace_snapshot(
         "src_files": src_files, "test_files": test_files, "suite_source": suite_source,
         "issue_source": "workspace_snapshot", "query_warnings": query_warnings,
     }
+    if proof_dir is not None:
+        for folder in ("alternatives", "traps"):
+            for patch in (Path(proof_dir) / folder).glob("*.patch"):
+                (task_dir / folder).mkdir(exist_ok=True)
+                shutil.copyfile(patch, task_dir / folder / patch.name)
     if export_harbor_dir is not None:
-        result["harbor_export"] = export_task_to_harbor(task_dir, Path(export_harbor_dir))
+        if not preview:
+            from reviewer_mill import review_task_and_rollouts
+            review_task_and_rollouts(task_dir, run_mechanical_gate=True)
+        result["harbor_export"] = export_task_to_harbor(task_dir, Path(export_harbor_dir), preview=preview)
     return result
 
 
@@ -197,6 +206,8 @@ def main() -> None:
     ap.add_argument("--bucket", default="rlvr_train")
     ap.add_argument("--deidentify-query", action="store_true", help="Strip code symbols/paths from query text automatically")
     ap.add_argument("--export-harbor", default=None, help="Optional directory to also export directly to Harbor Task format")
+    ap.add_argument("--proof-dir", type=Path, help="Directory containing traps/ and alternatives/ patches")
+    ap.add_argument("--preview", action="store_true", help="Preview a snapshot export without task.toml")
     args = ap.parse_args()
     q_txt = Path(args.query_file).read_text(encoding="utf-8") if args.query_file else args.query
     res = capture_workspace_snapshot(
@@ -205,9 +216,13 @@ def main() -> None:
         repro_file=Path(args.repro_file) if args.repro_file else None, runner_image=args.runner_image,
         bucket=args.bucket, deidentify_query=args.deidentify_query,
         export_harbor_dir=Path(args.export_harbor) if args.export_harbor else None,
+        proof_dir=args.proof_dir, preview=args.preview,
     )
     print(json.dumps(res, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except PermissionError as exc:
+        raise SystemExit(str(exc)) from exc
