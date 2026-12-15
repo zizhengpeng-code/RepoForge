@@ -889,8 +889,13 @@ class RepoForgeV22Tests(unittest.TestCase):
                 str(src_repo), runs_dir / "cur" / "repos", min_py=2, dedup_previous_runs=True, require_base_smoke=False
             )
             self.assertEqual(rec["status"], "PASS")
-            # Windows backslash excluded repo name rejected
-            rec_ex = stage0_repo_gate.screen_repo(r"C:\tmp\django", runs_dir / "cur" / "repos", dedup_previous_runs=False)
+            # Default Stage 0 allows historical/benchmark repos unless opt-in exclusion is enabled
+            rec_ex = stage0_repo_gate.screen_repo(
+                r"C:\tmp\django",
+                runs_dir / "cur" / "repos",
+                exclude_benchmark_repos=True,
+                dedup_previous_runs=False,
+            )
             self.assertEqual(rec_ex["reject_reason"], "excluded_benchmark_or_historical_repo")
 
             # 5. stage1 & stage2 pip_bin uses PurePosixPath (forward slashes even on Windows)

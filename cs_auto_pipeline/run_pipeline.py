@@ -205,7 +205,14 @@ def run_reviewer_mill_stage(run_dir: Path, profile, *, use_llm: bool = False, ru
         "generated_at": utc_now(),
         "tasks_reviewed": len(reviews),
         "promoted_count": sum(1 for r in reviews if r["promote_to_rl_pool"]),
-        **{f"{st}_count": sum(1 for r in reviews if r["mill_state"] == st) for st in ("clean", "usable", "pending", "disputed", "unsolvable", "error")},
+        **{f"{st}_count": sum(1 for r in reviews if r["mill_state"] == st) for st in (
+            "clean",
+            "usable",
+            "pending",
+            "disputed",
+            "unsolvable",
+            "error",
+        )},
         "tasks": reviews,
     }
     write_json(run_dir / "reviewer_mill_report.json", summary)
@@ -272,7 +279,16 @@ def apply_behavioral_penalty_filter(run_dir: Path, profile) -> dict | None:
                         idx_f = bsub / "index.json"
                         if bsub.is_dir() and idx_f.is_file():
                             kept_b = new_buckets.get(bsub.name, [])
-                            write_json(idx_f, {"bucket": bsub.name, "stage": bidx.get("stage", "stage3"), "generated_at": utc_now(), "count": len(kept_b), "tasks": kept_b})
+                            write_json(
+                                idx_f,
+                                {
+                                    "bucket": bsub.name,
+                                    "stage": bidx.get("stage", "stage3"),
+                                    "generated_at": utc_now(),
+                                    "count": len(kept_b),
+                                    "tasks": kept_b,
+                                },
+                            )
             elif isinstance(bidx, dict) and isinstance(bidx.get("tasks"), list):
                 new_counts = {}
                 for item in bidx["tasks"]:
@@ -301,12 +317,37 @@ def apply_behavioral_penalty_filter(run_dir: Path, profile) -> dict | None:
     s3["filtered_degenerate_tasks"] = filtered_tasks
     s3["stage3_survived_count"] = sum(1 for d in decisions if isinstance(d, dict) and d.get("status") in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL"))
     write_json(s3_path, s3)
-    return {"behavioral_penalty_filter_applied": True, "filtered_degenerate_tasks": filtered_tasks, "stage3_survived_count": s3["stage3_survived_count"]}
+    return {
+        "behavioral_penalty_filter_applied": True,
+        "filtered_degenerate_tasks": filtered_tasks,
+        "stage3_survived_count": s3["stage3_survived_count"],
+    }
+
+
+def resolve_runs_root(cli_runs_dir: str | None = None) -> Path:
+    """Resolve output root for pipeline runs without writing into site-packages."""
+    if cli_runs_dir:
+        return Path(cli_runs_dir).expanduser().resolve()
+    if env_dir := (os.environ.get("REPOFORGE_RUNS_DIR") or "").strip():
+        return Path(env_dir).expanduser().resolve()
+    parts = {p.lower() for p in PIPELINE_ROOT.parts}
+    in_site_packages = bool(parts & {"site-packages", "dist-packages"})
+    is_source_checkout = (PIPELINE_ROOT.parent / "pyproject.toml").is_file() and not in_site_packages
+    if is_source_checkout and os.access(PIPELINE_ROOT, os.W_OK):
+        return PIPELINE_ROOT / "runs"
+    caller_cwd = (os.environ.get("REPOFORGE_CALLER_CWD") or "").strip()
+    base = Path(caller_cwd).expanduser().resolve() if caller_cwd else Path.cwd().resolve()
+    return base / "repoforge_runs"
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-id", default=time.strftime("pilot_%Y%m%d_%H%M%S"))
+    ap.add_argument(
+        "--runs-dir",
+        default=None,
+        help="Parent directory for run outputs (defaults to ./repoforge_runs when installed in site-packages, or cs_auto_pipeline/runs in a source checkout)",
+    )
     ap.add_argument("--repos", nargs="+", default=DEFAULT_CANDIDATE_REPOS)
     ap.add_argument("--depth", type=int, default=350)
     ap.add_argument("--max-commits", type=int, default=300)
@@ -324,10 +365,28 @@ def main() -> None:
     ap.add_argument("--bucket-mode", choices=("strict_reject", "tiered_archive"), default=None)
     ap.add_argument("--target-frozen", type=int, default=0)
     ap.add_argument("--base-env-profile", choices=("minimal", "web_async", "scientific", "legacy_21"), default=None)
+    ap.add_argument(
+        "--prompt-lang",
+        choices=("zh", "en"),
+        default=None,
+        help="Language for generated instructions and experience rules (zh | en)",
+    )
     ap.add_argument("--enable-plugin", action="append", default=[])
     ap.add_argument("--disable-plugin", action="append", default=[])
     ap.add_argument("--github-token-file", default=None)
     ap.add_argument("--allow-reused-repos", action="store_true", help="Allow re-running repos seen in prior runs")
+    ap.add_argument(
+        "--exclude-benchmark-repos",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Exclude SWE-bench 12 and historical benchmark repos in Stage 0 (overrides profile)",
+    )
+    ap.add_argument(
+        "--skip-license-audit",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Skip Stage 0 open-source license enforcement (useful for private repositories)",
+    )
     ap.add_argument("--stage2-workers", type=int, default=1, help="Concurrent candidate workers in Stage 2 (1=serial)")
     ap.add_argument("--experience-bank", default=None, help="Optional experience_bank.jsonl injected blindly into Stage 3 Solver")
     ap.add_argument("--failure-cards", action="append", default=[], help="Optional failure-card JSONL fed back into Stage 1A")
@@ -343,17 +402,64 @@ def main() -> None:
     if a.coevolution_rounds > 0:
         require_train_build_split(a.split)
 
-    overrides = {k: v for k, v in (("bucket_mode", a.bucket_mode), ("base_env_profile", a.base_env_profile)) if v}
+    overrides = {
+        k: v
+        for k, v in (
+            ("bucket_mode", a.bucket_mode),
+            ("base_env_profile", a.base_env_profile),
+            ("prompt_lang", a.prompt_lang),
+        )
+        if v is not None
+    }
+    if a.exclude_benchmark_repos is not None:
+        overrides["stage0_exclude_benchmark_repos"] = a.exclude_benchmark_repos
+    if a.skip_license_audit is not None:
+        overrides["stage0_skip_license_audit"] = a.skip_license_audit
     prof = load_profile(a.profile, enable_plugins=a.enable_plugin, disable_plugins=a.disable_plugin, param_overrides=overrides or None)
-    run_dir = PIPELINE_ROOT / "runs" / a.run_id
+    run_dir = resolve_runs_root(a.runs_dir) / a.run_id
     run_dir.mkdir(parents=True, exist_ok=False)
     t0 = time.time()
 
-    run_stage0(run_dir, a.repos, depth=a.depth, dedup_previous_runs=not a.allow_reused_repos, require_base_smoke=prof.params.get("stage0_require_base_smoke"))
-    run_stage1(run_dir, max_commits=a.max_commits, top_per_repo=a.top_per_repo, max_repos_exec=a.max_repos_exec, cluster_mode=a.cluster, cluster_size=a.cluster_size, anchor_sha=a.anchor_sha, mining_mode=a.mining_mode, profile=prof, failure_cards_paths=a.failure_cards or None)
-    run_stage2(run_dir, max_tasks=a.max_stage2, min_files_caught=a.min_files_caught, profile=prof, target_frozen=a.target_frozen, bucket_mode=a.bucket_mode, max_workers=a.stage2_workers)
+    run_stage0(
+        run_dir,
+        a.repos,
+        depth=a.depth,
+        exclude_benchmark_repos=prof.params.get("stage0_exclude_benchmark_repos"),
+        skip_license_audit=prof.params.get("stage0_skip_license_audit"),
+        dedup_previous_runs=not a.allow_reused_repos,
+        require_base_smoke=prof.params.get("stage0_require_base_smoke"),
+    )
+    run_stage1(
+        run_dir,
+        max_commits=a.max_commits,
+        top_per_repo=a.top_per_repo,
+        max_repos_exec=a.max_repos_exec,
+        cluster_mode=a.cluster,
+        cluster_size=a.cluster_size,
+        anchor_sha=a.anchor_sha,
+        mining_mode=a.mining_mode,
+        profile=prof,
+        failure_cards_paths=a.failure_cards or None,
+    )
+    run_stage2(
+        run_dir,
+        max_tasks=a.max_stage2,
+        min_files_caught=a.min_files_caught,
+        profile=prof,
+        target_frozen=a.target_frozen,
+        bucket_mode=a.bucket_mode,
+        max_workers=a.stage2_workers,
+    )
     if not a.skip_stage3:
-        run_stage3(run_dir, max_turns=int(prof.params.get("max_turns", 55)), max_astra=a.max_astra, mode=a.stage3_mode, profile=prof, experience_bank=Path(a.experience_bank) if a.experience_bank else None, experience_top_k=a.experience_top_k)
+        run_stage3(
+            run_dir,
+            max_turns=int(prof.params.get("max_turns", 55)),
+            max_astra=a.max_astra,
+            mode=a.stage3_mode,
+            profile=prof,
+            experience_bank=Path(a.experience_bank) if a.experience_bank else None,
+            experience_top_k=a.experience_top_k,
+        )
         apply_behavioral_penalty_filter(run_dir, prof)
     if a.coevolution_rounds > 0 and not a.skip_stage3:
         bank_dir = run_dir / "coevolution"
@@ -364,8 +470,28 @@ def main() -> None:
             if not tdir or not (tdir / "version_manifest.json").is_file() or not (tdir / "model_trials").is_dir():
                 continue
             print(f"[STAGE4-COEVO] Evolving {t['task_id']} (max_rounds={a.coevolution_rounds}, split={a.split})...", flush=True)
-            coevo_tasks.append(run_coevolution_loop(tdir, max_rounds=a.coevolution_rounds, split=a.split, profile=prof, auto_augment=a.coevolution_auto_augment, regrade_in_docker=True, apply_to_task=a.coevolution_apply_to_task, bank_dir=bank_dir))
-        write_json(run_dir / "stage4_coevolution_report.json", {"stage": "stage4_coevolution_flywheel", "generated_at": utc_now(), "split": a.split, "max_rounds": a.coevolution_rounds, "bank_dir": str(bank_dir), "tasks_processed": len(coevo_tasks), "tasks": [{k: v for k, v in x.items() if k != "rounds"} for x in coevo_tasks]})
+            coevo_tasks.append(run_coevolution_loop(
+                tdir,
+                max_rounds=a.coevolution_rounds,
+                split=a.split,
+                profile=prof,
+                auto_augment=a.coevolution_auto_augment,
+                regrade_in_docker=True,
+                apply_to_task=a.coevolution_apply_to_task,
+                bank_dir=bank_dir,
+            ))
+        write_json(
+            run_dir / "stage4_coevolution_report.json",
+            {
+                "stage": "stage4_coevolution_flywheel",
+                "generated_at": utc_now(),
+                "split": a.split,
+                "max_rounds": a.coevolution_rounds,
+                "bank_dir": str(bank_dir),
+                "tasks_processed": len(coevo_tasks),
+                "tasks": [{k: v for k, v in x.items() if k != "rounds"} for x in coevo_tasks],
+            },
+        )
     run_reviewer_mill_stage(run_dir, prof, run_mechanical_gate=True)
     wall = round(time.time() - t0, 2)
     md = write_markdown_report(run_dir, wall)

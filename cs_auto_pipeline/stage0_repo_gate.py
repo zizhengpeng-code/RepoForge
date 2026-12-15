@@ -29,7 +29,10 @@ FORBIDDEN_LICENSE_FILE_PATTERNS = [
     ("OFL-1.1", re.compile(r"SIL OPEN FONT LICENSE", re.I)),
     ("MPL-2.0", re.compile(r"Mozilla Public License Version 2\.0", re.I)),
 ]
-_PYPROJECT_FORBIDDEN_LIC_RE = re.compile(r"GNU (?:General|Lesser General|Affero General) Public License|\b(?:A?L?GPL(?:v[23])?|MPL-2\.0)\b", re.I)
+_PYPROJECT_FORBIDDEN_LIC_RE = re.compile(
+    r"GNU (?:General|Lesser General|Affero General) Public License|\b(?:A?L?GPL(?:v[23])?|MPL-2\.0)\b",
+    re.I,
+)
 _PYPROJECT_PERMISSIVE_PATS = [
     ("MIT", re.compile(r"License :: OSI Approved :: MIT License|license\s*=\s*['\"]MIT['\"]", re.I)),
     ("Apache-2.0", re.compile(r"Apache Software License|Apache-2\.0", re.I)),
@@ -65,7 +68,11 @@ def audit_external_runtime_requirements(repo_dir: Path) -> tuple[bool, str | Non
     info["jvm_hits"] = (
         [f"dep:{d}" for d in sorted((core_deps | test_deps) & JVM_BRIDGE_PKGS)]
         + [f"build:{fn}" for fn in ("pom.xml", "build.gradle", "build.gradle.kts") if (repo_dir / fn).exists()]
-        + [f"jar:{p.relative_to(repo_dir)}" for p in repo_dir.rglob("*.jar") if ".git" not in p.parts and not (set(p.relative_to(repo_dir).parts) & {"docs", "doc", "examples"})][:3]
+        + [f"jar:{p.relative_to(repo_dir)}" for p in repo_dir.rglob("*.jar") if ".git" not in p.parts and not (set(p.relative_to(repo_dir).parts) & {
+            "docs",
+            "doc",
+            "examples",
+        })][:3]
     )
     if info["jvm_hits"]:
         return False, f"external_runtime_java_jvm:{','.join(info['jvm_hits'][:3])}", info
@@ -79,7 +86,10 @@ def audit_external_runtime_requirements(repo_dir: Path) -> tuple[bool, str | Non
         db_hits.extend(f"test_plugin:{d}" for d in sorted(test_deps & EXTERNAL_DB_TEST_PLUGINS))
     if re.search(r"\b(?:from|import)\s+(?:testcontainers|pytest_docker|pytest_postgresql|pytest_mysql|pytest_mongodb)\b", cf_txt):
         db_hits.append("conftest:external_db_container_fixture")
-    if not has_sqlite and re.search(r"\b(?:psycopg2?|asyncpg|pymysql|MySQLdb|pymongo|redis|elasticsearch|cassandra|neo4j)\.(?:connect|MongoClient|Redis|StrictRedis|Elasticsearch|GraphDatabase)\s*\(", cf_txt):
+    if not has_sqlite and re.search(
+        r"\b(?:psycopg2?|asyncpg|pymysql|MySQLdb|pymongo|redis|elasticsearch|cassandra|neo4j)\.(?:connect|MongoClient|Redis|StrictRedis|Elasticsearch|GraphDatabase)\s*\(",
+        cf_txt,
+    ):
         db_hits.append("conftest:live_db_client_connect")
     info["external_db_hits"] = db_hits
     if db_hits:
@@ -88,7 +98,10 @@ def audit_external_runtime_requirements(repo_dir: Path) -> tuple[bool, str | Non
     net_hits = []
     if cf_txt and LIVE_NET_CALL_RE.search(cf_txt) and not LOCAL_MOCK_NET_RE.search(cf_txt):
         net_hits.append("conftest:unmocked_live_http_call")
-    if re.search(r"os\.environ\[\s*['\"](?:OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_ACCESS_KEY_ID|GITHUB_TOKEN|STRIPE_API_KEY|LIVE_API_KEY)['\"]\s*\]", cf_txt):
+    if re.search(
+        r"os\.environ\[\s*['\"](?:OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_ACCESS_KEY_ID|GITHUB_TOKEN|STRIPE_API_KEY|LIVE_API_KEY)['\"]\s*\]",
+        cf_txt,
+    ):
         net_hits.append("conftest:mandatory_live_api_key")
     info["live_network_hits"] = net_hits
     if net_hits:
@@ -122,7 +135,15 @@ def scan_tree_for_forbidden_licenses(repo_dir: Path) -> list[dict]:
     for p in repo_dir.rglob("*"):
         if ".git" in p.parts or not p.is_file():
             continue
-        if not (re.search(r"(?:^|[_.-])(license|copying)(?:[_.-]|$)", p.name.lower()) and p.suffix.lower() in {"", ".txt", ".md", ".rst", ".python", ".ofl", ".gpl"}):
+        if not (re.search(r"(?:^|[_.-])(license|copying)(?:[_.-]|$)", p.name.lower()) and p.suffix.lower() in {
+            "",
+            ".txt",
+            ".md",
+            ".rst",
+            ".python",
+            ".ofl",
+            ".gpl",
+        }):
             continue
         rel = p.relative_to(repo_dir)
         if set(rel.parts) & {"docs", "doc", "test", "tests", "test cases", "test_cases"}:
@@ -151,19 +172,62 @@ def resolve_repo_clone_url(slug: str) -> str:
     return f"{(os.environ.get('CS_GIT_HOST') or 'https://github.com').rstrip('/')}/{s}.git"
 
 
-def _resolve_exclusions(excluded_repos: set[str] | None, excluded_names: set[str] | None) -> tuple[set[str], set[str]]:
-    """Resolve exclusion sets with runtime.json & env overrides (D-18)."""
-    if (os.environ.get("REPOFORGE_ALLOW_HISTORICAL_REPOS") or "").strip().lower() in ("1", "true", "yes"):
+def _env_flag(name: str) -> bool | None:
+    raw = (os.environ.get(name) or "").strip().lower()
+    if raw in ("1", "true", "yes", "on"):
+        return True
+    if raw in ("0", "false", "no", "off"):
+        return False
+    return None
+
+
+def _resolve_exclusions(
+    excluded_repos: set[str] | None,
+    excluded_names: set[str] | None,
+    *,
+    exclude_benchmark_repos: bool | None = None,
+) -> tuple[set[str], set[str]]:
+    """Resolve Stage 0 repository exclusion sets (opt-in benchmark blacklist by default).
+
+    By default, RepoForge allows any Python repository without silently blacklisting
+    SWE-bench or historical repositories. Benchmark contamination exclusions activate
+    only when `exclude_benchmark_repos=True` (for example in `code_sense*` profiles or
+    via `--exclude-benchmark-repos` / `REPOFORGE_EXCLUDE_BENCHMARK_REPOS=1`), or when
+    explicitly configured via `REPOFORGE_EXCLUDED_REPOS` / `REPOFORGE_EXCLUDED_NAMES`
+    or `runtime.json`.
+    """
+    allow_hist = _env_flag("REPOFORGE_ALLOW_HISTORICAL_REPOS") is True
+    eff_exclude_bench = (
+        bool(exclude_benchmark_repos)
+        if exclude_benchmark_repos is not None
+        else (_env_flag("REPOFORGE_EXCLUDE_BENCHMARK_REPOS") is True)
+    )
+    if allow_hist:
         def_r, def_n = set(), set()
     else:
         rt = getattr(config, "RUNTIME_CONFIG", {}) or {}
-        def_r = {str(r).lower() for r in rt["excluded_repos"]} if isinstance(rt.get("excluded_repos"), list) else set(SWEBENCH_12)
-        def_n = {str(n).lower() for n in rt["excluded_names"]} if isinstance(rt.get("excluded_names"), list) else set(HISTORICAL_EXCLUDED_NAMES)
+        if isinstance(rt.get("excluded_repos"), list):
+            def_r = {str(r).lower() for r in rt["excluded_repos"]}
+        else:
+            def_r = set(SWEBENCH_12) if eff_exclude_bench else set()
+        if isinstance(rt.get("excluded_names"), list):
+            def_n = {str(n).lower() for n in rt["excluded_names"]}
+        else:
+            def_n = set(HISTORICAL_EXCLUDED_NAMES) if eff_exclude_bench else set()
     if "REPOFORGE_EXCLUDED_REPOS" in os.environ and excluded_repos is None:
         def_r = {x.strip().lower() for x in os.environ["REPOFORGE_EXCLUDED_REPOS"].split(",") if x.strip()}
     if "REPOFORGE_EXCLUDED_NAMES" in os.environ and excluded_names is None:
         def_n = {x.strip().lower() for x in os.environ["REPOFORGE_EXCLUDED_NAMES"].split(",") if x.strip()}
-    return (def_r if excluded_repos is None else {r.lower() for r in excluded_repos}), (def_n if excluded_names is None else {n.lower() for n in excluded_names})
+    return (
+        def_r if excluded_repos is None else {r.lower() for r in excluded_repos},
+        def_n if excluded_names is None else {n.lower() for n in excluded_names},
+    )
+
+
+def _resolve_skip_license_audit(skip_license_audit: bool | None) -> bool:
+    if skip_license_audit is not None:
+        return bool(skip_license_audit)
+    return _env_flag("REPOFORGE_SKIP_LICENSE_AUDIT") is True
 
 
 def _previous_run_repos(repos_root: Path) -> set[str]:
@@ -177,21 +241,43 @@ def _previous_run_repos(repos_root: Path) -> set[str]:
             continue
         for r in (rep_data.get("repos") or []) if isinstance(rep_data, dict) else []:
             if isinstance(r, dict) and r.get("repo") and r.get("status") != "RETRY":
-                if r.get("head_sha") or r.get("status") == "PASS" or not str(r.get("reject_reason")).startswith(("git_clone_failed", "excluded_benchmark_or_historical_repo", "exception:TimeoutExpired")):
+                if r.get("head_sha") or r.get("status") == "PASS" or not str(r.get("reject_reason")).startswith((
+                    "git_clone_failed",
+                    "excluded_benchmark_or_historical_repo",
+                    "exception:TimeoutExpired",
+                )):
                     prev.add(str(r["repo"]).lower())
     return prev
 
 
 def screen_repo(
-    slug: str, repos_root: Path, depth: int = 350, min_py: int | None = None, *,
-    excluded_repos: set[str] | None = None, excluded_names: set[str] | None = None,
-    dedup_previous_runs: bool = True, require_base_smoke: bool | None = None,
+    slug: str,
+    repos_root: Path,
+    depth: int = 350,
+    min_py: int | None = None,
+    *,
+    excluded_repos: set[str] | None = None,
+    excluded_names: set[str] | None = None,
+    exclude_benchmark_repos: bool | None = None,
+    skip_license_audit: bool | None = None,
+    dedup_previous_runs: bool = True,
+    require_base_smoke: bool | None = None,
 ) -> dict:
     t0, eff_min_py = time.time(), (get_stage0_min_py() if min_py is None else int(min_py))
     rec: dict = {
-        "repo": slug, "started_at": utc_now(), "status": "REJECT", "reject_reason": None,
-        "license": None, "license_file": None, "forbidden_license_hits": [],
-        "total_py": 0, "core_py": 0, "head_sha": None, "local_path": None, "elapsed_sec": 0.0,
+        "repo": slug,
+        "started_at": utc_now(),
+        "status": "REJECT",
+        "reject_reason": None,
+        "license": None,
+        "license_file": None,
+        "license_audit_skipped": False,
+        "forbidden_license_hits": [],
+        "total_py": 0,
+        "core_py": 0,
+        "head_sha": None,
+        "local_path": None,
+        "elapsed_sec": 0.0,
     }
 
     def _done(reason: str | None = None, status: str = "REJECT") -> dict:
@@ -200,18 +286,31 @@ def screen_repo(
 
     norm_slug = slug.replace("\\", "/").rstrip("/")
     name = norm_slug.split("/")[-1].removesuffix(".git").lower()
-    ex_repos, ex_names = _resolve_exclusions(excluded_repos, excluded_names)
+    ex_repos, ex_names = _resolve_exclusions(
+        excluded_repos,
+        excluded_names,
+        exclude_benchmark_repos=exclude_benchmark_repos,
+    )
     prev = _previous_run_repos(repos_root) if dedup_previous_runs else set()
     if slug.lower() in prev or norm_slug.lower() in prev or slug.lower() in ex_repos or name in ex_names:
         return _done("excluded_benchmark_or_historical_repo")
 
     dest = repos_root / safe_slug(norm_slug)
-    valid = (dest / ".git").exists() and subprocess.run(["git", "-C", str(dest), "rev-parse", "--verify", "HEAD"], capture_output=True, text=True).returncode == 0
+    valid = (dest / ".git").exists() and subprocess.run(
+        ["git", "-C", str(dest), "rev-parse", "--verify", "HEAD"],
+        capture_output=True,
+        text=True,
+    ).returncode == 0
     if not valid:
         if dest.exists():
             shutil.rmtree(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(github_clone_command(resolve_repo_clone_url(slug), dest, depth), capture_output=True, text=True, timeout=int(os.environ.get("CS_CLONE_TIMEOUT_SEC", "180")))
+        proc = subprocess.run(
+            github_clone_command(resolve_repo_clone_url(slug), dest, depth),
+            capture_output=True,
+            text=True,
+            timeout=int(os.environ.get("CS_CLONE_TIMEOUT_SEC", "180")),
+        )
         if proc.returncode != 0:
             shutil.rmtree(dest, ignore_errors=True)
             return _done(f"git_clone_failed: {proc.stderr.strip()[-200:]}", status="RETRY")
@@ -219,17 +318,29 @@ def screen_repo(
     rec["head_sha"] = subprocess.check_output(["git", "-C", str(dest), "rev-parse", "HEAD"], text=True).strip()
     rec["local_path"] = str(dest)
 
-    # Gate 1: License audit (D-15: honors permissive pyproject.toml metadata)
+    # Gate 1: License audit (D-15: honors permissive pyproject.toml metadata; skippable for private repos)
     rec["license"], rec["license_file"] = detect_root_license(dest)
-    if not rec["license"] or rec["license"].startswith("FORBIDDEN:"):
-        return _done(f"license_rejected:{rec['license'] or 'unknown'}")
-    rec["forbidden_license_hits"] = scan_tree_for_forbidden_licenses(dest)
-    if rec["forbidden_license_hits"]:
-        h0 = rec["forbidden_license_hits"][0]
-        return _done(f"sub_license_forbidden:{h0['file']}({h0['matched']})")
+    if _resolve_skip_license_audit(skip_license_audit):
+        rec["license_audit_skipped"] = True
+        if not rec["license"]:
+            rec["license"] = "skipped"
+    else:
+        if not rec["license"] or rec["license"].startswith("FORBIDDEN:"):
+            return _done(f"license_rejected:{rec['license'] or 'unknown'}")
+        rec["forbidden_license_hits"] = scan_tree_for_forbidden_licenses(dest)
+        if rec["forbidden_license_hits"]:
+            h0 = rec["forbidden_license_hits"][0]
+            return _done(f"sub_license_forbidden:{h0['file']}({h0['matched']})")
 
     # Gate 2: Native .py count > eff_min_py (D-17: default 20, overrideable)
-    py_rels = [r for r in subprocess.check_output(["git", "-C", str(dest), "ls-files", "-z", "*.py"]).decode().split("\0") if r and ".git" not in Path(r).parts]
+    py_rels = [r for r in subprocess.check_output([
+        "git",
+        "-C",
+        str(dest),
+        "ls-files",
+        "-z",
+        "*.py",
+    ]).decode().split("\0") if r and ".git" not in Path(r).parts]
     rec["total_py"], rec["core_py"] = len(py_rels), sum(1 for r in py_rels if not is_test_path(r))
     if rec["total_py"] <= eff_min_py:
         return _done(f"too_small_py_count:{rec['total_py']}<={eff_min_py}")
@@ -251,7 +362,14 @@ def screen_repo(
         return _done("no_core_tests")
 
     env_sm = (os.environ.get("CS_STAGE0_BASE_SMOKE") or "").strip().lower()
-    run_smoke = bool(require_base_smoke) if require_base_smoke is not None else (env_sm in ("1", "true", "yes") if env_sm in ("1", "true", "yes", "0", "false", "no") else config.BASE_ENV_PROFILE != "minimal")
+    run_smoke = bool(require_base_smoke) if require_base_smoke is not None else (env_sm in ("1", "true", "yes") if env_sm in (
+        "1",
+        "true",
+        "yes",
+        "0",
+        "false",
+        "no",
+    ) else config.BASE_ENV_PROFILE != "minimal")
     if run_smoke:
         cmd = [
             "docker", "run", "--rm", "--platform", config.DOCKER_PLATFORM, *DOCKER_SECURITY_FLAGS,
@@ -262,7 +380,12 @@ def screen_repo(
         ]
         s0 = time.monotonic()
         pr = subprocess.run(cmd, timeout=60, capture_output=True, text=True)
-        rec["core_probe"] = {"files": tests, "rc": pr.returncode, "seconds": round(time.monotonic() - s0, 2), "tail": (pr.stdout + pr.stderr)[-800:]}
+        rec["core_probe"] = {
+            "files": tests,
+            "rc": pr.returncode,
+            "seconds": round(time.monotonic() - s0, 2),
+            "tail": (pr.stdout + pr.stderr)[-800:],
+        }
         if pr.returncode or not re.search(r"\b[1-9]\d* passed", pr.stdout):
             return _done("offline_core_probe_failed")
     else:
@@ -271,19 +394,41 @@ def screen_repo(
 
 
 def run_stage0(
-    run_dir: Path, repos: list[str], depth: int = 250, min_py: int | None = None, *,
-    excluded_repos: set[str] | None = None, excluded_names: set[str] | None = None,
-    dedup_previous_runs: bool = True, require_base_smoke: bool | None = None,
+    run_dir: Path,
+    repos: list[str],
+    depth: int = 250,
+    min_py: int | None = None,
+    *,
+    excluded_repos: set[str] | None = None,
+    excluded_names: set[str] | None = None,
+    exclude_benchmark_repos: bool | None = None,
+    skip_license_audit: bool | None = None,
+    dedup_previous_runs: bool = True,
+    require_base_smoke: bool | None = None,
 ) -> dict:
     repos_root = run_dir / "repos"
     print(f"[STAGE0] Screening {len(repos)} repos in parallel (depth={depth})...", flush=True)
 
     def _one(slug: str) -> dict:
         try:
-            r = screen_repo(slug, repos_root, depth=depth, min_py=min_py, excluded_repos=excluded_repos, excluded_names=excluded_names, dedup_previous_runs=dedup_previous_runs, require_base_smoke=require_base_smoke)
+            r = screen_repo(
+                slug,
+                repos_root,
+                depth=depth,
+                min_py=min_py,
+                excluded_repos=excluded_repos,
+                excluded_names=excluded_names,
+                exclude_benchmark_repos=exclude_benchmark_repos,
+                skip_license_audit=skip_license_audit,
+                dedup_previous_runs=dedup_previous_runs,
+                require_base_smoke=require_base_smoke,
+            )
         except Exception as exc:
             r = {"repo": slug, "status": "REJECT", "reject_reason": f"exception:{type(exc).__name__}:{exc}"}
-        print(f"  [STAGE0] {slug} -> {r['status']} | lic={r.get('license')} | py={r.get('total_py')}/{r.get('core_py')} | reason={r.get('reject_reason')} ({r.get('elapsed_sec', 0)}s)", flush=True)
+        print(
+            f"  [STAGE0] {slug} -> {r['status']} | lic={r.get('license')} | py={r.get('total_py')}/{r.get('core_py')} | reason={r.get('reject_reason')} ({r.get('elapsed_sec', 0)}s)",
+            flush=True,
+        )
         return r
 
     with cf.ThreadPoolExecutor(max_workers=min(3, max(1, len(repos)))) as ex:
@@ -306,8 +451,28 @@ def main() -> None:
     ap.add_argument("--depth", type=int, default=350)
     ap.add_argument("--min-py", type=int, default=STAGE0_DEFAULT_MIN_PY)
     ap.add_argument("--allow-reused-repos", action="store_true", help="Do not reject repos seen in previous runs/")
+    ap.add_argument(
+        "--exclude-benchmark-repos",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Exclude SWE-bench 12 and historical benchmark repositories (off by default)",
+    )
+    ap.add_argument(
+        "--skip-license-audit",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Skip permissive open-source license enforcement (useful for private repositories)",
+    )
     a = ap.parse_args()
-    run_stage0(Path(a.run_dir), a.repos, depth=a.depth, min_py=a.min_py, dedup_previous_runs=not a.allow_reused_repos)
+    run_stage0(
+        Path(a.run_dir),
+        a.repos,
+        depth=a.depth,
+        min_py=a.min_py,
+        exclude_benchmark_repos=a.exclude_benchmark_repos,
+        skip_license_audit=a.skip_license_audit,
+        dedup_previous_runs=not a.allow_reused_repos,
+    )
 
 
 if __name__ == "__main__":

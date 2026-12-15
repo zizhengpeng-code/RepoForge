@@ -35,7 +35,7 @@
 | **任意仓 → Docker 环境** | 手写 Dockerfile，常被 `dev` 组与全局 `pytest` 插件污染 | 零污染 `minimal` 底座 + 仅装核心与 `test` 组依赖 + 外挂宿主机 `uv` / Wheelhouse 缓存 |
 | **选测与沙箱速度** | 34～100 次冷启动 Docker 容器（60～180 秒/题） | 位掩码与 CELF 选测。热容器并发执行，每份补丁使用独立的工作目录。 |
 | **规则检查** | 跨模块规则不一致 | `rules_registry.py` 集中管理规则。第六阶段分别报告回归样例、状态枚举及可选的 Z3 检查结果。 |
-| **私仓 / 无 Issue 仓库** | 没有 GitHub Issue 直接报废 | 开启 `commit_issue_fallback` 外挂即可严格脱敏兜底，并自动打 `issue_source` 溯源标 |
+| **私仓 / 无 Issue 仓库** | 没有 GitHub Issue 或开源许可证直接报废 | 开启 `commit_issue_fallback` 外挂 + `--skip-license-audit` 即可严格脱敏兜底，并自动打 `issue_source` 溯源标 |
 | **隔离 Agent 评测** | 裸机直跑不安全，或绑定某一家私有 CLI | `--network none --cap-drop ALL` 断网沙箱 + 双协议本地代理 + 内置零依赖 Agent（**实测 92.2% 提示缓存命中**） |
 | **防 Reward Hacking** | 静态测试集有漏洞永远发现不了 | **Stage 4 三角 Mill（`Author ↔ Solver ↔ Reviewer`）** + Mechanical Gate（`traps/` 全挂、`alternatives/` 全过），`poetry #7088` 实测准确率 **0% → 100%** |
 | **生态直通 & 本地回放** | 私有目录结构、只能挖 GitHub PR | **`repoforge export --format harbor \| dpo-jsonl`**（直通 Harbor / Terminal-Bench / verl）+ **`repoforge snapshot`**（零 PR 本地快照打包）+ **`--failure-cards`** 弱项定向回流挖新题 |
@@ -68,8 +68,11 @@ repoforge doctor
 # 场景 A：RLVR / GRPO 训练数据工厂（跳过慢速模型评测，高吞吐产可验证 Docker 任务）
 repoforge mine python-poetry/poetry --profile data_factory_tiered --skip-eval --max-tasks 4
 
-# 场景 B：自建防污染编程基准（并发打包 + 3x 零误杀冻结 + 难度分桶 + 隔离模型评测）
+# 场景 B：自建防污染编程基准（并发打包 + 3x 零误杀冻结 + 难度分桶 + 隔离模型评测；支持 --prompt-lang en|zh）
 repoforge mine pallets/click --profile general_tiered --max-tasks 4 --workers 2
+
+# 场景 B2：企业私仓 / 本地仓直挖（跳过开源许可证强校验，自定义产出目录）
+repoforge mine /path/to/private-repo --profile data_factory_tiered --skip-license-audit --runs-dir ./runs --skip-eval
 
 # 场景 C：抓 Reward Hacking + 机械门禁/Reviewer 审校 + 导出 DPO 难负例
 repoforge evolve --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> \
@@ -258,7 +261,7 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 | `repoforge doctor` | 3 秒体检 Python、Git、Docker、基础镜像、API Key 与 GitHub Token |
 | `repoforge init --provider <名>` | 一键生成 `.env` 配置模板（支持 `--build-image` 顺手构建镜像） |
 | `repoforge profiles` | 列出全部档位及 4 大外挂槽位里的所有外挂 |
-| `repoforge mine <仓库...>` | 对 GitHub 仓、Git URL 或本地仓库路径一键跑全链路（支持 `--no-allow-reused-repos` 关闭复挖） |
+| `repoforge mine <仓库...>` | 对 GitHub 仓、Git URL 或本地仓库路径一键跑全链路（支持 `--runs-dir`、`--prompt-lang zh\|en`、`--exclude-benchmark-repos`、`--skip-license-audit`、`--no-allow-reused-repos`） |
 | `repoforge eval --run-dir <目录>` | 在断网容器内评测任意模型/Agent（支持 `--drivers` 多 Harness 混合、`--experience-bank` 与过程行为惩罚统计） |
 | `repoforge evolve --task-dir <目录>` | 在 `train_build` 上跑 Stage 4 协同飞轮（支持 `--no-auto-augment` / `--no-regrade`；同步生成 `traps/` 与 `alternatives/`） |
 | `repoforge review --task-dir <目录>` | 静态预审，正式审核加 `--run-mechanical-gate`。 |
@@ -272,7 +275,8 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 
 - **物理断网沙箱**：所有验证与评测容器强制 `--network none --cap-drop ALL --security-opt no-new-privileges`，Stage 3 仅通过宿主机双协议代理访问指定 LLM，容器内永远拿不到 API Key。
 - **训练/评测防泄漏墙**：Stage 4 对 `held_out_eval` 划分硬抛 `PermissionError`，绝不允许用官方测试集泄露测试集信息。
-- **工作区写保护**：内置 Agent 工具层硬拦截对 `reproduce_issue.py` 和既有测试目录的修改。
+- **工作区写保护**：内置 Agent 的 `edit_file` / `write_file` 工具层拦截对 `reproduce_issue.py` 和既有测试目录的修改，宿主机事后 diff 校验也会对 `run_bash` 篡改受保护路径的轨迹强制判 0 分。
+- **基准黑名单按需启用**：Stage 0 默认不拉黑任何 Python 仓（SWE-bench 12 与历史仓排除列表仅在 `code_sense` / `code_sense_k24` 档位或显式传 `--exclude-benchmark-repos` 时生效，也可通过 `--no-exclude-benchmark-repos` 或 `REPOFORGE_ALLOW_HISTORICAL_REPOS=1` 放行）。
 
 ---
 

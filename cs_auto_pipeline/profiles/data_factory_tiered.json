@@ -50,6 +50,8 @@
     "bucket_mode": "tiered_archive",
     "base_env_profile": "minimal",
     "stage0_require_base_smoke": false,
+    "stage0_exclude_benchmark_repos": false,
+    "stage0_skip_license_audit": false,
     "stage1_min_f2p": 1,
     "stage1_min_obs_files": 1,
     "stage1_min_obs_hunks": 1,

@@ -46,6 +46,8 @@
     "allow_commit_issue_fallback": false,
     "bucket_mode": "strict_reject",
     "base_env_profile": "minimal",
+    "stage0_exclude_benchmark_repos": true,
+    "stage0_skip_license_audit": false,
     "qwen_max_pass_rate": 0.80,
     "require_qwen_edits": true,
     "astra_one_shot_max_turns": 18,

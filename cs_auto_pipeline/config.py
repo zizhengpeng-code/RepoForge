@@ -181,7 +181,11 @@ WHEELHOUSE_DIR = _cfg_str(("REPOFORGE_WHEELHOUSE_DIR", "CS_WHEELHOUSE_DIR"), "wh
 UV_CACHE_DIR = _cfg_str(("REPOFORGE_UV_CACHE_DIR", "CS_UV_CACHE_DIR"), "uv_cache_dir", "")
 BASE_ENV_PROFILE = _cfg_str(("REPOFORGE_BASE_ENV_PROFILE", "CS_BASE_ENV_PROFILE"), "base_env_profile", "minimal")
 
-SUB2API_BASE_URL = _cfg_str(("REPOFORGE_LLM_BASE_URL", "CS_LLM_BASE_URL", "OPENAI_BASE_URL", "SUB2API_BASE_URL"), "llm_base_url", _cfg_str("SUB2API_BASE_URL", "sub2api_base_url", "https://api.openai.com/v1"))
+SUB2API_BASE_URL = _cfg_str(
+    ("REPOFORGE_LLM_BASE_URL", "CS_LLM_BASE_URL", "OPENAI_BASE_URL", "SUB2API_BASE_URL"),
+    "llm_base_url",
+    _cfg_str("SUB2API_BASE_URL", "sub2api_base_url", "https://api.openai.com/v1"),
+)
 LLM_BASE_URL = SUB2API_BASE_URL
 LLM_API_MODE = _cfg_str(("REPOFORGE_LLM_API_MODE", "CS_LLM_API_MODE"), "llm_api_mode", "chat")
 LLM_BYPASS_PROXY = _cfg_bool(("REPOFORGE_LLM_BYPASS_PROXY", "CS_LLM_BYPASS_PROXY"), "llm_bypass_proxy", False)
@@ -192,6 +196,19 @@ MODEL_FLASH = _cfg_str(("REPOFORGE_MODEL_FLASH", "CS_MODEL_FLASH"), "model_flash
 FLASH_API_MODE = _cfg_str(("REPOFORGE_FLASH_API_MODE", "CS_FLASH_API_MODE"), "flash_api_mode", "chat")
 FLASH_THINKING_BUDGET = _cfg_int(("REPOFORGE_FLASH_THINKING_BUDGET", "CS_FLASH_THINKING_BUDGET"), "flash_thinking_budget", 0)
 AGENT_DRIVER = _cfg_str(("REPOFORGE_AGENT_DRIVER", "CS_AGENT_DRIVER"), "agent_driver", "auto")
+
+
+def normalize_prompt_lang(lang: str | None = None) -> str:
+    """Normalize prompt/checklist language into `'en'` or `'zh'`."""
+    raw = (
+        (lang or "").strip()
+        or _first_env(("REPOFORGE_PROMPT_LANG", "CS_PROMPT_LANG"))
+        or str(RUNTIME_CONFIG.get("prompt_lang") or "")
+    ).strip().lower()
+    return "en" if raw.startswith("en") else "zh"
+
+
+PROMPT_LANGUAGE = normalize_prompt_lang()
 
 PER_TEST_TIMEOUT_SEC = _cfg_int("CS_PER_TEST_TIMEOUT_SEC", "per_test_timeout_sec", 15)
 REG_QUOTA_ALPHA = 0.15

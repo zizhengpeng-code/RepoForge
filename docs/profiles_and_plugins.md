@@ -52,7 +52,7 @@ repoforge mine owner/repo \
 - `tiered_1plus1` — Screens frozen tasks with cheap-first model contrast while archiving every clean task into difficulty buckets (`code_sense_hard_verified`, `code_sense_hard`, `code_sense_medium`, `rlvr_train`, `easy_or_single_trap`).
 - `rlvr_skip_screen` — Skips Stage 3 LLM screening completely and outputs tiered RLVR buckets directly from Stage 2.
 - `cheap_first_1plus1` / `formal_5x5_diversity` — Strict leaderboard screening (`cheap < 80%`, strong contrast, and formal multi-trial diversity evaluation).
-- `reviewer_mill` *(v2.2)* — Runs the context-isolated `Author ↔ Solver ↔ Reviewer` static-AST audit after Stage 4 (`coevolution_rounds`) during `repoforge mine`; run `repoforge review --task-dir <dir> --run-mechanical-gate` to execute the full offline Docker Agent-Free Mechanical Gate (`traps/` & `alternatives/`).
+- `reviewer_mill` *(v2.2)* — Runs the context-isolated `Author ↔ Solver ↔ Reviewer` audit with the offline Docker Mechanical Gate (`traps/` & `alternatives/`) during `repoforge mine`; standalone `repoforge review --task-dir <dir>` runs static pre-audit only (`pending`) until `--run-mechanical-gate` is passed.
 - `behavioral_penalty_filter` *(v2.2)* — Computes zero-LLM process penalties (`invalid_tool_calls`, `repeated_actions`, `broad_scans`, `protected_path_attempts`) and order-preserving `shaped_reward` across mixed agent harnesses (`--drivers`).
 
 ---
@@ -68,7 +68,7 @@ repoforge mine owner/repo \
 
 ## 4. Tuning Knobs (Equalizer Design) & Recipe Playbook
 
-RepoForge is designed as a **tunable equalizer**: copy any JSON in `cs_auto_pipeline/profiles/` to `my_profile.json`, adjust the knobs below, and pass `--profile ./my_profile.json`. Every essential default and invariant lives in `cs_auto_pipeline/rules_registry.py` and is formally verified by Gate 6 (`cs_auto_pipeline/formal_verify.py`).
+RepoForge is designed as a **tunable equalizer**: copy any JSON in `cs_auto_pipeline/profiles/` to `my_profile.json`, adjust the knobs below, and pass `--profile ./my_profile.json`. Every essential default and invariant lives in `cs_auto_pipeline/rules_registry.py` and is verified by Gate 6 (`cs_auto_pipeline/formal_verify.py`, covering state-machine enumeration, live regression boundaries, and optional Z3 arithmetic checks).
 
 ### Knob Matrix (6 Control Axes)
 
@@ -79,7 +79,7 @@ RepoForge is designed as a **tunable equalizer**: copy any JSON in `cs_auto_pipe
 | **3. Lazy-Fix Anti-Cheat Gate** | `surface_lazy_probe_enabled`, `surface_lazy_hard_gate`, `surface_lazy_max_ut_pass_rate` (`0.50`) | Runs a cheap Flash model to synthesize a minimal surface-only fix before freezing; rejects suites where a lazy patch passes `> 50%` of blind UTs (prevents partial-fix 90% score inflation). |
 | **4. Strong/Weak Discrimination & Bucketing** | `qwen_max_pass_rate` (`0.60`–`0.80`), `min_strong_weak_gap` (`0.15`), `astra_one_shot_max_turns` (`18`), `max_turns` (`55`), `bucket_mode` (`strict_reject` vs `tiered_archive`) | Tightening `qwen_max_pass_rate` (`0.60`) guarantees cheap partial fixes cannot short-circuit strong-model screening; `strict_reject` keeps only elite tasks while `tiered_archive` preserves medium/RLVR buckets cleanly. |
 | **5. Co-Evolution & Adversarial Review** | CLI `--coevolution-rounds 1..3 --coevolution-auto-augment --coevolution-apply-to-task`, `--enable-plugin reviewer_mill`, `--enable-plugin behavioral_penalty_filter`, `--failure-cards <path>` | Turns real solver failures into `traps/`, synthesizes gap tests within budget `|S| <= k` with rollback guard, filters degenerate trajectories, and feeds failure cards back into Stage 1A. |
-| **6. Execution Speed & Repo Eligibility** | Env `REPOFORGE_DOCKER_ISOLATION=warm-fork \| cold`, `REPOFORGE_MIN_PY_FILES=20` | `warm-fork` runs patch evaluations in fresh working directories with a shared pytest process with automatic cold-container fallback on unexpected failures; `REPOFORGE_MIN_PY_FILES` lets small focused repos like `pallets/click` pass Stage 0. |
+| **6. Execution Speed, Repo Eligibility & Language** | CLI `--exclude-benchmark-repos` / `--no-exclude-benchmark-repos`, `--skip-license-audit`, `--runs-dir`, `--prompt-lang zh \| en`; Env `REPOFORGE_DOCKER_ISOLATION=warm-fork \| cold`, `REPOFORGE_MIN_PY_FILES=20`, `REPOFORGE_RUNS_DIR`, `REPOFORGE_PROMPT_LANG` | Any Python repo is allowed by default (`code_sense*` profiles opt into `--exclude-benchmark-repos`); pass `--skip-license-audit` for private repos without an OSI license file; use `--prompt-lang en` for English instructions/checklists; `warm-fork` runs patch evaluations in fresh working directories with automatic cold fallback. |
 
 ### 4 Ready-to-Use Recipes
 

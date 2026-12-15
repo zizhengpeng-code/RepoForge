@@ -36,16 +36,27 @@ CLI_ENTRYPOINTS = [
 TEST_MODULES = [
     "test_strict_contract", "test_generalization_upgrade", "test_cross_stage_integration",
     "test_repoforge_cli", "test_v22_msynth_features", "test_v221_harbor_snapshot", "test_review_evidence",
+    "test_v301_hardening",
 ]
 
 _UNESCAPED_PCT_RE = re.compile(r"(?<!%)%(?!%|(?:\([^)]+\)[a-zA-Z]))")
 _SECRET_OR_PATH_RE = re.compile(
     r"(?:/Users/[A-Za-z0-9._-]+|C:(?:\\{1,2}|/)Users(?:\\{1,2}|/)[A-Za-z0-9._-]+"
     r"|(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}|(?<![A-Za-z0-9_-])gh[po]_[A-Za-z0-9]{20,}"
-    r"|(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-    r"|10\.0\.2\.203|192\.243\.112\.186|\.openmausbot)"
+    r"|(?<![A-Za-z0-9_-])AKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
 )
-_HYGIENE_SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "build", "dist", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules"}
+_HYGIENE_SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "build",
+    "dist",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "node_modules",
+}
 _HYGIENE_TEXT_EXTS = {".json", ".md", ".yaml", ".yml", ".toml", ".sh"}
 _HYGIENE_EXACT_NAMES = {".env.example", "Dockerfile", "Dockerfile.base", "Makefile"}
 _KNOWN_FIXTURE_RUN_DIRS = {
@@ -119,7 +130,11 @@ def _scan_python_sources() -> tuple[int, list[str], list[str], int]:
                         violations.append(f"{fp.name}:{node.lineno}: hardcoded `docker run` list missing '--platform'")
         if not fp.name.startswith("test_"):
             for lineno, ln in enumerate(raw.splitlines(), 1):
-                if ln.strip().startswith(("#", '"""', "'''")) or any(t in ln for t in ("Zero machine-specific", "removed", "sk-[A-Za-z0-9")):
+                if ln.strip().startswith(("#", '"""', "'''")) or any(t in ln for t in (
+                    "Zero machine-specific",
+                    "removed",
+                    "sk-[A-Za-z0-9",
+                )):
                     continue
                 if m := _SECRET_OR_PATH_RE.search(ln):
                     violations.append(f"{fp.name}:{lineno}: suspicious personal path/secret literal `{m.group(0)}`")
@@ -174,7 +189,13 @@ def gate_profiles_and_configs() -> tuple[bool, str]:
     for jf in cfg_files:
         json.loads(jf.read_text(encoding="utf-8"))
     profs = {p: load_profile(p) for p in ("code_sense", "code_sense_k24", "general_tiered", "data_factory_tiered")}
-    for k in ("stage1a_min_func_files", "stage1a_min_func_hunks", "stage1a_min_effective_churn", "stage1a_min_src_churn", "stage1a_min_test_churn"):
+    for k in (
+        "stage1a_min_func_files",
+        "stage1a_min_func_hunks",
+        "stage1a_min_effective_churn",
+        "stage1a_min_src_churn",
+        "stage1a_min_test_churn",
+    ):
         df_v, gen_v = profs["data_factory_tiered"].params.get(k), profs["general_tiered"].params.get(k)
         if df_v is None or (gen_v is not None and df_v > gen_v):
             return False, f"profile strictness inversion on {k}: data_factory_tiered={df_v} > general_tiered={gen_v}"
@@ -185,7 +206,13 @@ def gate_unit_and_integration_tests() -> tuple[bool, str]:
     t0 = time.monotonic()
 
     def _run(mod: str) -> tuple[str, int, int, str]:
-        p = subprocess.run([sys.executable, "-m", "unittest", mod, "-v"], cwd=str(PIPELINE_DIR), capture_output=True, text=True, timeout=120)
+        p = subprocess.run(
+            [sys.executable, "-m", "unittest", mod, "-v"],
+            cwd=str(PIPELINE_DIR),
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
         out = (p.stdout or "") + "\n" + (p.stderr or "")
         m = re.search(r"Ran (\d+) tests?", out)
         return mod, p.returncode, (int(m.group(1)) if m else 0), out
@@ -214,7 +241,13 @@ def gate_formal_invariants() -> tuple[bool, str]:
             for d in (details or [])
             if isinstance(d, dict) and (
                 (d["passed"] is False) if "passed" in d
-                else ((not bool(d["ok"])) if "ok" in d else str(d.get("status", "")).upper() not in ("PASS", "PASSED", "PROVED", "OK", "SKIPPED"))
+                else ((not bool(d["ok"])) if "ok" in d else str(d.get("status", "")).upper() not in (
+                    "PASS",
+                    "PASSED",
+                    "PROVED",
+                    "OK",
+                    "SKIPPED",
+                ))
             )
         ]
         return False, "\n  - ".join([summary] + failed[:10]) if failed else summary

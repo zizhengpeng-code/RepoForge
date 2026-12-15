@@ -35,7 +35,7 @@ If you are **training coding agents (RLVR / GRPO / DPO)** or **building contamin
 | **Repo → Docker Environment** | Hand-written Dockerfiles, `dev` dependency conflicts | Zero-pollution `minimal` base + auto `test`-group deps + external `uv` / Wheelhouse cache |
 | **Test Selection & Eval Speed** | 34–100 cold Docker containers (~60–180s / task) | Bitmask and CELF selection, parallel warm workers and a fresh workspace for each patch. |
 | **Rule checks** | Inconsistent rules across modules | Shared rules in `rules_registry.py`, regression cases, state enumeration and optional Z3 checks in Gate 6. |
-| **Private / No-Issue Repos** | Fails when GitHub Issues are missing | Optional `commit_issue_fallback` plugin with strict de-identification & provenance tags |
+| **Private / No-Issue Repos** | Fails when GitHub Issues or OSI licenses are missing | Optional `commit_issue_fallback` plugin + `--skip-license-audit` for private repos, with strict de-identification & provenance tags |
 | **Agent Sandboxing** | Full network access or hardwired to one CLI | `--network none --cap-drop ALL` + local dual-protocol proxy + **92% prompt cache** built-in agent |
 | **Reward-Hacking Defense** | Static tests stay broken forever | **Stage 4 Mill (`Author ↔ Solver ↔ Reviewer`)** + Mechanical Gate (`traps/` & `alternatives/`) auto-prunes brittle tests & catches escapes (**0% → 100%** live on `poetry #7088`) |
 | **Ecosystem Interop & Local Replay** | Custom internal folder format; GitHub PRs only | **`repoforge export --format harbor \| dpo-jsonl`** (Terminal-Bench / Harbor / verl drop-in) + **`repoforge snapshot`** (zero-PR local workspace replay) + **`--failure-cards`** targeted mining loop |
@@ -69,7 +69,10 @@ repoforge doctor
 repoforge mine python-poetry/poetry --profile data_factory_tiered --skip-eval --max-tasks 4
 
 # B) Contamination-Free Benchmark — mine multi-trap tasks, freeze 3x zero-FNR suites, and eval agents
-repoforge mine pallets/click --profile general_tiered --max-tasks 4 --workers 2
+repoforge mine pallets/click --profile general_tiered --prompt-lang en --max-tasks 4 --workers 2
+
+# B2) Private / Internal Repo (skip OSI license audit, store runs in custom folder)
+repoforge mine /path/to/private-repo --profile data_factory_tiered --skip-license-audit --runs-dir ./runs --skip-eval
 
 # C) Self-Evolving Verifier, Reviewer Mill & DPO Hard Negatives
 repoforge evolve --task-dir cs_auto_pipeline/runs/<run_id>/tasks/<task_id> \
@@ -271,7 +274,7 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 | `repoforge doctor` | Preflight check for Python, Git, Docker, base image, LLM API key, and GitHub token |
 | `repoforge init --provider <name>` | Generate `.env` from a provider preset (`openai`, `openrouter`, `deepseek`, `qwen`, `ollama`, `custom`; optional `--build-image`) |
 | `repoforge profiles` | Display all built-in profiles and every external plug-in across the 4 slots |
-| `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos (`--no-allow-reused-repos` disables repo reuse) |
+| `repoforge mine <repos...>` | Run Stage 0 → 1 → 2 (and optionally 3 & 4) on GitHub slugs, Git URLs, or local repos (`--runs-dir`, `--prompt-lang zh\|en`, `--exclude-benchmark-repos`, `--skip-license-audit`, `--no-allow-reused-repos`) |
 | `repoforge eval --run-dir <dir>` | Evaluate agents in `--network none` containers (`--drivers` multi-harness mixing, `--experience-bank`, `behavioral_penalty` & `shaped_reward`) |
 | `repoforge evolve --task-dir <dir>` | Run Stage 4 Verifier–Solver co-evolution loop on `train_build` rollouts (`--no-auto-augment` / `--no-regrade` to disable; emits `traps/` & `alternatives/`) |
 | `repoforge review --task-dir <dir>` | Static review. Use `--run-mechanical-gate` to qualify for export. |
@@ -285,7 +288,8 @@ Don't need the whole 4-stage pipeline today? Grab a single standalone recipe fro
 
 - **Air-gapped execution**: Every Stage 1B, Stage 2, Stage 3, and Stage 4 verification container runs with `--network none --cap-drop ALL --security-opt no-new-privileges`. Stage 3 agents communicate *only* through an internal TCP relay to the host's local dual-protocol LLM proxy — API keys never enter containers.
 - **Hard train / held-out wall**: Stage 4 (`coevolution_flywheel.py`) raises `PermissionError` if ever invoked with `--split held_out_eval`.
-- **Write-protected workspace**: Built-in Stage 3 agent hard-blocks edits to `reproduce_issue.py` and existing test directories (`protected_rel`).
+- **Write-protected workspace**: Built-in Stage 3 agent blocks `edit_file` / `write_file` writes to `reproduce_issue.py` and existing test directories (`protected_rel`), and host-side post-run diff verification enforces zero reward if a shell command tampers with protected files.
+- **Opt-in benchmark exclusions**: Stage 0 allows any Python repository by default; SWE-bench 12 and historical benchmark exclusions are opt-in via `--exclude-benchmark-repos` (enabled automatically in `code_sense` / `code_sense_k24` profiles, and overridable with `--no-exclude-benchmark-repos` or `REPOFORGE_ALLOW_HISTORICAL_REPOS=1`).
 
 ---
 
