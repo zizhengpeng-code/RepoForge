@@ -169,11 +169,9 @@ def needs_task_editable_image(workspace_repo: Path) -> bool:
 def build_task_runner_image(task_id: str, base_image: str, workspace_repo: Path, log_dir: Path) -> str:
     if not needs_task_editable_image(workspace_repo):
         return base_image
-    tag, pip_bin = f"cs-auto-task-{re.sub(
-        r'[^a-z0-9_.-]',
-        '-',
-        task_id.lower(),
-    )}:v0", str(PurePosixPath(CONTAINER_PYTHON_BIN).with_name("pip"))
+    safe_task_id = re.sub(r"[^a-z0-9_.-]", "-", task_id.lower())
+    tag = f"cs-auto-task-{safe_task_id}:v0"
+    pip_bin = str(PurePosixPath(CONTAINER_PYTHON_BIN).with_name("pip"))
     with tempfile.TemporaryDirectory() as tmp:
         td = Path(tmp)
         shutil.copytree(workspace_repo, td / "repo")
