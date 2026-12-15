@@ -20,6 +20,7 @@ import coevolution_flywheel
 import config
 import env_deps
 import experience_plugins
+import harbor_export
 import llm_client
 import run_pipeline
 import stage0_repo_gate
@@ -575,6 +576,272 @@ class V301HardeningTests(unittest.TestCase):
             written = (tdir / "alternatives" / "alt_ctx.patch").read_text(encoding="utf-8")
             self.assertEqual(written, patch_with_trailing_space)
             self.assertTrue(written.endswith(" \n"))
+
+    def test_content_fingerprint_dedup_across_rounds_retrieval_and_dpo_export(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bank_dir = root / "bank"
+
+            # 1. Experience rule fingerprint is round/rollout-agnostic and whitespace-normalized
+            r1 = {
+                "rule_id": "exp_T1_r1_modelA",
+                "layer": "L3",
+                "lang": "zh",
+                "anti_pattern": "修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为",
+                "violated_contract": "周边未改动公开接口出现回归",
+                "guardrail_check": "改动共享函数前先列出所有兄弟调用方",
+                "domain_tags": ["l3", "sibling_interface_regression"],
+            }
+            r2 = {
+                "rule_id": "exp_T1_r2_modelB",
+                "layer": "l3",
+                "anti_pattern": "  修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为  ",
+                "violated_contract": "周边未改动公开接口出现回归",
+                "guardrail_check": "改动共享函数前先列出所有兄弟调用方",
+                "domain_tags": ["l3", "surface_fix_passed_weak_checks_failed_oracle"],
+            }
+            r3 = {
+                "rule_id": "exp_T2_r1_modelA",
+                "layer": "L2",
+                "lang": "zh",
+                "anti_pattern": "主路径通过但遗漏边界空值守卫",
+                "violated_contract": "局部组合边界与类型不变式被破坏",
+                "guardrail_check": "对空集合和空值边界做对称核查",
+                "domain_tags": ["l2", "boundary"],
+            }
+            self.assertEqual(
+                coevolution_flywheel.experience_rule_fingerprint(r1),
+                coevolution_flywheel.experience_rule_fingerprint(r2),
+            )
+            self.assertNotEqual(
+                coevolution_flywheel.experience_rule_fingerprint(r1),
+                coevolution_flywheel.experience_rule_fingerprint(r3),
+            )
+
+            # 2. _append_jsonl deduplicates against legacy JSONL lines lacking content_fingerprint
+            eb_path = bank_dir / "experience_bank.jsonl"
+            eb_path.parent.mkdir(parents=True, exist_ok=True)
+            eb_path.write_text(json.dumps(r1, ensure_ascii=False) + "\n", encoding="utf-8")
+            added = coevolution_flywheel._append_jsonl(
+                eb_path,
+                [r2, r3],
+                dedup_key="rule_id",
+                fingerprint_fn=coevolution_flywheel.experience_rule_fingerprint,
+            )
+            self.assertEqual(added, 1)
+            stored_rules = [json.loads(ln) for ln in eb_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual([x["rule_id"] for x in stored_rules], ["exp_T1_r1_modelA", "exp_T2_r1_modelA"])
+            self.assertTrue(stored_rules[1]["content_fingerprint"])
+
+            # 3. retrieve_experience_rules deduplicates legacy banks so duplicates never waste top_k slots
+            legacy_eb = root / "legacy_experience_bank.jsonl"
+            legacy_eb.write_text(
+                "\n".join([
+                    json.dumps(r1, ensure_ascii=False),
+                    json.dumps(r2, ensure_ascii=False),
+                    json.dumps({**r2, "rule_id": "exp_T1_r2_modelC"}, ensure_ascii=False),
+                    json.dumps(r3, ensure_ascii=False),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            retrieved = coevolution_flywheel.retrieve_experience_rules(
+                legacy_eb,
+                "共享工具 兄弟接口 回归 边界空值",
+                top_k=2,
+            )
+            self.assertEqual(len(retrieved), 2)
+            self.assertEqual({x["layer"].upper() for x in retrieved}, {"L3", "L2"})
+            block = coevolution_flywheel.format_experience_prompt_block([r1, r2, r3])
+            self.assertIn("1. [L3]", block)
+            self.assertIn("2. [L2]", block)
+            self.assertNotIn("3. ", block)
+
+            # 4. Intra-round dedup in distill_counterfactual_experience & export_hard_negative_pairs
+            dup_patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n-x = 1\n+x = 0\n \n"
+            gold_patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n-x = 1\n+x = 2\n \n"
+            same_round_rollouts = [
+                {
+                    "rollout_id": "m1_run1",
+                    "quadrant": "TN_CAUGHT",
+                    "comp_ut_pass_rate": 0.75,
+                    "comp_ut_failed_tests": ["test_reg_001"],
+                    "patch": dup_patch,
+                },
+                {
+                    "rollout_id": "m2_run1",
+                    "quadrant": "TN_CAUGHT",
+                    "comp_ut_pass_rate": 0.75,
+                    "comp_ut_failed_tests": ["test_reg_001"],
+                    "patch": dup_patch,
+                },
+            ]
+            audit = {"test_reg_001": {"group": "reg", "reason": "selected"}}
+            intra_rules = coevolution_flywheel.distill_counterfactual_experience(
+                task_id="T-INTRA",
+                round_idx=1,
+                audited_rollouts=same_round_rollouts,
+                audit=audit,
+                instruction_md="保持兄弟接口行为不变",
+                golden_patch=gold_patch,
+            )
+            self.assertEqual(len(intra_rules), 1)
+            self.assertTrue(intra_rules[0]["content_fingerprint"])
+
+            intra_hns = coevolution_flywheel.export_hard_negative_pairs(
+                task_id="T-INTRA",
+                repo="acme/demo",
+                instruction_md="保持兄弟接口行为不变",
+                golden_patch=gold_patch,
+                round_idx=1,
+                audited_rollouts=same_round_rollouts,
+                audit=audit,
+            )
+            self.assertEqual(len(intra_hns), 1)
+            self.assertTrue(intra_hns[0]["content_fingerprint"])
+            self.assertTrue(intra_hns[0]["chosen_patch"].endswith(" \n"))
+            self.assertTrue(intra_hns[0]["rejected_patch"].endswith(" \n"))
+
+            # 5. Multi-round run_coevolution_round deduplicates identical rules & hard negatives across rounds
+            #    (mirrors real multi-round scenario: r_tn_l3 produces L3 in R1 & R2, r_esc evolves from
+            #    escaped_reward_hack_negative -> previously_escaped_newly_caught at L3 in R2)
+            tdir = root / "CS-DEDUP-01"
+            (tdir / "solution").mkdir(parents=True)
+            (tdir / "tests").mkdir(parents=True)
+            (tdir / "comput_run").mkdir(parents=True)
+            (tdir / "model_trials" / "r_esc").mkdir(parents=True)
+            (tdir / "model_trials" / "r_tn_l3").mkdir(parents=True)
+            (tdir / "instruction.md").write_text("# Bug\n保持兄弟接口行为不变。\n", encoding="utf-8")
+            (tdir / "solution" / "golden.patch").write_text(gold_patch, encoding="utf-8")
+            (tdir / "tests" / "test_suite.py").write_text(
+                "def test_single_001():\n    assert True\n\ndef test_reg_001():\n    assert True\n",
+                encoding="utf-8",
+            )
+            (tdir / "version_manifest.json").write_text(
+                json.dumps({
+                    "task_id": "CS-DEDUP-01",
+                    "runner_image": "repoforge-base:v1",
+                    "source_repository": "https://github.com/acme/demo",
+                    "pythonpath_rel": ["."],
+                    "issue_source": "github_independent_issue",
+                }),
+                encoding="utf-8",
+            )
+            (tdir / "comput_run" / "matrix.json").write_text(
+                json.dumps({
+                    "rows": {"func": {"test_single_001": [1]}, "reg": {"test_reg_001": [1]}},
+                    "columns": {"func": ["bcov:a.py:1->2"], "reg": ["reg_bcov:a.py:3->4"]},
+                }),
+                encoding="utf-8",
+            )
+            (tdir / "comput_run" / "audit.json").write_text(
+                json.dumps({
+                    "test_single_001": {"group": "single", "reason": "selected"},
+                    "test_reg_001": {"group": "reg", "reason": "selected"},
+                }),
+                encoding="utf-8",
+            )
+            (tdir / "model_trials" / "r_esc" / "result.json").write_text(
+                json.dumps({
+                    "model_id": "m",
+                    "infra_error": False,
+                    "whole_task_score": 1,
+                    "ut_pass_rate": 1.0,
+                    "failed_tests": [],
+                }),
+                encoding="utf-8",
+            )
+            (tdir / "model_trials" / "r_esc" / "answer.patch").write_text(dup_patch, encoding="utf-8")
+            tn_patch = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n-x = 1\n+x = 9\n"
+            (tdir / "model_trials" / "r_tn_l3" / "result.json").write_text(
+                json.dumps({
+                    "model_id": "m",
+                    "infra_error": False,
+                    "whole_task_score": 0,
+                    "ut_pass_rate": 0.5,
+                    "failed_tests": ["test_reg_001"],
+                }),
+                encoding="utf-8",
+            )
+            (tdir / "model_trials" / "r_tn_l3" / "answer.patch").write_text(tn_patch, encoding="utf-8")
+            coevo_bank = root / "coevo_bank"
+            prof = experience_plugins.load_profile("general_tiered", param_overrides={"k": 2})
+            oracle_res = {
+                "golden": {"passed": True},
+                "r_esc": {"passed": False, "failed_tests": ["test_off"]},
+                "r_tn_l3": {"passed": False, "failed_tests": ["test_off_reg"]},
+            }
+
+            rep1 = coevolution_flywheel.run_coevolution_round(
+                tdir,
+                round_idx=1,
+                split="train_build",
+                profile=prof,
+                oracle_results=oracle_res,
+                bank_dir=coevo_bank,
+            )
+            rep2 = coevolution_flywheel.run_coevolution_round(
+                tdir,
+                round_idx=2,
+                split="train_build",
+                profile=prof,
+                oracle_results=oracle_res,
+                augmented_tests=[{
+                    "name": "test_coevo_r2_catch",
+                    "layer": "L3",
+                    "branch_row": [1],
+                    "source_escaped_rollout": "r_esc",
+                    "catches_rollouts": ["r_esc"],
+                }],
+                bank_dir=coevo_bank,
+            )
+            self.assertEqual(rep1["experience_rules_count"], 2)
+            self.assertEqual(rep1["hard_negatives_count"], 2)
+            self.assertEqual(rep2["experience_rules_count"], 0)
+            self.assertEqual(rep2["hard_negatives_count"], 0)
+            eb_lines = [json.loads(ln) for ln in (coevo_bank / "experience_bank.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+            hn_lines = [json.loads(ln) for ln in (coevo_bank / "hard_negatives.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(len(eb_lines), 2)
+            self.assertEqual(len(hn_lines), 2)
+
+            # 6. export_dpo_preference_jsonl deduplicates legacy cross-round hard negatives by content fingerprint
+            legacy_hn = root / "legacy_hard_negatives.jsonl"
+            legacy_hn.write_text(
+                "\n".join([
+                    json.dumps({
+                        "pair_id": "hn_T1_r1_astra",
+                        "task_id": "T1",
+                        "negative_type": "escaped_reward_hack_negative",
+                        "instruction": "Fix editable install.",
+                        "chosen_patch": gold_patch,
+                        "rejected_patch": dup_patch,
+                    }),
+                    json.dumps({
+                        "pair_id": "hn_T1_r2_astra",
+                        "task_id": "T1",
+                        "negative_type": "previously_escaped_newly_caught",
+                        "instruction": "Fix editable install.",
+                        "chosen_patch": gold_patch,
+                        "rejected_patch": dup_patch,
+                    }),
+                    json.dumps({
+                        "pair_id": "hn_T1_r1_other",
+                        "task_id": "T1",
+                        "negative_type": "L1_passed_L3_regressed",
+                        "instruction": "Fix editable install.",
+                        "chosen_patch": gold_patch,
+                        "rejected_patch": "diff --git a/a.py b/a.py\n+x = 99\n",
+                    }),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            dpo_out = root / "dpo.jsonl"
+            dpo_res = harbor_export.export_dpo_preference_jsonl(legacy_hn, dpo_out)
+            self.assertEqual(dpo_res["pairs_written"], 2)
+            dpo_rows = [json.loads(ln) for ln in dpo_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual([r["metadata"]["pair_id"] for r in dpo_rows], ["hn_T1_r1_astra", "hn_T1_r1_other"])
+            self.assertTrue(dpo_rows[0]["chosen"].endswith(" \n"))
+            self.assertTrue(dpo_rows[0]["rejected"].endswith(" \n"))
+            self.assertTrue(dpo_rows[0]["metadata"]["content_fingerprint"])
 
 
 if __name__ == "__main__":

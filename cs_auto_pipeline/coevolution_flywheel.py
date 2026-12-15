@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextvars
+import hashlib
 import json
 import re
 import shlex
@@ -620,6 +621,42 @@ _LAYER_DEFAULTS_EN = {
 _HAS_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 
 
+def _norm_fp_text(text: Any) -> str:
+    return re.sub(r"\s+", " ", str(text or "").strip()).casefold()
+
+
+def _norm_fp_patch(patch: Any) -> str:
+    return str(patch or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def experience_rule_fingerprint(rec: dict[str, Any]) -> str:
+    """Deterministic content fingerprint for an experience rule (round/rollout-agnostic)."""
+    if not isinstance(rec, dict):
+        return ""
+    layer = str(rec.get("layer") or "").strip().upper()
+    anti = _norm_fp_text(rec.get("anti_pattern"))
+    viol = _norm_fp_text(rec.get("violated_contract"))
+    guard = _norm_fp_text(rec.get("guardrail_check"))
+    if not (anti or viol or guard):
+        return ""
+    payload = json.dumps([layer, anti, viol, guard], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
+def hard_negative_pair_fingerprint(rec: dict[str, Any]) -> str:
+    """Deterministic content fingerprint for a hard-negative preference pair (round/rollout-agnostic)."""
+    if not isinstance(rec, dict):
+        return ""
+    chosen = _norm_fp_patch(rec.get("chosen_patch") or rec.get("chosen"))
+    rejected = _norm_fp_patch(rec.get("rejected_patch") or rec.get("rejected"))
+    if not (chosen and rejected):
+        return ""
+    task_id = str(rec.get("task_id") or "").strip()
+    prompt = _norm_fp_text(rec.get("instruction") or rec.get("prompt"))
+    payload = json.dumps([task_id, prompt, chosen, rejected], ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+
+
 def distill_counterfactual_experience(
     *,
     task_id: str,
@@ -639,6 +676,7 @@ def distill_counterfactual_experience(
     ]
     ref_valid = str(valid_rs[0]["patch"]) if valid_rs else (golden_patch or "")
     rules: list[dict[str, Any]] = []
+    seen_fps: set[str] = set()
     for r in audited_rollouts:
         if r.get("quadrant") not in ("TN_CAUGHT", "FN_ESCAPED_DEFECT"):
             continue
@@ -719,22 +757,27 @@ def distill_counterfactual_experience(
                 "guardrail_check": guard_c,
                 "domain_tags": [primary.lower(), *triplet["contrast_signals"][:2]],
             }
-        rules.append(
-            {
-                "rule_id": f"exp_{task_id}_r{round_idx}_{r['rollout_id']}",
-                "layer": primary,
-                "lang": eff_lang,
-                "source_task_id": task_id,
-                "source_rollout_id": r["rollout_id"],
-                "round_idx": round_idx,
-                "anti_pattern": rule_obj["anti_pattern"],
-                "violated_contract": rule_obj["violated_contract"],
-                "guardrail_check": rule_obj["guardrail_check"],
-                "domain_tags": list(rule_obj.get("domain_tags") or []),
-                "contrast_signals": triplet["contrast_signals"],
-                "created_at": utc_now(),
-            }
-        )
+        rec = {
+            "rule_id": f"exp_{task_id}_r{round_idx}_{r['rollout_id']}",
+            "layer": primary,
+            "lang": eff_lang,
+            "source_task_id": task_id,
+            "source_rollout_id": r["rollout_id"],
+            "round_idx": round_idx,
+            "anti_pattern": rule_obj["anti_pattern"],
+            "violated_contract": rule_obj["violated_contract"],
+            "guardrail_check": rule_obj["guardrail_check"],
+            "domain_tags": list(rule_obj.get("domain_tags") or []),
+            "contrast_signals": triplet["contrast_signals"],
+            "created_at": utc_now(),
+        }
+        fp = experience_rule_fingerprint(rec)
+        if fp:
+            if fp in seen_fps:
+                continue
+            seen_fps.add(fp)
+            rec["content_fingerprint"] = fp
+        rules.append(rec)
     return rules
 
 
@@ -755,15 +798,25 @@ def format_experience_prompt_block(rules: list[dict[str, Any]], *, max_chars: in
         lines = ["## Cross-Task Engineering Checklist (distilled from prior failures, repo-agnostic)"]
     else:
         lines = ["## 跨任务工程自查清单（来自历史反事实蒸馏，通用原则非本题剧透）"]
-    for idx, r in enumerate(rules or [], 1):
+    seen_fps: set[str] = set()
+    kept_idx = 0
+    for r in rules or []:
+        if not isinstance(r, dict):
+            continue
         anti = str(r.get("anti_pattern") or "").strip()
         guard = str(r.get("guardrail_check") or "").strip()
         layer = str(r.get("layer") or "L1").strip().upper()
         if anti and guard and "diff --git" not in f"{anti} {guard}" and not has_code_identifiers(f"{anti} {guard}"):
+            fp = experience_rule_fingerprint(r)
+            if fp and fp in seen_fps:
+                continue
+            if fp:
+                seen_fps.add(fp)
+            kept_idx += 1
             if eff_lang == "en":
-                lines.append(f"{idx}. [{layer}] Pitfall: {anti} | Check: {guard}")
+                lines.append(f"{kept_idx}. [{layer}] Pitfall: {anti} | Check: {guard}")
             else:
-                lines.append(f"{idx}. [{layer}] 避坑：{anti}｜自查：{guard}")
+                lines.append(f"{kept_idx}. [{layer}] 避坑：{anti}｜自查：{guard}")
     return "\n".join(lines)[:max_chars] if len(lines) > 1 else ""
 
 
@@ -778,6 +831,8 @@ def retrieve_experience_rules(bank_path: Path, query_text: str, *, top_k: int = 
             rec = json.loads(ln)
         except Exception:
             continue
+        if not isinstance(rec, dict):
+            continue
         txt = " ".join([str(rec.get(k) or "") for k in (
             "anti_pattern",
             "violated_contract",
@@ -789,7 +844,19 @@ def retrieve_experience_rules(bank_path: Path, query_text: str, *, top_k: int = 
             rec,
         ))
     scored.sort(key=lambda x: (-x[0], -x[1]))
-    return [rec for _, _, rec in scored[:top_k]]
+    deduped: list[dict[str, Any]] = []
+    seen_fps: set[str] = set()
+    limit = max(0, int(top_k))
+    for _, _, rec in scored:
+        if len(deduped) >= limit:
+            break
+        fp = experience_rule_fingerprint(rec) or str(rec.get("content_fingerprint") or "").strip() or str(rec.get("rule_id") or "").strip()
+        if fp and fp in seen_fps:
+            continue
+        if fp:
+            seen_fps.add(fp)
+        deduped.append(rec)
+    return deduped
 
 
 def export_hard_negative_pairs(
@@ -822,9 +889,10 @@ def export_hard_negative_pairs(
     ) if best else 1.0
     sel_grp = {g: {t for t, a in audit.items() if a.get("group") == g and a.get("reason") == "selected"} for g in ("single", "pair", "reg")}
     pairs: list[dict[str, Any]] = []
+    seen_fps: set[str] = set()
 
     def _mk(r: dict[str, Any], pid: str, ntype: str, flayer: str, ftests: list[str], rate_def: float, ptxt: str) -> dict[str, Any]:
-        return {
+        rec = {
             "pair_id": pid,
             "task_id": task_id,
             "repo": repo,
@@ -845,6 +913,18 @@ def export_hard_negative_pairs(
             "rejected_rollout_id": str(r["rollout_id"]),
             "rejected_patch": ptxt,
         }
+        fp = hard_negative_pair_fingerprint(rec)
+        if fp:
+            rec["content_fingerprint"] = fp
+        return rec
+
+    def _append_unique(rec: dict[str, Any]) -> None:
+        fp = str(rec.get("content_fingerprint") or "")
+        if fp and fp in seen_fps:
+            return
+        if fp:
+            seen_fps.add(fp)
+        pairs.append(rec)
 
     for r in audited_rollouts:
         raw_ptxt = str(r.get("patch") or "")
@@ -853,7 +933,7 @@ def export_hard_negative_pairs(
             continue
         if quad in ("TP_CORRECT", "FP_BRITTLE_REJECTION"):
             if str(r.get("trajectory_quality") or "high") == "degenerate" and (s_rew is None or safe_float(s_rew, 0.68) < chosen_rew):
-                pairs.append(_mk(r, f"hn_{task_id}_r{round_idx}_{rid}_proc", "degenerate_process_negative", "process", [], 1.0, ptxt))
+                _append_unique(_mk(r, f"hn_{task_id}_r{round_idx}_{rid}_proc", "degenerate_process_negative", "process", [], 1.0, ptxt))
             continue
         if quad not in ("TN_CAUGHT", "FN_ESCAPED_DEFECT") or (s_rew is not None and safe_float(s_rew, 0.0) >= chosen_rew):
             continue
@@ -869,31 +949,53 @@ def export_hard_negative_pairs(
             nt, fl = "partial_fix_hard_negative", "L1"
         else:
             continue
-        pairs.append(_mk(r, f"hn_{task_id}_r{round_idx}_{rid}", nt, fl, sorted(fset), 0.0, ptxt))
+        _append_unique(_mk(r, f"hn_{task_id}_r{round_idx}_{rid}", nt, fl, sorted(fset), 0.0, ptxt))
     return pairs
 
 
-def _append_jsonl(path: Path, records: list[dict[str, Any]], *, dedup_key: str | None = None) -> int:
+def _append_jsonl(
+    path: Path,
+    records: list[dict[str, Any]],
+    *,
+    dedup_key: str | None = None,
+    fingerprint_fn=None,
+) -> int:
     if not records:
         return 0
     path.parent.mkdir(parents=True, exist_ok=True)
-    seen: set[str] = set()
-    if dedup_key and path.is_file():
+    seen_keys: set[str] = set()
+    seen_fps: set[str] = set()
+    if (dedup_key or fingerprint_fn is not None) and path.is_file():
         for ln in path.read_text(encoding="utf-8", errors="ignore").splitlines():
             try:
-                if (v := json.loads(ln).get(dedup_key)) is not None:
-                    seen.add(str(v))
+                obj = json.loads(ln)
             except Exception:
                 continue
+            if not isinstance(obj, dict):
+                continue
+            if dedup_key and (v := obj.get(dedup_key)) is not None:
+                kv = str(v).strip()
+                if kv:
+                    seen_keys.add(kv)
+            if fingerprint_fn is not None:
+                fp = str(fingerprint_fn(obj) or obj.get("content_fingerprint") or "").strip()
+                if fp:
+                    seen_fps.add(fp)
     written = 0
     with path.open("a", encoding="utf-8") as fh:
         for rec in records:
-            kv = str(rec.get(dedup_key) or "") if dedup_key else ""
-            if kv and kv in seen:
+            if not isinstance(rec, dict):
+                continue
+            kv = str(rec.get(dedup_key) or "").strip() if dedup_key else ""
+            fp = str(fingerprint_fn(rec) or rec.get("content_fingerprint") or "").strip() if fingerprint_fn is not None else ""
+            if (kv and kv in seen_keys) or (fp and fp in seen_fps):
                 continue
             if kv:
-                seen.add(kv)
-            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                seen_keys.add(kv)
+            if fp:
+                seen_fps.add(fp)
+            out_rec = rec if (not fp or rec.get("content_fingerprint")) else {**rec, "content_fingerprint": fp}
+            fh.write(json.dumps(out_rec, ensure_ascii=False) + "\n")
             written += 1
     return written
 
@@ -1073,6 +1175,7 @@ def run_coevolution_round(
             write_json(out_dir / "selection_trace.json", prev_trace)
             chosen_ex = [n.name for n in ast.parse(active_suite_code).body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")]
             c_rules, c_hns = [], []
+            n_exp_written = n_hn_written = 0
             if round_idx == 1 and any(r.get("quadrant") == "TN_CAUGHT" for r in audited):
                 c_rules = distill_counterfactual_experience(
                     task_id=manifest["task_id"],
@@ -1094,8 +1197,18 @@ def run_coevolution_round(
                     audit=audit_data,
                     issue_source=issue_src,
                 )
-                _append_jsonl(bank_root / "experience_bank.jsonl", c_rules, dedup_key="rule_id")
-                _append_jsonl(bank_root / "hard_negatives.jsonl", c_hns, dedup_key="pair_id")
+                n_exp_written = _append_jsonl(
+                    bank_root / "experience_bank.jsonl",
+                    c_rules,
+                    dedup_key="rule_id",
+                    fingerprint_fn=experience_rule_fingerprint,
+                )
+                n_hn_written = _append_jsonl(
+                    bank_root / "hard_negatives.jsonl",
+                    c_hns,
+                    dedup_key="pair_id",
+                    fingerprint_fn=hard_negative_pair_fingerprint,
+                )
             from reviewer_mill import export_rollouts_to_proof_artifacts
             export_rollouts_to_proof_artifacts(task_dir, audited)
             return _mk_report(
@@ -1120,8 +1233,8 @@ def run_coevolution_round(
                 hcols=[],
                 chosen=chosen_ex,
                 r_rounds=prev_trace.get("reset_rounds", 0),
-                n_exp=len(c_rules),
-                n_hn=len(c_hns),
+                n_exp=n_exp_written,
+                n_hn=n_hn_written,
             )
 
         eff_aug = list(augmented_tests or [])
@@ -1238,8 +1351,18 @@ def run_coevolution_round(
             )
             write_json(out_dir / "audit.json", evolved["audit"])
         write_json(out_dir / "selection_trace.json", evolved["selection_trace"])
-        _append_jsonl(bank_root / "experience_bank.jsonl", exp_rules, dedup_key="rule_id")
-        _append_jsonl(bank_root / "hard_negatives.jsonl", hard_negs, dedup_key="pair_id")
+        n_exp_written = _append_jsonl(
+            bank_root / "experience_bank.jsonl",
+            exp_rules,
+            dedup_key="rule_id",
+            fingerprint_fn=experience_rule_fingerprint,
+        )
+        n_hn_written = _append_jsonl(
+            bank_root / "hard_negatives.jsonl",
+            hard_negs,
+            dedup_key="pair_id",
+            fingerprint_fn=hard_negative_pair_fingerprint,
+        )
         from reviewer_mill import export_rollouts_to_proof_artifacts
         export_rollouts_to_proof_artifacts(task_dir, distill_rs)
         return _mk_report(
@@ -1258,8 +1381,8 @@ def run_coevolution_round(
             hcols=evolved["hybrid_rollout_cols_added"],
             chosen=evolved["chosen_tests"],
             r_rounds=evolved["selection_trace"].get("reset_rounds", 0),
-            n_exp=len(exp_rules),
-            n_hn=len(hard_negs),
+            n_exp=n_exp_written,
+            n_hn=n_hn_written,
         )
     finally:
         if tok is not None:

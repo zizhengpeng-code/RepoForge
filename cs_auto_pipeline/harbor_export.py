@@ -382,6 +382,7 @@ def export_dpo_preference_jsonl(source_path: Path, out_file: Path) -> dict[str, 
     out_file.parent.mkdir(parents=True, exist_ok=True)
     written = auto_idx = 0
     seen_ids: set[str] = set()
+    seen_fps: set[str] = set()
     lines_out: list[str] = []
     for raw_ln in src.read_text(encoding="utf-8", errors="ignore").splitlines():
         if not (raw_ln := raw_ln.strip()):
@@ -399,7 +400,14 @@ def export_dpo_preference_jsonl(source_path: Path, out_file: Path) -> dict[str, 
         chosen = (raw_c.rstrip("\r\n") + "\n") if raw_c.strip() else ""
         rejected = (raw_r.rstrip("\r\n") + "\n") if raw_r.strip() else ""
         prompt = str(rec.get("instruction") or "").strip()
-        if not (prompt and chosen and rejected) or chosen == rejected:
+        chosen_norm = chosen.replace("\r\n", "\n").replace("\r", "\n").strip()
+        rejected_norm = rejected.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not (prompt and chosen_norm and rejected_norm) or chosen_norm == rejected_norm:
+            continue
+        prompt_norm = re.sub(r"\s+", " ", prompt).casefold()
+        fp_payload = json.dumps([prompt_norm, chosen_norm, rejected_norm], ensure_ascii=False, separators=(",", ":"))
+        fp = hashlib.sha256(fp_payload.encode("utf-8")).hexdigest()[:24]
+        if fp in seen_fps:
             continue
         if raw_pid:
             pid = raw_pid
@@ -409,9 +417,10 @@ def export_dpo_preference_jsonl(source_path: Path, out_file: Path) -> dict[str, 
             pid = f"pair_{auto_idx}"
             auto_idx += 1
         seen_ids.add(pid)
+        seen_fps.add(fp)
         lines_out.append(json.dumps({
             "prompt": prompt, "chosen": chosen, "rejected": rejected,
-            "metadata": {k: rec.get(k, d) for k, d in (("task_id", None), ("repo", None), ("negative_type", None), ("failed_layer", None), ("failed_tests", []), ("issue_source", None), ("agent_driver", None), ("behavioral_penalty", 0.0), ("shaped_reward", None), ("trajectory_quality", None), ("penalty_reasons", []), ("chosen_source", None), ("rejected_rollout_id", None))} | {"pair_id": pid},
+            "metadata": {k: rec.get(k, d) for k, d in (("task_id", None), ("repo", None), ("negative_type", None), ("failed_layer", None), ("failed_tests", []), ("issue_source", None), ("agent_driver", None), ("behavioral_penalty", 0.0), ("shaped_reward", None), ("trajectory_quality", None), ("penalty_reasons", []), ("chosen_source", None), ("rejected_rollout_id", None))} | {"pair_id": pid, "content_fingerprint": fp},
         }, ensure_ascii=False))
         written += 1
     _write_lf(out_file, "\n".join(lines_out) + ("\n" if lines_out else ""))
