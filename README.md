@@ -212,9 +212,12 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 
 ### 2. Ready-to-Train RLVR / DPO Hard Negatives (`hard_negatives.jsonl`)
 
+Deduplicated across co-evolution rounds and `dpo-jsonl` exports by normalized `(task_id, instruction, chosen_patch, rejected_patch)` SHA-256 `content_fingerprint` (round/rollout-agnostic, preserving exact diff trailing spaces):
+
 ```json
 {
   "pair_id": "hn_CS-AUTO-02-poetry-d447da_r1_solver_cheap_run1",
+  "content_fingerprint": "9f3c7e1a4b208d6c5a1e04f2",
   "repo": "python-poetry/poetry",
   "issue_source": "github_independent_issue",
   "negative_type": "previously_escaped_newly_caught",
@@ -228,11 +231,12 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 
 ### 3. Transferable Cross-Task Debugging Checklists (`experience_bank.jsonl`)
 
-Strictly de-identified (zero file paths, zero code identifiers, zero diff leaks — safe to inject into `held_out_eval`):
+Strictly de-identified (zero file paths, zero code identifiers, zero diff leaks — safe to inject into `held_out_eval`), and deduplicated on write and `top_k` retrieval by normalized `(layer, anti_pattern, violated_contract, guardrail_check)` SHA-256 `content_fingerprint` so duplicate rules never waste prompt slots:
 
 ```json
 {
   "rule_id": "exp_CS-AUTO-02-poetry-d447da_r1_solver_cheap_run1",
+  "content_fingerprint": "4a8b1d9c6e2f0357b914c8de",
   "layer": "L3",
   "anti_pattern": "Modifying shared utility or state-transition logic inadvertently breaks existing behavior of sibling APIs",
   "violated_contract": "Regression introduced in untouched public sibling interfaces",
@@ -250,7 +254,7 @@ End-to-end validation across three external repositories (`pallets/click`, `pyth
 | **`python-poetry/poetry`** (`#11022`) | PASS (MIT) · `784 MB` · `17.4s` · 0 dep repairs | `199 → 6 → 2/4` | **`FROZEN_BUCKETED`** (`easy_or_single_trap`, 16 UTs, 3× zero-FP) | Stage 4 2-round co-evolution: `escape_rate` **`100% → 50% → 0%`**, `verifier_accuracy` **`0% → 50% → 100%`**, `FP=0%` (`traps_rejected=2/2`) · Detached Harbor (evolved): **`base=0 / solve=1`** |
 | **`pallets/click`** (`#2956`) | PASS (BSD-3) · `691 MB` · `15.0s` · 0 dep repairs | `200 → 1 → 1/1` | `REJECT` (`pair < 3`) | Filtered honestly by compositional-pair floor before Stage 3 |
 
-- **Overall**: **3/3 (100%)** first-try isolated Docker repo builds (`0` dependency repairs), **4/6 (66.7%)** Stage 1B F2P/ablation pass rate, **2/2 (100%)** detached zero-network Harbor `base=0 / solve=1` verification pass rate, and **5** experience rules + **4** DPO hard-negative pairs distilled.
+- **Overall**: **3/3 (100%)** first-try isolated Docker repo builds (`0` dependency repairs), **4/6 (66.7%)** Stage 1B F2P/ablation pass rate, **2/2 (100%)** detached zero-network Harbor `base=0 / solve=1` verification pass rate, and **3** unique experience rules + **2** unique DPO hard-negative pairs distilled (deduplicated via `content_fingerprint` from 5 raw rules / 4 raw pairs across multi-round co-evolution).
 
 ---
 

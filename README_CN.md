@@ -203,11 +203,12 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
             assert len(operations) == 1 and operations[0].skipped
 ```
 
-同时自动吐出可直接喂给 RLVR / DPO / GRPO 的偏好对（`hard_negatives.jsonl`）与跨任务避坑清单（`experience_bank.jsonl`）：
+同时自动吐出可直接喂给 RLVR / DPO / GRPO 的偏好对（`hard_negatives.jsonl`，写入与 `dpo-jsonl` 导出均按归一化 `(task_id, instruction, chosen_patch, rejected_patch)` 的 SHA-256 `content_fingerprint` 跨轮去重，并保持补丁上下文空格原样）：
 
 ```json
 {
   "pair_id": "hn_CS-AUTO-02-poetry-d447da_r1_solver_cheap_run1",
+  "content_fingerprint": "9f3c7e1a4b208d6c5a1e04f2",
   "negative_type": "previously_escaped_newly_caught",
   "failed_layer": "L3",
   "failed_tests": ["test_coevo_r1_1_ignore_develop_for_non_editable_sources"],
@@ -215,11 +216,12 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 }
 ```
 
-以及严格脱敏、零文件路径/零代码符号泄漏的跨任务避坑清单（`experience_bank.jsonl`，可安全盲注入 `held_out_eval`）：
+以及严格脱敏、零文件路径/零代码符号泄漏的跨任务避坑清单（`experience_bank.jsonl`，可安全盲注入 `held_out_eval`；写入与 `top_k` 检索均按归一化 `(layer, anti_pattern, violated_contract, guardrail_check)` 的 `content_fingerprint` 去重，杜绝跨轮重复规则占用提示词名额）：
 
 ```json
 {
   "rule_id": "exp_CS-AUTO-02-poetry-d447da_r1_solver_cheap_run1",
+  "content_fingerprint": "4a8b1d9c6e2f0357b914c8de",
   "layer": "L3",
   "anti_pattern": "修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为",
   "violated_contract": "周边未改动公开接口出现回归",
@@ -237,7 +239,7 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 | **`python-poetry/poetry`**（`#11022`） | PASS（MIT）· `784 MB` · `17.4s` · 0 次修补 | `199 → 6 → 2/4` | **`FROZEN_BUCKETED`**（`easy_or_single_trap`，16 测，3× 零误杀） | Stage 4 两轮协同演化：逃逸率 **`100% → 50% → 0%`**、准确率 **`0% → 50% → 100%`**、误杀率 **`0%`**（`traps_rejected=2/2`）· 演化后 Harbor 独立复验：**`base=0 / solve=1`** |
 | **`pallets/click`**（`#2956`） | PASS（BSD-3）· `691 MB` · `15.0s` · 0 次修补 | `200 → 1 → 1/1` | `REJECT`（`pair < 3`） | 在进入 Stage 3 前被组合测试下限准确拦截 |
 
-- **汇总**：目标仓零污染 Docker 镜像 **3/3（100%）** 一次构建成功（0 次依赖修补）、Stage 1B 离线 F2P/消融通过率 **4/6（66.7%）**、导出 Harbor 题包脱离框架断网复验通过率 **2/2（100%，`base=0 / solve=1`）**，共沉淀 **5** 条跨任务经验规则与 **4** 条 DPO 难负例。
+- **汇总**：目标仓零污染 Docker 镜像 **3/3（100%）** 一次构建成功（0 次依赖修补）、Stage 1B 离线 F2P/消融通过率 **4/6（66.7%）**、导出 Harbor 题包脱离框架断网复验通过率 **2/2（100%，`base=0 / solve=1`）**，跨轮内容指纹去重后共沉淀 **3** 条唯一跨任务经验规则与 **2** 对唯一 DPO 难负例（去重前原始跨轮记录为 5 条规则 / 4 对难负例）。
 
 ---
 
