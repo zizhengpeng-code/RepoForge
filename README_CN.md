@@ -227,6 +227,18 @@ def test_coevo_r1_1_ignore_develop_for_non_editable_sources():
 }
 ```
 
+### 多外部仓库端到端实测指标（Stage 0 → Stage 4 → 脱离框架 Harbor 复验）
+
+在 `pallets/click`、`python-poetry/poetry`、`pallets/flask` 三个外部开源仓上按 `--profile general_tiered --depth 200 --min-files-caught 2` 执行全链路实测：
+
+| 测试仓库 | Stage 0 & Stage 1B 镜像构建 | Stage 1A → 1B 漏斗 | Stage 2 盲测与 3× 冻结 | Stage 3–4 演化与脱离框架 Harbor 断网复验 |
+| :--- | :--- | :---: | :--- | :--- |
+| **`pallets/flask`**（`#6096`） | PASS（BSD-3）· `695 MB` · `6.3s` · 0 次修补 | `200 → 1 → 1/1` | **`FROZEN_PASS`**（`code_sense_hard`，16 测，2/2 文件，100% 可观测 hunk） | Stage 3 强弱分差 **`+87.5%`**（`100%` vs `12.5%`，0 `infra_error`）· 机械门禁 **`PROMOTE_TO_RL_POOL`**（trap 3/3 拦截、alt 1/1 放行）· 正式 Harbor（`task.toml`）：**`base=0 / solve=1`** |
+| **`python-poetry/poetry`**（`#11022`） | PASS（MIT）· `784 MB` · `17.4s` · 0 次修补 | `199 → 6 → 2/4` | **`FROZEN_BUCKETED`**（`easy_or_single_trap`，16 测，3× 零误杀） | Stage 4 两轮协同演化：逃逸率 **`100% → 50% → 0%`**、准确率 **`0% → 50% → 100%`**、误杀率 **`0%`**（`traps_rejected=2/2`）· 演化后 Harbor 独立复验：**`base=0 / solve=1`** |
+| **`pallets/click`**（`#2956`） | PASS（BSD-3）· `691 MB` · `15.0s` · 0 次修补 | `200 → 1 → 1/1` | `REJECT`（`pair < 3`） | 在进入 Stage 3 前被组合测试下限准确拦截 |
+
+- **汇总**：目标仓零污染 Docker 镜像 **3/3（100%）** 一次构建成功（0 次依赖修补）、Stage 1B 离线 F2P/消融通过率 **4/6（66.7%）**、导出 Harbor 题包脱离框架断网复验通过率 **2/2（100%，`base=0 / solve=1`）**，共沉淀 **5** 条跨任务经验规则与 **4** 条 DPO 难负例。
+
 ---
 
 ## 四套开箱即用档位（与自由调参旋钮）

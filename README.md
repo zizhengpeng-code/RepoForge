@@ -240,6 +240,18 @@ Strictly de-identified (zero file paths, zero code identifiers, zero diff leaks 
 }
 ```
 
+### 4. Multi-Repo External Pilot Metrics (Stage 0 → Stage 4 → Detached Harbor)
+
+End-to-end validation across three external repositories (`pallets/click`, `python-poetry/poetry`, `pallets/flask` using `--profile general_tiered`, `--depth 200`, `--min-files-caught 2`):
+
+| Repository | Stage 0 & 1B Docker Build | Stage 1A → 1B Yield | Stage 2 Calibration | Stage 3–4 & Detached Harbor Verification (`--network none`) |
+| :--- | :--- | :---: | :--- | :--- |
+| **`pallets/flask`** (`#6096`) | PASS (BSD-3) · `695 MB` · `6.3s` · 0 dep repairs | `200 → 1 → 1/1` | **`FROZEN_PASS`** (`code_sense_hard`, 16 UTs, 2/2 files, 100% obs hunks) | Stage 3 strong vs. weak gap **`+87.5%`** (`100%` vs `12.5%`, 0 `infra_error`) · Mechanical Gate **`PROMOTE_TO_RL_POOL`** (3/3 traps rejected, 1/1 alt accepted) · Formal Harbor (`task.toml`): **`base=0 / solve=1`** |
+| **`python-poetry/poetry`** (`#11022`) | PASS (MIT) · `784 MB` · `17.4s` · 0 dep repairs | `199 → 6 → 2/4` | **`FROZEN_BUCKETED`** (`easy_or_single_trap`, 16 UTs, 3× zero-FP) | Stage 4 2-round co-evolution: `escape_rate` **`100% → 50% → 0%`**, `verifier_accuracy` **`0% → 50% → 100%`**, `FP=0%` (`traps_rejected=2/2`) · Detached Harbor (evolved): **`base=0 / solve=1`** |
+| **`pallets/click`** (`#2956`) | PASS (BSD-3) · `691 MB` · `15.0s` · 0 dep repairs | `200 → 1 → 1/1` | `REJECT` (`pair < 3`) | Filtered honestly by compositional-pair floor before Stage 3 |
+
+- **Overall**: **3/3 (100%)** first-try isolated Docker repo builds (`0` dependency repairs), **4/6 (66.7%)** Stage 1B F2P/ablation pass rate, **2/2 (100%)** detached zero-network Harbor `base=0 / solve=1` verification pass rate, and **5** experience rules + **4** DPO hard-negative pairs distilled.
+
 ---
 
 ## Built-in Profiles
