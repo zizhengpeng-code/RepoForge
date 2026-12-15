@@ -51,7 +51,15 @@ def inspect_test_function_for_fnr_flags(
         ("MEDIUM", "建议抽查：存在报错文案匹配/内部反射或 repr 断言，确认是否属于题面约定行为。") if "MEDIUM" in sevs else
         ("LOW", "大概率为真实漏修深坑（纯公开行为断言，未发现内部耦合信号），切勿删测。")
     )
-    return {"test_name": test_name, "risk": risk, "flag_count": len(flags), "flags": flags, "recommendation": rec, "failure_excerpt": (failure_trace or "")[-450:], "source_preview": "\n".join(func_source.splitlines()[:28])}
+    return {
+        "test_name": test_name,
+        "risk": risk,
+        "flag_count": len(flags),
+        "flags": flags,
+        "recommendation": rec,
+        "failure_excerpt": (failure_trace or "")[-450:],
+        "source_preview": "\n".join(func_source.splitlines()[:28]),
+    }
 
 
 def audit_trial_for_suspected_fnr(task_dir: Path, trial_dir: Path, *, write_outputs: bool = True) -> dict[str, Any]:
@@ -69,10 +77,26 @@ def audit_trial_for_suspected_fnr(task_dir: Path, trial_dir: Path, *, write_outp
     for tname in list(res.get("failed_tests") or []):
         info, trace = funcs.get(tname), junit_failures.get(tname, "")
         if not info:
-            items.append({"test_name": tname, "risk": "HIGH", "flag_count": 1, "flags": [{"code": "missing_test_source", "severity": "HIGH", "detail": "failed test not found in top-level test_suite.py"}], "recommendation": "检查测试名是否来自动态参数化或收集错误。", "failure_excerpt": trace[-450:], "source_preview": ""})
+            items.append({
+                "test_name": tname,
+                "risk": "HIGH",
+                "flag_count": 1,
+                "flags": [{"code": "missing_test_source", "severity": "HIGH", "detail": "failed test not found in top-level test_suite.py"}],
+                "recommendation": "检查测试名是否来自动态参数化或收集错误。",
+                "failure_excerpt": trace[-450:],
+                "source_preview": "",
+            })
             continue
-        item = inspect_test_function_for_fnr_flags(tname, info["node"], info["source"], full_source=suite_code, contract_text_lower=contract_lower, failure_trace=trace)
-        item["line_span"] = [info["start_line"], info["end_line"]]; items.append(item)
+        item = inspect_test_function_for_fnr_flags(
+            tname,
+            info["node"],
+            info["source"],
+            full_source=suite_code,
+            contract_text_lower=contract_lower,
+            failure_trace=trace,
+        )
+        item["line_span"] = [info["start_line"], info["end_line"]]
+        items.append(item)
 
     report = {
         "audit_type": "read_only_suspected_fnr_checklist", "auto_delete_allowed": False, "generated_at": utc_now(),
@@ -110,10 +134,14 @@ def render_suspected_fnr_markdown(report: dict[str, Any], *, suite_path: Path | 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Read-only suspected-FNR checklist generator for SOTA Stage 3 trials.")
-    ap.add_argument("--task-dir", required=True); ap.add_argument("--trial-dir", required=True)
+    ap.add_argument("--task-dir", required=True)
+    ap.add_argument("--trial-dir", required=True)
     args = ap.parse_args()
     rep = audit_trial_for_suspected_fnr(Path(args.task_dir), Path(args.trial_dir), write_outputs=True)
-    print(f"[FNR-AUDIT] {rep['task_id']}/{rep['trial_name']} ({rep['ut_passed']}/{rep['ut_total']}): HIGH={rep['summary']['HIGH']} MEDIUM={rep['summary']['MEDIUM']} LOW={rep['summary']['LOW']}", flush=True)
+    print(
+        f"[FNR-AUDIT] {rep['task_id']}/{rep['trial_name']} ({rep['ut_passed']}/{rep['ut_total']}): HIGH={rep['summary']['HIGH']} MEDIUM={rep['summary']['MEDIUM']} LOW={rep['summary']['LOW']}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

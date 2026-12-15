@@ -2,7 +2,16 @@
 """Zero-dependency stdlib Python coding agent for isolated Stage 3 evaluation containers."""
 from __future__ import annotations
 
-import argparse, fnmatch, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+import argparse
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 WORKSPACE_ROOT = Path.cwd().resolve()
@@ -14,16 +23,72 @@ _BINARY_EXTS = frozenset({".pyc", ".so", ".dll", ".png", ".jpg", ".gif", ".zip",
 
 
 def _tool_spec(name: str, desc: str, props: dict, req: tuple[str, ...] = ()) -> dict:
-    return {"name": name, "description": desc, "input_schema": {"type": "object", "properties": props, **({"required": list(req)} if req else {})}}
+    return {
+        "name": name,
+        "description": desc,
+        "input_schema": {"type": "object", "properties": props, **({"required": list(req)} if req else {})},
+    }
 
 
 TOOLS = [
-    _tool_spec("run_bash", "Run a shell command inside the repository workspace (/workspace/repo). Returns exit code and stdout/stderr.", {"command": {"type": "string", "description": "Shell command to execute."}, "timeout_sec": {"type": "integer", "description": "Timeout in seconds (default 60, max 120)."}}, ("command",)),
-    _tool_spec("read_file", "Read a line range from a file inside the repository workspace with 1-based line numbers.", {"path": {"type": "string", "description": "Relative path from workspace root."}, "start_line": {"type": "integer", "description": "1-based inclusive start line (default 1)."}, "end_line": {"type": "integer", "description": "1-based inclusive end line (default start_line + 199)."}}, ("path",)),
-    _tool_spec("edit_file", "Replace an exact text block in a repository file. Provide enough surrounding context so old_text matches uniquely.", {"path": {"type": "string", "description": "Relative path from workspace root."}, "old_text": {"type": "string", "description": "Exact existing text to replace."}, "new_text": {"type": "string", "description": "Replacement text."}, "replace_all": {"type": "boolean", "description": "Replace all occurrences (default false)."}}, ("path", "old_text", "new_text")),
-    _tool_spec("write_file", "Create or overwrite a text file inside the repository workspace.", {"path": {"type": "string", "description": "Relative path from workspace root."}, "content": {"type": "string", "description": "Full file contents."}}, ("path", "content")),
-    _tool_spec("search_text", "Regex search across files in the repository workspace. Returns matching file:line:text entries.", {"pattern": {"type": "string", "description": "Regular expression pattern to search."}, "path": {"type": "string", "description": "Optional relative directory or file path (default '.')."}, "max_results": {"type": "integer", "description": "Maximum matching lines to return (default 40)."}}, ("pattern",)),
-    _tool_spec("list_files", "List files in the repository workspace matching an optional glob pattern (e.g. '*.py' or '*migration*').", {"path": {"type": "string", "description": "Relative directory path (default '.')."}, "pattern": {"type": "string", "description": "Optional filename/path glob pattern (default '*')."}, "max_results": {"type": "integer", "description": "Maximum file paths to return (default 80)."}}),
+    _tool_spec(
+        "run_bash",
+        "Run a shell command inside the repository workspace (/workspace/repo). Returns exit code and stdout/stderr.",
+        {
+            "command": {"type": "string", "description": "Shell command to execute."},
+            "timeout_sec": {"type": "integer", "description": "Timeout in seconds (default 60, max 120)."},
+        },
+        ("command",),
+    ),
+    _tool_spec(
+        "read_file",
+        "Read a line range from a file inside the repository workspace with 1-based line numbers.",
+        {
+            "path": {"type": "string", "description": "Relative path from workspace root."},
+            "start_line": {"type": "integer", "description": "1-based inclusive start line (default 1)."},
+            "end_line": {"type": "integer", "description": "1-based inclusive end line (default start_line + 199)."},
+        },
+        ("path",),
+    ),
+    _tool_spec(
+        "edit_file",
+        "Replace an exact text block in a repository file. Provide enough surrounding context so old_text matches uniquely.",
+        {
+            "path": {"type": "string", "description": "Relative path from workspace root."},
+            "old_text": {"type": "string", "description": "Exact existing text to replace."},
+            "new_text": {"type": "string", "description": "Replacement text."},
+            "replace_all": {"type": "boolean", "description": "Replace all occurrences (default false)."},
+        },
+        ("path", "old_text", "new_text"),
+    ),
+    _tool_spec(
+        "write_file",
+        "Create or overwrite a text file inside the repository workspace.",
+        {
+            "path": {"type": "string", "description": "Relative path from workspace root."},
+            "content": {"type": "string", "description": "Full file contents."},
+        },
+        ("path", "content"),
+    ),
+    _tool_spec(
+        "search_text",
+        "Regex search across files in the repository workspace. Returns matching file:line:text entries.",
+        {
+            "pattern": {"type": "string", "description": "Regular expression pattern to search."},
+            "path": {"type": "string", "description": "Optional relative directory or file path (default '.')."},
+            "max_results": {"type": "integer", "description": "Maximum matching lines to return (default 40)."},
+        },
+        ("pattern",),
+    ),
+    _tool_spec(
+        "list_files",
+        "List files in the repository workspace matching an optional glob pattern (e.g. '*.py' or '*migration*').",
+        {
+            "path": {"type": "string", "description": "Relative directory path (default '.')."},
+            "pattern": {"type": "string", "description": "Optional filename/path glob pattern (default '*')."},
+            "max_results": {"type": "integer", "description": "Maximum file paths to return (default 80)."},
+        },
+    ),
 ]
 
 SYSTEM_PROMPT = (
@@ -39,63 +104,78 @@ SYSTEM_PROMPT = (
 def _safe_resolve(rel_path: str) -> Path:
     ws_root = WORKSPACE_ROOT.resolve()
     p = (ws_root / rel_path).resolve()
-    try: p.relative_to(ws_root)
-    except ValueError as exc: raise ValueError(f"path escapes workspace root: {rel_path}") from exc
+    try:
+        p.relative_to(ws_root)
+    except ValueError as exc:
+        raise ValueError(f"path escapes workspace root: {rel_path}") from exc
     return p
 
 
 def _is_protected_path(resolved_path: Path, protected: tuple[str, ...] | list[str] | None = None) -> str | None:
-    try: rel = resolved_path.relative_to(WORKSPACE_ROOT.resolve()).as_posix()
-    except ValueError: return str(resolved_path)
+    try:
+        rel = resolved_path.relative_to(WORKSPACE_ROOT.resolve()).as_posix()
+    except ValueError:
+        return str(resolved_path)
     for prot in (PROTECTED_PATHS if protected is None else protected):
-        if (p_norm := str(prot or "").strip().strip("/")) and (rel == p_norm or rel.startswith(p_norm + "/")): return rel
+        if (p_norm := str(prot or "").strip().strip("/")) and (rel == p_norm or rel.startswith(p_norm + "/")):
+            return rel
     return None
 
 
 def _truncate(text: str, limit: int = MAX_TOOL_OUT_CHARS) -> str:
-    if len(text) <= limit: return text
+    if len(text) <= limit:
+        return text
     half = limit // 2 - 40
     return text[:half] + f"\n... [truncated {len(text) - limit} chars] ...\n" + text[-half:]
 
 
 def _compact_messages_if_needed(messages: list[dict], *, max_chars: int = MAX_CONTEXT_CHARS, keep_recent: int = 12) -> int:
-    if len(json.dumps(messages, ensure_ascii=False)) <= max_chars or len(messages) <= keep_recent + 1: return 0
+    if len(json.dumps(messages, ensure_ascii=False)) <= max_chars or len(messages) <= keep_recent + 1:
+        return 0
     compacted = 0
     for msg in messages[1 : max(1, len(messages) - keep_recent)]:
         if isinstance(content := msg.get("content"), list):
             for blk in content:
                 if isinstance(blk, dict) and blk.get("type") == "tool_result" and isinstance(c := blk.get("content"), str) and len(c) > 600:
-                    blk["content"] = c[:320] + f"\n... [compacted {len(c) - 480} chars from earlier turn] ...\n" + c[-160:]; compacted += 1
+                    blk["content"] = c[:320] + f"\n... [compacted {len(c) - 480} chars from earlier turn] ...\n" + c[-160:]
+                    compacted += 1
     return compacted
 
 
 def _apply_prompt_cache_markers(system_text: str, tools: list[dict], messages: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
     sys_blocks = [{"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}]
     cached_tools = [dict(t) for t in tools]
-    if cached_tools: cached_tools[-1] = {**cached_tools[-1], "cache_control": {"type": "ephemeral"}}
+    if cached_tools:
+        cached_tools[-1] = {**cached_tools[-1], "cache_control": {"type": "ephemeral"}}
     cached_msgs = json.loads(json.dumps(messages, ensure_ascii=False))
     for m in reversed(cached_msgs):
         if m.get("role") == "user":
             c = m.get("content")
-            if isinstance(c, str): m["content"] = [{"type": "text", "text": c, "cache_control": {"type": "ephemeral"}}]
-            elif isinstance(c, list) and c and isinstance(c[-1], dict): c[-1]["cache_control"] = {"type": "ephemeral"}
+            if isinstance(c, str):
+                m["content"] = [{"type": "text", "text": c, "cache_control": {"type": "ephemeral"}}]
+            elif isinstance(c, list) and c and isinstance(c[-1], dict):
+                c[-1]["cache_control"] = {"type": "ephemeral"}
             break
     return sys_blocks, cached_tools, cached_msgs
 
 
 def _iter_ws_files(target: Path, ws_root: Path):
     for fp in ([target] if target.is_file() else (sorted(target.rglob("*")) if target.is_dir() else [])):
-        if not fp.is_file() or any(part in _SKIP_DIRS for part in fp.parts): continue
+        if not fp.is_file() or any(part in _SKIP_DIRS for part in fp.parts):
+            continue
         try:
-            if not (fp_res := fp.resolve()).is_relative_to(ws_root): continue
-        except OSError: continue
+            if not (fp_res := fp.resolve()).is_relative_to(ws_root):
+                continue
+        except OSError:
+            continue
         yield fp, fp_res, fp.relative_to(ws_root).as_posix()
 
 
 def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
     try:
         if name == "run_bash":
-            if not (cmd := str(args.get("command") or "")).strip(): return "error: empty command", True
+            if not (cmd := str(args.get("command") or "")).strip():
+                return "error: empty command", True
             t_sec = max(5, min(int(args.get("timeout_sec") or 60), 120))
             try:
                 proc = subprocess.run(["/bin/bash", "-lc", cmd], cwd=str(WORKSPACE_ROOT), capture_output=True, text=True, timeout=t_sec)
@@ -108,7 +188,8 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
 
         if name == "read_file":
             p = _safe_resolve(str(args.get("path") or ""))
-            if not p.is_file(): return f"error: file not found: {args.get('path')}", True
+            if not p.is_file():
+                return f"error: file not found: {args.get('path')}", True
             lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
             start = max(1, int(args.get("start_line") or 1))
             end = min(len(lines), int(args.get("end_line") or (start + 199)), start + 260)
@@ -117,20 +198,27 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
 
         if name == "edit_file":
             p = _safe_resolve(str(args.get("path") or ""))
-            if prot := _is_protected_path(p): return f"error: modifying protected path '{prot}' is forbidden; edit repository implementation files instead", True
-            if not p.is_file(): return f"error: file not found: {args.get('path')}", True
+            if prot := _is_protected_path(p):
+                return f"error: modifying protected path '{prot}' is forbidden; edit repository implementation files instead", True
+            if not p.is_file():
+                return f"error: file not found: {args.get('path')}", True
             old_t, new_t, rep_all = str(args.get("old_text") or ""), str(args.get("new_text") or ""), bool(args.get("replace_all", False))
-            if not old_t: return "error: old_text must be non-empty", True
+            if not old_t:
+                return "error: old_text must be non-empty", True
             src = p.read_text(encoding="utf-8", errors="replace")
-            if (cnt := src.count(old_t)) == 0: return f"error: old_text not found in {args.get('path')}", True
-            if cnt > 1 and not rep_all: return f"error: old_text matched {cnt} times in {args.get('path')}; include more context or set replace_all=true", True
+            if (cnt := src.count(old_t)) == 0:
+                return f"error: old_text not found in {args.get('path')}", True
+            if cnt > 1 and not rep_all:
+                return f"error: old_text matched {cnt} times in {args.get('path')}; include more context or set replace_all=true", True
             p.write_text(src.replace(old_t, new_t) if rep_all else src.replace(old_t, new_t, 1), encoding="utf-8")
             return f"ok: replaced {cnt if rep_all else 1} occurrence(s) in {args.get('path')}", False
 
         if name == "write_file":
             p = _safe_resolve(str(args.get("path") or ""))
-            if prot := _is_protected_path(p): return f"error: modifying protected path '{prot}' is forbidden; edit repository implementation files instead", True
-            p.parent.mkdir(parents=True, exist_ok=True); content = str(args.get("content") or "")
+            if prot := _is_protected_path(p):
+                return f"error: modifying protected path '{prot}' is forbidden; edit repository implementation files instead", True
+            p.parent.mkdir(parents=True, exist_ok=True)
+            content = str(args.get("content") or "")
             p.write_text(content, encoding="utf-8")
             return f"ok: wrote {len(content)} chars to {args.get('path')}", False
 
@@ -140,23 +228,29 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
             for fp, _, rel in _iter_ws_files(target, ws_root):
                 if target.is_file() or fnmatch.fnmatch(fp.name, pat) or fnmatch.fnmatch(rel, pat):
                     hits.append(rel)
-                    if len(hits) >= max_res: return "\n".join(hits) + f"\n... [capped at {max_res} files]", False
+                    if len(hits) >= max_res:
+                        return "\n".join(hits) + f"\n... [capped at {max_res} files]", False
             return ("\n".join(hits) if hits else "(no matching files)"), False
 
         if name == "search_text":
-            if not (pat := str(args.get("pattern") or "")): return "error: empty pattern", True
+            if not (pat := str(args.get("pattern") or "")):
+                return "error: empty pattern", True
             rx, ws_root, target = re.compile(pat), WORKSPACE_ROOT.resolve(), _safe_resolve(str(args.get("path") or "."))
             max_res, hits = max(1, min(int(args.get("max_results") or 40), 100)), []
             for fp, fp_res, rel in _iter_ws_files(target, ws_root):
-                if fp.suffix.lower() in _BINARY_EXTS: continue
+                if fp.suffix.lower() in _BINARY_EXTS:
+                    continue
                 try:
-                    if fp_res.stat().st_size > 1_000_000: continue
+                    if fp_res.stat().st_size > 1_000_000:
+                        continue
                     text = fp_res.read_text(encoding="utf-8", errors="ignore")
-                except Exception: continue
+                except Exception:
+                    continue
                 for lineno, ln in enumerate(text.splitlines(), 1):
                     if rx.search(ln):
                         hits.append(f"{rel}:{lineno}: {ln.strip()[:220]}")
-                        if len(hits) >= max_res: return "\n".join(hits) + f"\n... [capped at {max_res} hits]", False
+                        if len(hits) >= max_res:
+                            return "\n".join(hits) + f"\n... [capped at {max_res} hits]", False
             return ("\n".join(hits) if hits else "(no matches)"), False
 
         return f"error: unknown tool {name}", True
@@ -166,7 +260,13 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
 
 def _post_messages(base_url: str, api_key: str, payload: dict) -> dict:
     url, body = base_url.rstrip("/") + "/v1/messages", json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    hdrs = {"Content-Type": "application/json", "x-api-key": api_key, "anthropic-version": "2023-06-01", "Accept": "application/json", "Connection": "close"}
+    hdrs = {
+        "Content-Type": "application/json",
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+        "Accept": "application/json",
+        "Connection": "close",
+    }
     opener, last_err = urllib.request.build_opener(urllib.request.ProxyHandler({})), None
     for attempt in range(4):
         try:
@@ -174,52 +274,95 @@ def _post_messages(base_url: str, api_key: str, payload: dict) -> dict:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             last_err = f"HTTP {exc.code}: {exc.read().decode('utf-8', errors='ignore')[:400]}"
-            if exc.code < 500 and exc.code != 429: raise RuntimeError(last_err) from exc
-        except Exception as exc: last_err = f"{type(exc).__name__}: {exc}"
+            if exc.code < 500 and exc.code != 429:
+                raise RuntimeError(last_err) from exc
+        except Exception as exc:
+            last_err = f"{type(exc).__name__}: {exc}"
         time.sleep(2 * (attempt + 1))
     raise RuntimeError(f"proxy request failed after retries: {last_err}")
 
 
 def run_agent(model_id: str, max_turns: int, instruction: str, *, experience_text: str = "", enable_cache: bool = True) -> int:
     base_url, api_key = (os.environ.get("ANTHROPIC_BASE_URL") or "").strip(), (os.environ.get("ANTHROPIC_API_KEY") or "local-proxy-only").strip()
-    if not base_url: print("ANTHROPIC_BASE_URL is required", file=sys.stderr); return 2
+    if not base_url:
+        print("ANTHROPIC_BASE_URL is required", file=sys.stderr)
+        return 2
     eff_system = SYSTEM_PROMPT + ("\n\n" + experience_text.strip() if experience_text.strip() else "")
-    messages, totals, turns, last_stop = [{"role": "user", "content": instruction}], {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}, 0, ""
+    messages, totals, turns, last_stop = [{"role": "user", "content": instruction}], {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+    }, 0, ""
 
     for turn in range(1, max_turns + 1):
         _compact_messages_if_needed(messages)
         sys_p, tools_p, msg_p = _apply_prompt_cache_markers(eff_system, TOOLS, messages) if enable_cache else (eff_system, TOOLS, messages)
-        try: resp = _post_messages(base_url, api_key, {"model": model_id, "max_tokens": 8192, "system": sys_p, "tools": tools_p, "messages": msg_p, "stream": False})
+        try:
+            resp = _post_messages(
+                base_url,
+                api_key,
+                {"model": model_id, "max_tokens": 8192, "system": sys_p, "tools": tools_p, "messages": msg_p, "stream": False},
+            )
         except Exception as exc:
             print(json.dumps({"type": "error", "turn": turn, "error": str(exc)}, ensure_ascii=False), flush=True)
-            print(f"[AGENT ERROR] turn={turn}: {exc}", file=sys.stderr, flush=True); break
+            print(f"[AGENT ERROR] turn={turn}: {exc}", file=sys.stderr, flush=True)
+            break
         turns, u = turn, resp.get("usage") or {}
-        for k in totals: totals[k] += int(u.get(k) or 0)
+        for k in totals:
+            totals[k] += int(u.get(k) or 0)
         last_stop, blocks = str(resp.get("stop_reason") or "end_turn"), resp.get("content") or []
         print(json.dumps({"type": "assistant", "message": resp}, ensure_ascii=False), flush=True)
         messages.append({"role": "assistant", "content": blocks})
         tool_uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
-        if not tool_uses or last_stop != "tool_use": break
+        if not tool_uses or last_stop != "tool_use":
+            break
         tool_results = []
         for tu in tool_uses:
             tname, tid = str(tu.get("name") or ""), tu.get("id") or ""
             out_txt, is_err = _exec_tool(tname, tu.get("input") if isinstance(tu.get("input"), dict) else {})
             tool_results.append({"type": "tool_result", "tool_use_id": tid, "content": out_txt, "is_error": is_err})
-            print(json.dumps({"type": "tool_result", "turn": turn, "tool_use_id": tid, "tool": tname, "is_error": is_err, "output_lines": sum(1 for ln in out_txt.splitlines() if ln.strip()), "output_preview": out_txt[:240]}, ensure_ascii=False), flush=True)
+            print(
+                json.dumps(
+                    {
+                        "type": "tool_result",
+                        "turn": turn,
+                        "tool_use_id": tid,
+                        "tool": tname,
+                        "is_error": is_err,
+                        "output_lines": sum(1 for ln in out_txt.splitlines() if ln.strip()),
+                        "output_preview": out_txt[:240],
+                    },
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
         messages.append({"role": "user", "content": tool_results})
 
-    if turns >= max_turns and last_stop == "tool_use": last_stop = "max_turns"
-    print(json.dumps({"type": "result", "num_turns": turns, "stop_reason": last_stop or "end_turn", "usage": totals}, ensure_ascii=False), flush=True)
+    if turns >= max_turns and last_stop == "tool_use":
+        last_stop = "max_turns"
+    print(
+        json.dumps({"type": "result", "num_turns": turns, "stop_reason": last_stop or "end_turn", "usage": totals}, ensure_ascii=False),
+        flush=True,
+    )
     return 0 if turns > 0 else 1
 
 
 def main():
     global PROTECTED_PATHS
     ap = argparse.ArgumentParser()
-    for f, kw in [("--model", {"required": True}), ("--max-turns", {"type": int, "default": 40}), ("--instruction", {"required": True}), ("--protected-paths", {"default": ",".join(DEFAULT_PROTECTED_PATHS)}), ("--experience-file", {"default": ""}), ("--disable-cache", {"action": "store_true"})]:
+    for f, kw in [
+        ("--model", {"required": True}),
+        ("--max-turns", {"type": int, "default": 40}),
+        ("--instruction", {"required": True}),
+        ("--protected-paths", {"default": ",".join(DEFAULT_PROTECTED_PATHS)}),
+        ("--experience-file", {"default": ""}),
+        ("--disable-cache", {"action": "store_true"}),
+    ]:
         ap.add_argument(f, **kw)
     a = ap.parse_args()
-    if a.protected_paths: PROTECTED_PATHS = tuple(p.strip() for p in a.protected_paths.split(",") if p.strip())
+    if a.protected_paths:
+        PROTECTED_PATHS = tuple(p.strip() for p in a.protected_paths.split(",") if p.strip())
     exp_text = Path(a.experience_file).read_text(encoding="utf-8", errors="ignore") if (a.experience_file and Path(a.experience_file).is_file()) else ""
     sys.exit(run_agent(a.model, a.max_turns, a.instruction, experience_text=exp_text, enable_cache=not a.disable_cache))
 

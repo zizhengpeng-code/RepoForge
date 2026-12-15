@@ -51,7 +51,12 @@ def docker_buildkit_available() -> bool:
         return False
     if _BUILDKIT_AVAILABLE_CACHE is None:
         try:
-            _BUILDKIT_AVAILABLE_CACHE = subprocess.run(["docker", "buildx", "version"], capture_output=True, text=True, timeout=5).returncode == 0
+            _BUILDKIT_AVAILABLE_CACHE = subprocess.run(
+                ["docker", "buildx", "version"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            ).returncode == 0
         except Exception:
             _BUILDKIT_AVAILABLE_CACHE = False
     return _BUILDKIT_AVAILABLE_CACHE
@@ -358,7 +363,11 @@ def render_repo_dockerfile(
         cm, uv_env = "--mount=type=cache,target=/root/.cache/pip --mount=type=cache,target=/root/.cache/uv ", ""
     else:
         cm, uv_env = "", ""
-    wh_copy, wh_flag, wh_clean = ("COPY wheelhouse /tmp/wheelhouse\n", "--find-links /tmp/wheelhouse ", " /tmp/wheelhouse") if use_wheelhouse else ("", "", "")
+    wh_copy, wh_flag, wh_clean = (
+        "COPY wheelhouse /tmp/wheelhouse\n",
+        "--find-links /tmp/wheelhouse ",
+        " /tmp/wheelhouse",
+    ) if use_wheelhouse else ("", "", "")
     inst = f'if command -v uv >/dev/null 2>&1; then {uv_env}uv pip install --python "{python_bin}" {wh_flag}"$@"; else "{pip_bin}" install --no-cache-dir {wh_flag}"$@"; fi'
     return (
         f"FROM {base_runner_image}\nUSER root\n"

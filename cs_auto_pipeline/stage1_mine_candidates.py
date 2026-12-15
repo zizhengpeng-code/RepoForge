@@ -2,7 +2,15 @@
 """Stage 1: Zero-LLM Automated Candidate Collector + Comp-UT Hunk/File Sensitivity Gate."""
 from __future__ import annotations
 
-import argparse, concurrent.futures as cf, json, os, re, shutil, subprocess, tempfile, time
+import argparse
+import concurrent.futures as cf
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -51,15 +59,18 @@ FORBIDDEN_PATCH_DEPS = {
 }
 
 
-def is_doc_or_non_code(path: str) -> bool: return bool({x.lower() for x in Path(path).parts} & NON_CODE_DIR_NAMES)
+def is_doc_or_non_code(path: str) -> bool:
+    return bool({x.lower() for x in Path(path).parts} & NON_CODE_DIR_NAMES)
 def git_run(repo: Path, *args: str, input_bytes: bytes | None = None, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], input=input_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=check)
-def git_out(repo: Path, *args: str) -> str: return subprocess.check_output(["git", "-C", str(repo), *args], text=True, errors="replace")
+def git_out(repo: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True, errors="replace")
 def count_new_public_defs(diff_text: str) -> int:
     return sum(1 for ln in diff_text.splitlines() if ln.startswith("+") and not ln.startswith("+++") and (m := re.match(r"^\+\s*(?:async\s+)?(?:def|class)\s+([A-Za-z][A-Za-z0-9_]*)", ln)) and not m.group(1).startswith("_"))
 def count_new_exception_classes(diff_text: str) -> int:
     return sum(1 for ln in diff_text.splitlines() if ln.startswith("+") and not ln.startswith("+++") and re.match(r"^\+\s*class\s+\w+(?:Error|Exception)\b", ln))
-def _is_github_repo_slug(slug: str) -> bool: return bool(slug and _GITHUB_SLUG_RE.match(slug.strip()) and not Path(slug).exists())
+def _is_github_repo_slug(slug: str) -> bool:
+    return bool(slug and _GITHUB_SLUG_RE.match(slug.strip()) and not Path(slug).exists())
 
 
 def parse_numstat_py(numstat: str) -> tuple[list[str], list[str], int, int, bool]:
@@ -67,13 +78,20 @@ def parse_numstat_py(numstat: str) -> tuple[list[str], list[str], int, int, bool
     src_py, test_py, src_churn, test_churn, has_non_py = [], [], 0, 0, False
     for ln in numstat.splitlines():
         cols = ln.split("\t")
-        if len(cols) != 3 or cols[0] == "-" or cols[1] == "-": continue
+        if len(cols) != 3 or cols[0] == "-" or cols[1] == "-":
+            continue
         churn, fp = int(cols[0]) + int(cols[1]), cols[2]
         if not fp.endswith(".py"):
-            has_non_py = has_non_py or (Path(fp).suffix in _NON_PY_CODE_EXTS); continue
-        if is_doc_or_non_code(fp): continue
-        if is_test_path(fp): test_py.append(fp); test_churn += churn
-        else: src_py.append(fp); src_churn += churn
+            has_non_py = has_non_py or (Path(fp).suffix in _NON_PY_CODE_EXTS)
+            continue
+        if is_doc_or_non_code(fp):
+            continue
+        if is_test_path(fp):
+            test_py.append(fp)
+            test_churn += churn
+        else:
+            src_py.append(fp)
+            src_churn += churn
     return src_py, test_py, src_churn, test_churn, has_non_py
 
 
@@ -105,7 +123,12 @@ def precheck_candidate_before_docker(cand: dict, profile: ExperienceProfile, *, 
     if not reports:
         members = cand["cluster_members"] if cand.get("is_cluster") and cand.get("cluster_members") else [cand]
         for m in members:
-            reps = fetch_independent_issues(cand["repo"], m.get("commit_body", ""), m.get("subject", ""), commit_sha=m.get("sha") or m.get("commit_sha") or "")
+            reps = fetch_independent_issues(
+                cand["repo"],
+                m.get("commit_body", ""),
+                m.get("subject", ""),
+                commit_sha=m.get("sha") or m.get("commit_sha") or "",
+            )
             reports.extend(reps or (build_deidentified_commit_fallback_reports([m]) if allow_fb else []))
     if reports:
         cand["prefetched_reports"] = reports
@@ -124,8 +147,23 @@ def mine_repo_commits_static(
     skip_commits: set[str] | None = None, failure_cards: list[dict] | None = None,
 ) -> dict:
     prof, repo_path, slug = profile or load_profile("code_sense"), Path(repo_rec["local_path"]), repo_rec["repo"]
-    log_args = ("show", "-s", "--format=%H%x1f%P%x1f%ad%x1f%s", "--date=short", anchor_sha) if anchor_sha else ("log", "--first-parent", f"-n{max_commits}", "--format=%H%x1f%P%x1f%ad%x1f%s", "--date=short")
-    funnel = {k: 0 for k in ("commits_scanned", "reject_subject_noise", "reject_file_shape", "reject_churn_bounds", "reject_hunk_count", "reject_plugin_gate", "reject_new_api_feature", "static_passed")}
+    log_args = ("show", "-s", "--format=%H%x1f%P%x1f%ad%x1f%s", "--date=short", anchor_sha) if anchor_sha else (
+        "log",
+        "--first-parent",
+        f"-n{max_commits}",
+        "--format=%H%x1f%P%x1f%ad%x1f%s",
+        "--date=short",
+    )
+    funnel = {k: 0 for k in (
+        "commits_scanned",
+        "reject_subject_noise",
+        "reject_file_shape",
+        "reject_churn_bounds",
+        "reject_hunk_count",
+        "reject_plugin_gate",
+        "reject_new_api_feature",
+        "static_passed",
+    )}
     min_src_c = int(prof.params.get("stage1a_min_src_churn", STAGE1A_DEFAULTS["min_src_churn"]))
     min_tst_c = int(prof.params.get("stage1a_min_test_churn", STAGE1A_DEFAULTS["min_test_churn"]))
     skip_shas = {s.lower()[:12] for s in (skip_commits or set()) if s}
@@ -139,44 +177,72 @@ def mine_repo_commits_static(
             continue
         base = parents[0]
         funnel["commits_scanned"] += 1
-        body_prev = git_out(repo_path, "show", "-s", "--format=%B", sha).strip() if subject.startswith(("Merge pull request #", "Merge branch")) else None
+        body_prev = git_out(
+            repo_path,
+            "show",
+            "-s",
+            "--format=%B",
+            sha,
+        ).strip() if subject.startswith(("Merge pull request #", "Merge branch")) else None
         ne = [ln.strip() for ln in body_prev.splitlines() if ln.strip()] if body_prev is not None else []
         eff_subj = ne[1] if len(ne) >= 2 else subject
         if EXCLUDE_SUBJECT_RE.search(eff_subj) or EXCLUDE_SUBJECT_RE.search(subject):
-            funnel["reject_subject_noise"] += 1; continue
+            funnel["reject_subject_noise"] += 1
+            continue
         src_py, test_py, src_c, test_c, has_non_py = parse_numstat_py(git_out(repo_path, "diff", "--numstat", "--no-renames", base, sha))
         if has_non_py or not (min_func_files <= len(src_py) <= STAGE1A_DEFAULTS["max_func_files"]) or not (1 <= len(test_py) <= STAGE1A_DEFAULTS["max_test_files"]):
-            funnel["reject_file_shape"] += 1; continue
+            funnel["reject_file_shape"] += 1
+            continue
         if not (min_src_c <= src_c <= STAGE1A_DEFAULTS["max_src_churn"]) or not (min_tst_c <= test_c <= STAGE1A_DEFAULTS["max_test_churn"]):
-            funnel["reject_churn_bounds"] += 1; continue
+            funnel["reject_churn_bounds"] += 1
+            continue
 
         src_diff = git_out(repo_path, "diff", "--no-renames", base, sha, "--", *src_py)
         test_diff = git_out(repo_path, "diff", "--no-renames", base, sha, "--", *test_py)
         try:
             func_hunks = [h for f in parse_unified_diff_hunks(src_diff) for h in f["hunks"] if h["is_functional"]]
         except Exception:
-            funnel["reject_hunk_count"] += 1; continue
+            funnel["reject_hunk_count"] += 1
+            continue
         func_files = sorted({h["file"] for h in func_hunks})
         if len(func_hunks) < min_func_hunks or len(func_files) < min_func_files:
-            funnel["reject_hunk_count"] += 1; continue
+            funnel["reject_hunk_count"] += 1
+            continue
 
         body = body_prev if body_prev is not None else git_out(repo_path, "show", "-s", "--format=%B", sha).strip()
-        plug_ok, _, plug_bonus, plug_meta = evaluate_candidate_plugins(prof, src_files=func_files, n_func_hunks=len(func_hunks), src_diff=src_diff, subject=eff_subj, commit_body=body)
+        plug_ok, _, plug_bonus, plug_meta = evaluate_candidate_plugins(
+            prof,
+            src_files=func_files,
+            n_func_hunks=len(func_hunks),
+            src_diff=src_diff,
+            subject=eff_subj,
+            commit_body=body,
+        )
         if not plug_ok:
-            funnel["reject_plugin_gate"] += 1; continue
+            funnel["reject_plugin_gate"] += 1
+            continue
 
         new_pub, new_exc = count_new_public_defs(src_diff), count_new_exception_classes(src_diff)
         bug_hits = len({m.group(0).lower() for m in BUGFIX_SIGNAL_RE.finditer(f"{eff_subj}\n{body[:600]}")})
         if new_exc > 0 or new_pub >= 4 or bug_hits == 0 or FEATURE_PENALTY_RE.search(eff_subj):
-            funnel["reject_new_api_feature"] += 1; continue
+            funnel["reject_new_api_feature"] += 1
+            continue
 
         inv_hits = len({m.group(0).lower() for m in INVARIANT_SIGNAL_RE.finditer(f"{eff_subj}\n{body[:600]}\n{' '.join(func_files)}")})
         ref_blob = f"{eff_subj}\n{body[:800]}"
         has_expl = bool(re.search(r"(?i)(?:fix(?:es|ed)?|clos(?:es|ed)|resolv(?:es|ed))\s*:?\s*#\d+", ref_blob))
-        fc_bonus, fc_meta = score_candidate_against_failure_cards(failure_cards, src_files=func_files, n_func_hunks=len(func_hunks), src_diff=src_diff, subject=eff_subj, commit_body=body) if (failure_cards and prof.params.get("failure_pattern_targeting_enabled", True)) else (0.0, {})
+        fc_bonus, fc_meta = score_candidate_against_failure_cards(
+            failure_cards,
+            src_files=func_files,
+            n_func_hunks=len(func_hunks),
+            src_diff=src_diff,
+            subject=eff_subj,
+            commit_body=body,
+        ) if (failure_cards and prof.params.get("failure_pattern_targeting_enabled", True)) else (0.0, {})
         score = 3.0 * len(func_files) + 2.0 * min(len(func_hunks), 10) + 2.5 * min(bug_hits, 4) + 2.0 * min(inv_hits, 6) + (4.5 if has_expl else (2.0 if re.search(r"#\d+", ref_blob) else 0.0)) + plug_bonus + fc_bonus - 2.0 * new_pub
         if score < 8.0:
-            funnel["reject_new_api_feature"] += 1; continue
+            funnel["reject_new_api_feature"] += 1
+            continue
 
         funnel["static_passed"] += 1
         candidates.append({
@@ -193,14 +259,24 @@ def mine_repo_commits_static(
         slice_c = candidates[: min(len(candidates), max(12, top_k * 3))]
         def _enrich(c: dict) -> list[dict]:
             try:
-                return fetch_independent_issues(slug, c.get("commit_body", ""), c.get("subject", ""), commit_sha=c.get("commit_sha", ""), token=gh_tok)
+                return fetch_independent_issues(
+                    slug,
+                    c.get("commit_body", ""),
+                    c.get("subject", ""),
+                    commit_sha=c.get("commit_sha", ""),
+                    token=gh_tok,
+                )
             except Exception:
                 return []
         with cf.ThreadPoolExecutor(max_workers=min(6, len(slice_c))) as ex:
             for c, reps in zip(slice_c, ex.map(_enrich, slice_c)):
                 c["linked_independent_issues"] = [r["issue_number"] for r in reps]
                 if reps:
-                    c.update(prefetched_reports=reps, has_explicit_issue_ref=True, static_score=round(c["static_score"] + 6.0 + min(6.0, 2.0 * (len(reps) - 1)), 2))
+                    c.update(
+                        prefetched_reports=reps,
+                        has_explicit_issue_ref=True,
+                        static_score=round(c["static_score"] + 6.0 + min(6.0, 2.0 * (len(reps) - 1)), 2),
+                    )
         candidates.sort(key=lambda c: (-c["static_score"], c["src_churn"], c["commit_sha"]))
     return {"repo": slug, "funnel": funnel, "selected_for_exec": candidates[:top_k], "all_static_passed_count": len(candidates)}
 
@@ -210,7 +286,13 @@ extract_lightweight_test_deps = extract_repo_test_deps
 
 def _docker_build(cmd: list[str], log_p: Path, timeout_s: int, use_bk: bool) -> tuple[bool, str]:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, env={**os.environ, "DOCKER_BUILDKIT": "1" if use_bk else "0"})
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env={**os.environ, "DOCKER_BUILDKIT": "1" if use_bk else "0"},
+        )
     except subprocess.TimeoutExpired as exc:
         so = exc.stdout.decode("utf-8", errors="ignore") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
         se = exc.stderr.decode("utf-8", errors="ignore") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
@@ -234,8 +316,15 @@ def build_repo_docker_image(
     tag = f"cs-auto-{safe_slug(repo_slug)}:v3-{env_p}-{dep_hash}"
     if subprocess.run(["docker", "image", "inspect", tag], capture_output=True).returncode == 0:
         return tag, f"reused_v3_image({env_p}:{dep_hash})"
-    allow_leg = reuse_legacy_v2 if reuse_legacy_v2 is not None else (os.environ.get("CS_REUSE_LEGACY_IMAGES", "0").strip().lower() in ("1", "true", "yes"))
-    if allow_leg and subprocess.run(["docker", "image", "inspect", leg := f"cs-auto-{safe_slug(repo_slug)}:v2"], capture_output=True).returncode == 0:
+    allow_leg = reuse_legacy_v2 if reuse_legacy_v2 is not None else (os.environ.get("CS_REUSE_LEGACY_IMAGES", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ))
+    if allow_leg and subprocess.run(
+        ["docker", "image", "inspect", leg := f"cs-auto-{safe_slug(repo_slug)}:v2"],
+        capture_output=True,
+    ).returncode == 0:
         return leg, "reused_legacy_v2_image"
 
     build_log_dir.mkdir(parents=True, exist_ok=True)
@@ -253,9 +342,33 @@ def build_repo_docker_image(
         (td / "test_deps.txt").write_text("\n".join(dep_list) + "\n", encoding="utf-8")
         if use_wh and wh_src is not None:
             shutil.copytree(wh_src, td / "wheelhouse")
-        (td / "Dockerfile").write_text(render_repo_dockerfile(base_runner_image=BASE_RUNNER_IMAGE, python_bin=CONTAINER_PYTHON_BIN, use_wheelhouse=use_wh, use_buildkit_cache=use_bk, use_uv_cache_context=use_uv), encoding="utf-8")
-        cmd = ["docker", "build", "--platform", DOCKER_PLATFORM, *docker_build_proxy_args(), *(["--build-context", f"uv_cache={uv_src.resolve()}"] if use_uv and uv_src else []), "-t", tag, str(td)]
-        ok, msg = _docker_build(cmd, build_log_dir / f"docker_build_{safe_slug(repo_slug)}_{dep_hash}.log", int(os.environ.get("CS_DOCKER_BUILD_TIMEOUT_SEC", "300")), use_bk)
+        (td / "Dockerfile").write_text(
+            render_repo_dockerfile(
+                base_runner_image=BASE_RUNNER_IMAGE,
+                python_bin=CONTAINER_PYTHON_BIN,
+                use_wheelhouse=use_wh,
+                use_buildkit_cache=use_bk,
+                use_uv_cache_context=use_uv,
+            ),
+            encoding="utf-8",
+        )
+        cmd = [
+            "docker",
+            "build",
+            "--platform",
+            DOCKER_PLATFORM,
+            *docker_build_proxy_args(),
+            *(["--build-context", f"uv_cache={uv_src.resolve()}"] if use_uv and uv_src else []),
+            "-t",
+            tag,
+            str(td),
+        ]
+        ok, msg = _docker_build(
+            cmd,
+            build_log_dir / f"docker_build_{safe_slug(repo_slug)}_{dep_hash}.log",
+            int(os.environ.get("CS_DOCKER_BUILD_TIMEOUT_SEC", "300")),
+            use_bk,
+        )
         if not ok:
             return None, (f"docker_build_{msg}" if msg.startswith("timeout:") else f"docker_build_failed: {msg}")
     return tag, f"built_fresh({env_p}:{dep_hash}, deps={len(dep_list)}, wheelhouse={use_wh})"
@@ -278,11 +391,17 @@ def extract_missing_modules_from_probe(tail: str, *, local_repo_modules: set[str
         if not (parts := [p.strip() for p in mod.split(".") if p.strip()]):
             continue
         d2, top, low = (".".join(parts[:2]) if len(parts) >= 2 else ""), parts[0], parts[0].lower()
-        if low.startswith("test_") or low.endswith("_test") or low in ("conftest", "tests", "test", "utest") or low in FORBIDDEN_PATCH_DEPS or (low in local_set and d2 not in IMPORT_TO_PYPI):
+        if low.startswith("test_") or low.endswith("_test") or low in (
+            "conftest",
+            "tests",
+            "test",
+            "utest",
+        ) or low in FORBIDDEN_PATCH_DEPS or (low in local_set and d2 not in IMPORT_TO_PYPI):
             continue
         pkg = IMPORT_TO_PYPI.get(d2, IMPORT_TO_PYPI.get(top, top))
         if pkg.lower() not in seen:
-            seen.add(pkg.lower()); pkgs.append(pkg)
+            seen.add(pkg.lower())
+            pkgs.append(pkg)
     return pkgs[:4]
 
 
@@ -389,18 +508,37 @@ def run_stage1_probe_container(
     )
 
 
-def _analyze_ablation_matrix(res: dict[str, dict], ab_meta: dict[str, dict], f2p: list[str]) -> tuple[dict[str, dict], dict[str, Any], set[frozenset]]:
+def _analyze_ablation_matrix(
+    res: dict[str, dict],
+    ab_meta: dict[str, dict],
+    f2p: list[str],
+) -> tuple[dict[str, dict], dict[str, Any], set[frozenset]]:
     """Shared ablation sensitivity analyzer used by both single-PR and cluster Stage 1B probes."""
     ab_summary, buckets, sigs = {}, {"files": [], "hunks": [], "members": [], "only_file": [], "only_member": {}}, set()
     for key, info in ab_meta.items():
-        if not (r := res.get(key)) or not r.get("applied"): continue
+        if not (r := res.get(key)) or not r.get("applied"):
+            continue
         failed, passed, kind = sorted(t for t in f2p if r["tests"].get(t) != "PASS"), sorted(t for t in f2p if r["tests"].get(t) == "PASS"), info["kind"]
-        ab_summary[key] = {"kind": kind, "target": info.get("file") or info.get("hunk") or f"member_{info.get('member_idx')}", "failed_f2p_count": len(failed), "passed_f2p_count": len(passed), "failed_f2p": failed}
-        if kind == "revert_file" and failed: buckets["files"].append(info["file"]); sigs.add(frozenset(failed))
-        elif kind == "revert_hunk" and failed: buckets["hunks"].append(info["hunk"]); sigs.add(frozenset(failed))
-        elif kind == "revert_member" and failed: buckets["members"].append(info["member_idx"]); sigs.add(frozenset(failed))
-        elif kind == "only_file" and passed and failed: buckets["only_file"].append((key, info["file"], passed, failed))
-        elif kind == "only_member": buckets["only_member"][info["member_idx"]] = {"passed": passed, "failed": failed}
+        ab_summary[key] = {
+            "kind": kind,
+            "target": info.get("file") or info.get("hunk") or f"member_{info.get('member_idx')}",
+            "failed_f2p_count": len(failed),
+            "passed_f2p_count": len(passed),
+            "failed_f2p": failed,
+        }
+        if kind == "revert_file" and failed:
+            buckets["files"].append(info["file"])
+            sigs.add(frozenset(failed))
+        elif kind == "revert_hunk" and failed:
+            buckets["hunks"].append(info["hunk"])
+            sigs.add(frozenset(failed))
+        elif kind == "revert_member" and failed:
+            buckets["members"].append(info["member_idx"])
+            sigs.add(frozenset(failed))
+        elif kind == "only_file" and passed and failed:
+            buckets["only_file"].append((key, info["file"], passed, failed))
+        elif kind == "only_member":
+            buckets["only_member"][info["member_idx"]] = {"passed": passed, "failed": failed}
     return ab_summary, buckets, sigs
 
 
@@ -413,16 +551,34 @@ def build_ablation_patches(golden_patch: str, max_hunk_reverts: int = 48) -> tup
         patches[f"only_file_{idx}"], meta[f"only_file_{idx}"] = build_subset_patch(parsed, {h["id"] for f in parsed for h in f["hunks"] if f["file"] == fn}), {"kind": "only_file", "file": fn}
     per_file, selected, ridx = [fh for f in parsed if (fh := [h for h in f["hunks"] if h["is_functional"]])], [], 0
     while len(selected) < max_hunk_reverts and (added := [fh[ridx] for fh in per_file if ridx < len(fh)]):
-        selected.extend(added[: max_hunk_reverts - len(selected)]); ridx += 1
+        selected.extend(added[: max_hunk_reverts - len(selected)])
+        ridx += 1
     for h in selected:
         rname = f"revert_{h['id']}"
-        patches[f"hunk_{rname}"], meta[f"hunk_{rname}"] = build_subset_patch(parsed, all_ids - {h["id"]}), {"kind": "revert_hunk", "hunk": rname, "file": h["file"]}
+        patches[f"hunk_{rname}"], meta[f"hunk_{rname}"] = build_subset_patch(parsed, all_ids - {h["id"]}), {
+            "kind": "revert_hunk",
+            "hunk": rname,
+            "file": h["file"],
+        }
     return patches, meta
 
 
-def probe_candidate_in_docker(cand: dict, docker_image: str, per_run_timeout: int = 45, *, profile: ExperienceProfile | None = None) -> dict:
+def probe_candidate_in_docker(
+    cand: dict,
+    docker_image: str,
+    per_run_timeout: int = 45,
+    *,
+    profile: ExperienceProfile | None = None,
+) -> dict:
     t0, (patches, ab_meta) = time.time(), build_ablation_patches(cand["golden_patch"])
-    exec_spec = detect_repo_execution_spec(Path(cand["local_repo"])) if cand.get("local_repo") else {"pythonpath_rel": ["src", "lib", ".", "utest", "tests", "test"]}
+    exec_spec = detect_repo_execution_spec(Path(cand["local_repo"])) if cand.get("local_repo") else {"pythonpath_rel": [
+        "src",
+        "lib",
+        ".",
+        "utest",
+        "tests",
+        "test",
+    ]}
     p_params = profile.params if profile is not None else {}
     min_f2p_req = int(p_params.get("stage1_min_f2p", 2))
     out: dict[str, Any] = {
@@ -431,24 +587,45 @@ def probe_candidate_in_docker(cand: dict, docker_image: str, per_run_timeout: in
         "observable_files": [], "observable_hunks": [], "unique_fail_signatures": 0, "surface_candidate": None, "ablation_summary": {}, "elapsed_sec": 0.0,
     }
     def _done(reason: str | None = None, status: str = "REJECT") -> dict:
-        out.update(status=status, reject_reason=reason, elapsed_sec=round(time.time() - t0, 2)); return out
+        out.update(status=status, reject_reason=reason, elapsed_sec=round(time.time() - t0, 2))
+        return out
     try:
         data = run_stage1_probe_container(
             docker_image, cand["local_repo"],
-            {"base_sha": cand["base_sha"], "test_patch": cand["test_patch"], "test_files": cand["test_files"], "patches": patches, "ab_meta": ab_meta, "timeout": per_run_timeout, "pythonpath_rel": exec_spec.get("pythonpath_rel"), "min_f2p": min_f2p_req},
+            {
+                "base_sha": cand["base_sha"],
+                "test_patch": cand["test_patch"],
+                "test_files": cand["test_files"],
+                "patches": patches,
+                "ab_meta": ab_meta,
+                "timeout": per_run_timeout,
+                "pythonpath_rel": exec_spec.get("pythonpath_rel"),
+                "min_f2p": min_f2p_req,
+            },
             timeout_sec=min(600, max(300, 120 + 10 * len(patches))),
         )
-    except subprocess.TimeoutExpired: return _done("docker_probe_timeout")
-    except RuntimeError as exc: return _done(f"docker_probe_error:{str(exc)[-250:]}")
-    except Exception as exc: return _done(f"probe_json_error:{exc}")
+    except subprocess.TimeoutExpired:
+        return _done("docker_probe_timeout")
+    except RuntimeError as exc:
+        return _done(f"docker_probe_error:{str(exc)[-250:]}")
+    except Exception as exc:
+        return _done(f"probe_json_error:{exc}")
     res, f2p, gold_bad = data["results"], data["f2p"], data["gold_bad"]
     out.update(f2p_tests=f2p, nop_rc=res["nop"]["rc"], golden_rc=res["golden"]["rc"], golden_elapsed=res["golden"]["elapsed"])
-    if not res["nop"]["applied"] or not res["golden"]["applied"]: return _done("patch_apply_failed")
-    if len(f2p) < min_f2p_req: return _done(f"too_few_f2p_tests:{len(f2p)} (nop_rc={res['nop']['rc']}, gold_rc={res['golden']['rc']}, tail={res['nop']['tail'][-160:]})")
-    if gold_bad: return _done(f"golden_not_all_pass:{len(gold_bad)}_failed")
+    if not res["nop"]["applied"] or not res["golden"]["applied"]:
+        return _done("patch_apply_failed")
+    if len(f2p) < min_f2p_req:
+        return _done(f"too_few_f2p_tests:{len(f2p)} (nop_rc={res['nop']['rc']}, gold_rc={res['golden']['rc']}, tail={res['nop']['tail'][-160:]})")
+    if gold_bad:
+        return _done(f"golden_not_all_pass:{len(gold_bad)}_failed")
 
     ab_summary, b, sigs = _analyze_ablation_matrix(res, ab_meta, f2p)
-    out.update(observable_files=sorted(set(b["files"])), observable_hunks=sorted(set(b["hunks"])), unique_fail_signatures=len(sigs), ablation_summary=ab_summary)
+    out.update(
+        observable_files=sorted(set(b["files"])),
+        observable_hunks=sorted(set(b["hunks"])),
+        unique_fail_signatures=len(sigs),
+        ablation_summary=ab_summary,
+    )
     if b["only_file"]:
         k, fn, fixed, resid = sorted(b["only_file"], key=lambda x: (-len(x[3]), len(x[2])))[0]
         out["surface_candidate"] = {"key": k, "file": fn, "patch": patches[k], "fixed_tests": fixed, "residual_failed_tests": resid}
@@ -456,24 +633,51 @@ def probe_candidate_in_docker(cand: dict, docker_image: str, per_run_timeout: in
         for k, info in ab_meta.items():
             if info["kind"] == "revert_file" and ab_summary.get(k, {}).get("failed_f2p_count", 0) >= 1:
                 ff = ab_summary[k]["failed_f2p"]
-                out["surface_candidate"] = {"key": k, "file": info["file"], "patch": patches[k], "fixed_tests": [t for t in f2p if t not in ff], "residual_failed_tests": ff}; break
+                out["surface_candidate"] = {
+                    "key": k,
+                    "file": info["file"],
+                    "patch": patches[k],
+                    "fixed_tests": [t for t in f2p if t not in ff],
+                    "residual_failed_tests": ff,
+                }
+                break
 
     min_of = int(p_params.get("stage1_min_obs_files", 3 if cand.get("n_func_files", 0) >= 3 else 2))
     min_oh = int(p_params.get("stage1_min_obs_hunks", 3 if cand.get("n_func_hunks", 0) >= 5 else 2))
     min_sg = 1 if (min_f2p_req == 1 and len(f2p) == 1) else int(p_params.get("stage1_min_unique_sigs", 2))
-    if len(out["observable_files"]) < min_of: return _done(f"too_few_observable_files:{len(out['observable_files'])}<{min_of}")
-    if len(out["observable_hunks"]) < min_oh: return _done(f"too_few_observable_hunks:{len(out['observable_hunks'])}<{min_oh}")
-    if out["unique_fail_signatures"] < min_sg: return _done(f"monolithic_fail_signature:{out['unique_fail_signatures']}")
-    if out["surface_candidate"] is None: return _done("no_partial_fix_trap_found")
+    if len(out["observable_files"]) < min_of:
+        return _done(f"too_few_observable_files:{len(out['observable_files'])}<{min_of}")
+    if len(out["observable_hunks"]) < min_oh:
+        return _done(f"too_few_observable_hunks:{len(out['observable_hunks'])}<{min_oh}")
+    if out["unique_fail_signatures"] < min_sg:
+        return _done(f"monolithic_fail_signature:{out['unique_fail_signatures']}")
+    if out["surface_candidate"] is None:
+        return _done("no_partial_fix_trap_found")
     return _done(None, status="PASS_STAGE1")
 
 
 def _stage1_summary(static_reports: list, docker_builds: dict, exec_results: list, passed_candidates: list) -> dict:
-    return {"stage": "stage1_mine_and_sensitivity", "generated_at": utc_now(), "static_reports": static_reports, "docker_builds": docker_builds, "probed_count": len(exec_results), "passed_stage1_count": len(passed_candidates), "exec_results": exec_results}
+    return {
+        "stage": "stage1_mine_and_sensitivity",
+        "generated_at": utc_now(),
+        "static_reports": static_reports,
+        "docker_builds": docker_builds,
+        "probed_count": len(exec_results),
+        "passed_stage1_count": len(passed_candidates),
+        "exec_results": exec_results,
+    }
 
 
 def _rej_exec(c: dict, slug: str, reason: str, **extra: Any) -> dict[str, Any]:
-    return {"candidate_id": c["candidate_id"], "repo": slug, "commit_sha": c["commit_sha"], "subject": c["subject"], "status": "REJECT", "reject_reason": reason, **extra}
+    return {
+        "candidate_id": c["candidate_id"],
+        "repo": slug,
+        "commit_sha": c["commit_sha"],
+        "subject": c["subject"],
+        "status": "REJECT",
+        "reject_reason": reason,
+        **extra,
+    }
 
 
 def run_stage1(
@@ -485,13 +689,20 @@ def run_stage1(
     from stage1_cluster_synth import mine_repo_pr_clusters_static, probe_cluster_in_docker
 
     prof, cards = profile or load_profile("code_sense"), load_failure_cards(failure_cards_paths)
-    if cluster_mode and mining_mode == "deep_single": mining_mode = "cluster"
+    if cluster_mode and mining_mode == "deep_single":
+        mining_mode = "cluster"
     passed_repos = [r for r in json.loads((run_dir / "stage0_report.json").read_text(encoding="utf-8"))["repos"] if r["status"] == "PASS" and (not only_repo or r["repo"] == only_repo)]
     static_reports, by_repo = [], {}
     prev_arch = collect_previously_archived_commits(run_dir.parent, current_run_dir=run_dir)
     for r in passed_repos:
         if mining_mode == "cluster":
-            sr = mine_repo_pr_clusters_static(r, max_commits=max_commits, cluster_size=cluster_size, max_clusters=cand_offset + top_per_repo, anchor_sha=anchor_sha)
+            sr = mine_repo_pr_clusters_static(
+                r,
+                max_commits=max_commits,
+                cluster_size=cluster_size,
+                max_clusters=cand_offset + top_per_repo,
+                anchor_sha=anchor_sha,
+            )
         else:
             sr = mine_repo_commits_static(
                 r, max_commits=max_commits, top_k=cand_offset + top_per_repo,
@@ -500,11 +711,20 @@ def run_stage1(
                 profile=prof, anchor_sha=anchor_sha, skip_commits={sha for rl, sha in prev_arch if rl == r["repo"].lower()}, failure_cards=cards,
             )
             if mining_mode == "hybrid" and not sr["selected_for_exec"]:
-                sr = mine_repo_pr_clusters_static(r, max_commits=max_commits, cluster_size=cluster_size, max_clusters=cand_offset + top_per_repo, anchor_sha=anchor_sha)
+                sr = mine_repo_pr_clusters_static(
+                    r,
+                    max_commits=max_commits,
+                    cluster_size=cluster_size,
+                    max_clusters=cand_offset + top_per_repo,
+                    anchor_sha=anchor_sha,
+                )
         sliced = sr["selected_for_exec"][cand_offset : cand_offset + top_per_repo]
         static_reports.append({"repo": r["repo"], "funnel": sr["funnel"], "selected_count": len(sliced)})
         by_repo.setdefault(r["repo"], []).extend(sliced)
-        print(f"[STAGE1A:{prof.name}] {r['repo']} scanned={sr['funnel']['commits_scanned']} passed={sr['all_static_passed_count']} queued={len(sliced)}", flush=True)
+        print(
+            f"[STAGE1A:{prof.name}] {r['repo']} scanned={sr['funnel']['commits_scanned']} passed={sr['all_static_passed_count']} queued={len(sliced)}",
+            flush=True,
+        )
 
     exec_results, docker_builds, passed_candidates, repos_tried = [], {}, [], 0
     pre_hard = bool(prof.params.get("issue_diff_precheck_enabled", True) and prof.params.get("issue_diff_precheck_hard_gate", False))
@@ -516,21 +736,44 @@ def run_stage1(
 
     for r in passed_repos:
         slug, raw_cands = r["repo"], by_repo.get(r["repo"], [])
-        if not raw_cands or repos_tried >= max_repos_exec: continue
+        if not raw_cands or repos_tried >= max_repos_exec:
+            continue
         cands = []
         for c in raw_cands:
             if pre_hard:
                 ok_p, pv = precheck_candidate_before_docker(c, prof, llm_ask=pre_ask)
                 if not ok_p:
-                    exec_results.append(_rej_exec(c, slug, f"stage1a5_issue_diff_mismatch:{pv.get('mismatch_type')}({str(pv.get('reason') or '')[:100]})", issue_diff_precheck=pv, f2p_tests=[], observable_files=[], observable_hunks=[], unique_fail_signatures=0, elapsed_sec=pv.get("elapsed_sec", 0.0)))
+                    exec_results.append(_rej_exec(
+                        c,
+                        slug,
+                        f"stage1a5_issue_diff_mismatch:{pv.get('mismatch_type')}({str(pv.get('reason') or '')[:100]})",
+                        issue_diff_precheck=pv,
+                        f2p_tests=[],
+                        observable_files=[],
+                        observable_hunks=[],
+                        unique_fail_signatures=0,
+                        elapsed_sec=pv.get("elapsed_sec", 0.0),
+                    ))
                     continue
             cands.append(c)
-        if not cands: continue
+        if not cands:
+            continue
 
         repos_tried += 1
-        img, note = build_repo_docker_image(slug, Path(r["local_path"]), run_dir / "logs", base_env_profile=str(prof.params.get("base_env_profile", BASE_ENV_PROFILE)))
+        img, note = build_repo_docker_image(
+            slug,
+            Path(r["local_path"]),
+            run_dir / "logs",
+            base_env_profile=str(prof.params.get("base_env_profile", BASE_ENV_PROFILE)),
+        )
         dep_att, stop_loss = 0, False
-        docker_builds[slug] = {"image": img, "note": note, "dep_repair_attempts": 0, "max_dep_retries": MAX_REPO_IMAGE_DEP_RETRIES, "stop_loss_triggered": False}
+        docker_builds[slug] = {
+            "image": img,
+            "note": note,
+            "dep_repair_attempts": 0,
+            "max_dep_retries": MAX_REPO_IMAGE_DEP_RETRIES,
+            "stop_loss_triggered": False,
+        }
         if not img:
             exec_results.extend(_rej_exec(c, slug, f"repo_docker_build_failed:{note[:120]}") for c in cands)
             continue
@@ -542,9 +785,19 @@ def run_stage1(
             probe = lambda im: probe_cluster_in_docker(c, im) if c.get("is_cluster") else probe_candidate_in_docker(c, im, profile=prof)
             res = probe(img)
             if res["status"] != "PASS_STAGE1" and "ModuleNotFoundError" in str(res.get("reject_reason") or ""):
-                missing = extract_missing_modules_from_probe(str(res.get("reject_reason") or ""), local_repo_modules=_collect_local_repo_top_modules(Path(c["local_repo"]), slug))
+                missing = extract_missing_modules_from_probe(
+                    str(res.get("reject_reason") or ""),
+                    local_repo_modules=_collect_local_repo_top_modules(Path(c["local_repo"]), slug),
+                )
                 if dep_att < MAX_REPO_IMAGE_DEP_RETRIES and missing:
-                    p_img, pnote, dep_att = patch_repo_image_once(img, slug, missing, run_dir / "logs", attempts_used=dep_att, max_retries=MAX_REPO_IMAGE_DEP_RETRIES)
+                    p_img, pnote, dep_att = patch_repo_image_once(
+                        img,
+                        slug,
+                        missing,
+                        run_dir / "logs",
+                        attempts_used=dep_att,
+                        max_retries=MAX_REPO_IMAGE_DEP_RETRIES,
+                    )
                     docker_builds[slug].update(dep_repair_attempts=dep_att, dep_patch_note=pnote)
                     if p_img:
                         img = docker_builds[slug]["image"] = p_img
@@ -555,9 +808,16 @@ def run_stage1(
                 elif dep_att >= MAX_REPO_IMAGE_DEP_RETRIES:
                     stop_loss = docker_builds[slug]["stop_loss_triggered"] = True
             exec_results.append(res)
-            print(f"  [PROBE] {c['candidate_id']} -> {res['status']} | f2p={len(res['f2p_tests'])} | {res.get('reject_reason') or 'OK'} ({res['elapsed_sec']}s)", flush=True)
-            if res["status"] == "PASS_STAGE1": passed_candidates.append({**c, **res})
-            write_json(run_dir / f"stage1_report{suffix}.json", _stage1_summary(static_reports, docker_builds, exec_results, passed_candidates))
+            print(
+                f"  [PROBE] {c['candidate_id']} -> {res['status']} | f2p={len(res['f2p_tests'])} | {res.get('reject_reason') or 'OK'} ({res['elapsed_sec']}s)",
+                flush=True,
+            )
+            if res["status"] == "PASS_STAGE1":
+                passed_candidates.append({**c, **res})
+            write_json(
+                run_dir / f"stage1_report{suffix}.json",
+                _stage1_summary(static_reports, docker_builds, exec_results, passed_candidates),
+            )
             write_json(run_dir / f"stage1_passed_candidates{suffix}.json", passed_candidates)
 
     summary = _stage1_summary(static_reports, docker_builds, exec_results, passed_candidates)
@@ -570,11 +830,14 @@ def merge_stage1_parts(run_dir: Path) -> dict:
     static_r, builds, exec_by_id, pass_by_id = {}, {}, {}, {}
     for p in sorted(run_dir.glob("stage1_report_*.json")):
         d = json.loads(p.read_text(encoding="utf-8"))
-        for sr in d.get("static_reports", []): static_r[sr["repo"]] = sr
+        for sr in d.get("static_reports", []):
+            static_r[sr["repo"]] = sr
         builds.update(d.get("docker_builds", {}))
-        for er in d.get("exec_results", []): exec_by_id[er["candidate_id"]] = er
+        for er in d.get("exec_results", []):
+            exec_by_id[er["candidate_id"]] = er
         if (cp := run_dir / p.name.replace("stage1_report_", "stage1_passed_candidates_")).exists():
-            for c in json.loads(cp.read_text(encoding="utf-8")): pass_by_id[c["candidate_id"]] = c
+            for c in json.loads(cp.read_text(encoding="utf-8")):
+                pass_by_id[c["candidate_id"]] = c
     summary = _stage1_summary(list(static_r.values()), builds, list(exec_by_id.values()), list(pass_by_id.values()))
     write_json(run_dir / "stage1_report.json", summary)
     write_json(run_dir / "stage1_passed_candidates.json", list(pass_by_id.values()))
@@ -586,10 +849,16 @@ def main() -> None:
     for name, kw in (
         ("--run-dir", {"required": True}), ("--max-commits", {"type": int, "default": 600}), ("--top-per-repo", {"type": int, "default": 4}),
         ("--max-repos-exec", {"type": int, "default": 5}), ("--only-repo", {"default": None}), ("--offset", {"type": int, "default": 0}),
-        ("--cluster", {"action": "store_true"}), ("--mining-mode", {"choices": ("deep_single", "cluster", "hybrid"), "default": "deep_single"}),
+        ("--cluster", {"action": "store_true"}), (
+            "--mining-mode",
+            {"choices": ("deep_single", "cluster", "hybrid"), "default": "deep_single"},
+        ),
         ("--cluster-size", {"type": int, "default": 2}), ("--anchor-sha", {"default": None}), ("--profile", {"default": "code_sense"}),
         ("--enable-plugin", {"action": "append", "default": []}), ("--disable-plugin", {"action": "append", "default": []}),
-        ("--github-token-file", {"default": None}), ("--failure-cards", {"action": "append", "default": [], "help": "JSON/JSONL failure-pattern cards for targeted Stage 1A mining"}),
+        ("--github-token-file", {"default": None}), (
+            "--failure-cards",
+            {"action": "append", "default": [], "help": "JSON/JSONL failure-pattern cards for targeted Stage 1A mining"},
+        ),
         ("--merge", {"action": "store_true"}),
     ):
         ap.add_argument(name, **kw)

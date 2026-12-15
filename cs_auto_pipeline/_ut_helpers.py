@@ -64,7 +64,12 @@ def _excerpt_large(src: str, public_text: str, max_chars: int) -> str:
         if isinstance(node, ast.ClassDef):
             c_txt = "".join(lines[node.lineno - 1 : node.end_lineno])
             if len(c_txt) <= 6000 and any(t in c_txt for t in toks):
-                spans.append((sum(1 for t in toks if t in c_txt), node.lineno, node.end_lineno, f"# class {node.name} (L{node.lineno}-L{node.end_lineno})\n" + c_txt))
+                spans.append((
+                    sum(1 for t in toks if t in c_txt),
+                    node.lineno,
+                    node.end_lineno,
+                    f"# class {node.name} (L{node.lineno}-L{node.end_lineno})\n" + c_txt,
+                ))
             else:
                 hdr = lines[node.lineno - 1]
                 for sub in node.body:
@@ -72,7 +77,12 @@ def _excerpt_large(src: str, public_text: str, max_chars: int) -> str:
                         s_txt = "".join(lines[sub.lineno - 1 : sub.end_lineno])
                         sc = sum(3 if t == sub.name else 1 for t in toks if t in s_txt)
                         if sc:
-                            spans.append((sc, sub.lineno, sub.end_lineno, f"# {node.name}.{sub.name} (L{sub.lineno}-L{sub.end_lineno})\n" + hdr + s_txt))
+                            spans.append((
+                                sc,
+                                sub.lineno,
+                                sub.end_lineno,
+                                f"# {node.name}.{sub.name} (L{sub.lineno}-L{sub.end_lineno})\n" + hdr + s_txt,
+                            ))
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             f_txt = "".join(lines[node.lineno - 1 : node.end_lineno])
             sc = sum(3 if t == node.name else 1 for t in toks if t in f_txt)

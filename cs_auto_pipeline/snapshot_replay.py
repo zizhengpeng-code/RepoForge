@@ -63,7 +63,13 @@ def _extract_git_archive_to(repo_dir: Path, ref: str, dest_dir: Path) -> None:
 def _split_diff_by_test_flag(repo_dir: Path, base_ref: str, fix_ref: str | None) -> tuple[str, str, list[str], list[str]]:
     """Split unified diff into `(golden_patch, orig_test_patch, src_files, test_files)` via `rules_registry`."""
     diff_range = [base_ref, fix_ref] if fix_ref else [base_ref]
-    changed = [ln.strip().replace("\\", "/") for ln in _git_text(repo_dir, "diff", "--name-only", "--no-renames", *diff_range).splitlines() if ln.strip()]
+    changed = [ln.strip().replace("\\", "/") for ln in _git_text(
+        repo_dir,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        *diff_range,
+    ).splitlines() if ln.strip()]
     src_files = [p for p in changed if not is_test_path(p)]
     test_files = [p for p in changed if is_test_path(p)]
     golden = _git_text(repo_dir, "diff", "--no-renames", *diff_range, "--", *src_files) if src_files else ""
@@ -160,7 +166,11 @@ def capture_workspace_snapshot(
             "    raise AssertionError('Replace test_snapshot_placeholder with a real verifier check or pass --test-file')\n",
         )
 
-    files_sha = {"instruction.md": sha256_file(instr_path), "solution/golden.patch": sha256_file(golden_path), "tests/test_suite.py": sha256_file(suite_path)}
+    files_sha = {
+        "instruction.md": sha256_file(instr_path),
+        "solution/golden.patch": sha256_file(golden_path),
+        "tests/test_suite.py": sha256_file(suite_path),
+    }
     if repro_path.is_file():
         files_sha["reproduce_issue.py"] = sha256_file(repro_path)
 

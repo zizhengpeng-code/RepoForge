@@ -1,7 +1,14 @@
 """Shared offline container runner, WarmDockerPool (pre-imported pytest + os.fork()), and AST batch runner."""
 from __future__ import annotations
 
-import atexit, json, os, re, shlex, subprocess, threading, uuid
+import atexit
+import json
+import os
+import re
+import shlex
+import subprocess
+import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -9,9 +16,34 @@ from config import CONTAINER_PYTHON_BIN, DOCKER_PLATFORM, PER_TEST_TIMEOUT_SEC
 from docker_exec import build_isolated_python_run_cmd, normalize_pythonpath_rel, run_isolated_python_json
 from rules_registry import PYTEST_SAFE_FLAGS
 
-def run_python_in_container(image: str, *, script: str, payload: dict[str, Any], timeout_sec: int = 180, name_prefix: str = "rf-iso", python_bin: str = CONTAINER_PYTHON_BIN, mounts: list[str] | None = None, workdir: str | None = None, pull_never: bool = False, env: dict[str, str] | None = None, platform: str = DOCKER_PLATFORM) -> dict[str, Any]:
+def run_python_in_container(
+    image: str,
+    *,
+    script: str,
+    payload: dict[str, Any],
+    timeout_sec: int = 180,
+    name_prefix: str = "rf-iso",
+    python_bin: str = CONTAINER_PYTHON_BIN,
+    mounts: list[str] | None = None,
+    workdir: str | None = None,
+    pull_never: bool = False,
+    env: dict[str, str] | None = None,
+    platform: str = DOCKER_PLATFORM,
+) -> dict[str, Any]:
     """Unified cold-container JSON-in / JSON-out Python runner."""
-    return run_isolated_python_json(image, script=script, payload=payload, timeout_sec=timeout_sec, name_prefix=name_prefix, python_bin=python_bin, mounts=mounts, workdir=workdir, pull_never=pull_never, env=env, platform=platform)
+    return run_isolated_python_json(
+        image,
+        script=script,
+        payload=payload,
+        timeout_sec=timeout_sec,
+        name_prefix=name_prefix,
+        python_bin=python_bin,
+        mounts=mounts,
+        workdir=workdir,
+        pull_never=pull_never,
+        env=env,
+        platform=platform,
+    )
 
 
 _WORKSPACE_PY = r'''
@@ -154,52 +186,133 @@ print(json.dumps(out))
 
 class WarmDockerPool:
     """Reusable hardened warm container pool using pre-imported pytest + parallel `os.fork()`."""
-    def __init__(self, image: str, base_repo: str | Path, *, pythonpath_rel: str | list[str] | None = None, python_bin: str = CONTAINER_PYTHON_BIN, platform: str = DOCKER_PLATFORM, isolation: str | None = None, slots: int = 6, pull_never: bool = False) -> None:
+    def __init__(
+        self,
+        image: str,
+        base_repo: str | Path,
+        *,
+        pythonpath_rel: str | list[str] | None = None,
+        python_bin: str = CONTAINER_PYTHON_BIN,
+        platform: str = DOCKER_PLATFORM,
+        isolation: str | None = None,
+        slots: int = 6,
+        pull_never: bool = False,
+    ) -> None:
         self.image, self.base_repo, self.pythonpath_rel = image, Path(base_repo).resolve(), normalize_pythonpath_rel(pythonpath_rel)
         self.python_bin, self.platform, self.pull_never = python_bin, platform, pull_never
         self.isolation = (isolation or os.environ.get("REPOFORGE_DOCKER_ISOLATION") or "warm-fork").strip().lower()
         self.slots, self._proc, self._cname, self._lock = max(1, min(8, int(slots))), None, None, threading.Lock()
     def _start(self) -> None:
-        if self._proc is not None and self._proc.poll() is None: return
-        self.close(); self._cname = f"rf-warm-{uuid.uuid4().hex[:12]}"
-        cmd = build_isolated_python_run_cmd(self.image, script=_WARM_DAEMON_PY, python_bin=self.python_bin, mounts=[f"{self.base_repo}:/base_repo:ro"], name=self._cname, workdir="/tmp", pull_never=self.pull_never, platform=self.platform, interactive_stdin=True, unbuffered=True, env={"RF_WARM_SLOTS": str(self.slots), "RF_PYTHONPATH_REL": json.dumps(self.pythonpath_rel), "RF_PYTEST_SAFE_FLAGS": json.dumps(list(PYTEST_SAFE_FLAGS))})
+        if self._proc is not None and self._proc.poll() is None:
+            return
+        self.close()
+        self._cname = f"rf-warm-{uuid.uuid4().hex[:12]}"
+        cmd = build_isolated_python_run_cmd(
+            self.image,
+            script=_WARM_DAEMON_PY,
+            python_bin=self.python_bin,
+            mounts=[f"{self.base_repo}:/base_repo:ro"],
+            name=self._cname,
+            workdir="/tmp",
+            pull_never=self.pull_never,
+            platform=self.platform,
+            interactive_stdin=True,
+            unbuffered=True,
+            env={
+                "RF_WARM_SLOTS": str(self.slots),
+                "RF_PYTHONPATH_REL": json.dumps(self.pythonpath_rel),
+                "RF_PYTEST_SAFE_FLAGS": json.dumps(list(PYTEST_SAFE_FLAGS)),
+            },
+        )
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         if (ready := proc.stdout.readline().strip() if proc.stdout else "") != "READY":
-            err = (proc.stderr.read() if proc.stderr else "")[-400:]; proc.kill(); subprocess.run(["docker","rm","-f",self._cname], capture_output=True); self._cname = None
+            err = (proc.stderr.read() if proc.stderr else "")[-400:]
+            proc.kill()
+            subprocess.run(["docker","rm","-f",self._cname], capture_output=True)
+            self._cname = None
             raise RuntimeError(f"WarmDockerPool boot failed: {ready!r} {err}")
-        self._proc = proc; _LIVE_POOLS.add(self)
-    def evaluate_patches(self, suite_code: str, patches: dict[str, str], *, timeout_sec: int = 120, per_test_timeout: int = PER_TEST_TIMEOUT_SEC, parallel: bool = True) -> dict[str, dict[str, Any]]:
-        if self.isolation == "cold": return self._eval_cold(suite_code, patches, timeout_sec=timeout_sec, per_test_timeout=per_test_timeout)
+        self._proc = proc
+        _LIVE_POOLS.add(self)
+    def evaluate_patches(
+        self,
+        suite_code: str,
+        patches: dict[str, str],
+        *,
+        timeout_sec: int = 120,
+        per_test_timeout: int = PER_TEST_TIMEOUT_SEC,
+        parallel: bool = True,
+    ) -> dict[str, dict[str, Any]]:
+        if self.isolation == "cold":
+            return self._eval_cold(suite_code, patches, timeout_sec=timeout_sec, per_test_timeout=per_test_timeout)
         with self._lock:
             try:
-                self._start(); assert self._proc and self._proc.stdin and self._proc.stdout
-                self._proc.stdin.write(json.dumps({"suite_code": suite_code, "patches": patches, "timeout_sec": timeout_sec, "per_test_timeout": per_test_timeout, "parallel": parallel}) + "\n"); self._proc.stdin.flush()
+                self._start()
+                assert self._proc and self._proc.stdin and self._proc.stdout
+                self._proc.stdin.write(json.dumps({
+                    "suite_code": suite_code,
+                    "patches": patches,
+                    "timeout_sec": timeout_sec,
+                    "per_test_timeout": per_test_timeout,
+                    "parallel": parallel,
+                }) + "\n")
+                self._proc.stdin.flush()
                 got: list[str] = []
                 t = threading.Thread(target=lambda: got.append(self._proc.stdout.readline()), daemon=True)  # type: ignore[union-attr]
-                t.start(); t.join(timeout=max(60, 30 + len(patches) * timeout_sec))
-                if t.is_alive() or not got or not got[0]: raise RuntimeError("warm daemon timeout")
+                t.start()
+                t.join(timeout=max(60, 30 + len(patches) * timeout_sec))
+                if t.is_alive() or not got or not got[0]:
+                    raise RuntimeError("warm daemon timeout")
                 res = json.loads(got[0])
                 if (retry := {k: patches[k] for k, v in res.items() if not v.get("applied", True) and patches.get(k, "").strip()}):
                     res.update(self._eval_cold(suite_code, retry, timeout_sec=timeout_sec, per_test_timeout=per_test_timeout))
                 return res
             except Exception:
-                self.close(); return self._eval_cold(suite_code, patches, timeout_sec=timeout_sec, per_test_timeout=per_test_timeout)
+                self.close()
+                return self._eval_cold(suite_code, patches, timeout_sec=timeout_sec, per_test_timeout=per_test_timeout)
     def _eval_cold(self, suite_code: str, patches: dict[str, str], *, timeout_sec: int, per_test_timeout: int) -> dict[str, dict[str, Any]]:
-        return run_isolated_python_json(self.image, script=_COLD_FALLBACK_PY, payload={"suite_code": suite_code, "patches": patches, "timeout_sec": timeout_sec, "per_test_timeout": per_test_timeout, "python_bin": self.python_bin, "pythonpath_rel": self.pythonpath_rel, "safe_flags": list(PYTEST_SAFE_FLAGS)}, timeout_sec=max(120, 60 + len(patches) * timeout_sec), name_prefix="rf-cold", python_bin=self.python_bin, mounts=[f"{self.base_repo}:/base_repo:ro"], workdir="/tmp", pull_never=self.pull_never, platform=self.platform)
+        return run_isolated_python_json(
+            self.image,
+            script=_COLD_FALLBACK_PY,
+            payload={
+                "suite_code": suite_code,
+                "patches": patches,
+                "timeout_sec": timeout_sec,
+                "per_test_timeout": per_test_timeout,
+                "python_bin": self.python_bin,
+                "pythonpath_rel": self.pythonpath_rel,
+                "safe_flags": list(PYTEST_SAFE_FLAGS),
+            },
+            timeout_sec=max(120, 60 + len(patches) * timeout_sec),
+            name_prefix="rf-cold",
+            python_bin=self.python_bin,
+            mounts=[f"{self.base_repo}:/base_repo:ro"],
+            workdir="/tmp",
+            pull_never=self.pull_never,
+            platform=self.platform,
+        )
     def close(self) -> None:
-        proc, cname = self._proc, self._cname; self._proc = self._cname = None; _LIVE_POOLS.discard(self)
+        proc, cname = self._proc, self._cname
+        self._proc = self._cname = None
+        _LIVE_POOLS.discard(self)
         if proc is not None:
             try:
-                if proc.stdin and proc.poll() is None: proc.stdin.write('{"cmd":"quit"}\n'); proc.stdin.flush(); proc.wait(timeout=5)
+                if proc.stdin and proc.poll() is None:
+                    proc.stdin.write('{"cmd":"quit"}\n')
+                    proc.stdin.flush()
+                    proc.wait(timeout=5)
             except Exception:
                 proc.kill()
                 proc.wait()
             finally:
                 for stream in (proc.stdin, proc.stdout, proc.stderr):
-                    if stream: stream.close()
-        if cname: subprocess.run(["docker", "rm", "-f", cname], capture_output=True)
-    def __enter__(self) -> "WarmDockerPool": return self
-    def __exit__(self, *exc: Any) -> None: self.close()
+                    if stream:
+                        stream.close()
+        if cname:
+            subprocess.run(["docker", "rm", "-f", cname], capture_output=True)
+    def __enter__(self) -> "WarmDockerPool":
+        return self
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
 
 
 _LIVE_POOLS: set[WarmDockerPool] = set()
@@ -244,10 +357,38 @@ print(json.dumps(out))
 '''
 
 
-def run_ast_batch(task: dict[str, Any], suites: dict[str, str], patches: dict[str, str], per_run_timeout: int = 120, per_test_timeout: int = PER_TEST_TIMEOUT_SEC) -> dict[str, Any]:
+def run_ast_batch(
+    task: dict[str, Any],
+    suites: dict[str, str],
+    patches: dict[str, str],
+    per_run_timeout: int = 120,
+    per_test_timeout: int = PER_TEST_TIMEOUT_SEC,
+) -> dict[str, Any]:
     """Run a batch of `(patch, suite)` pytest evaluations in an isolated local-image container."""
     img, base, extra = task["docker_image"], task["base"], task.get("pytest_args", [])
-    if not re.fullmatch(r"[a-z0-9][a-zA-Z0-9_./:@-]*", img) or not re.fullmatch(r"[0-9a-fA-F]{7,40}", base): raise ValueError("invalid image or base")
-    if not isinstance(extra, list) or not all(isinstance(s, str) for s in extra): raise ValueError("pytest_args must be a list of strings")
+    if not re.fullmatch(r"[a-z0-9][a-zA-Z0-9_./:@-]*", img) or not re.fullmatch(r"[0-9a-fA-F]{7,40}", base):
+        raise ValueError("invalid image or base")
+    if not isinstance(extra, list) or not all(isinstance(s, str) for s in extra):
+        raise ValueError("pytest_args must be a list of strings")
     host, base_cmd = task.get("host_repo"), task.get("test_cmd") or shlex.join([task["python_bin"], "-m", "pytest"])
-    return run_isolated_python_json(img, script=_AST_BATCH_BOOT, payload={"source": "/host_repo" if host else task["repo_dir"], "base": base, "mode": "batch", "timeout": per_run_timeout, "per_test_timeout": per_test_timeout, "suites": suites, "patches": patches, "pythonpath_rel": normalize_pythonpath_rel(task.get("pythonpath_rel")), "cmd": shlex.join(shlex.split(base_cmd) + extra)}, timeout_sec=120 + len(patches) * (30 + len(suites) * per_run_timeout), name_prefix="ast-ut", python_bin=task["python_bin"], mounts=[f"{Path(host).resolve(strict=True)}:/host_repo:ro"] if host else [], workdir="/tmp", pull_never=True)
+    return run_isolated_python_json(
+        img,
+        script=_AST_BATCH_BOOT,
+        payload={
+            "source": "/host_repo" if host else task["repo_dir"],
+            "base": base,
+            "mode": "batch",
+            "timeout": per_run_timeout,
+            "per_test_timeout": per_test_timeout,
+            "suites": suites,
+            "patches": patches,
+            "pythonpath_rel": normalize_pythonpath_rel(task.get("pythonpath_rel")),
+            "cmd": shlex.join(shlex.split(base_cmd) + extra),
+        },
+        timeout_sec=120 + len(patches) * (30 + len(suites) * per_run_timeout),
+        name_prefix="ast-ut",
+        python_bin=task["python_bin"],
+        mounts=[f"{Path(host).resolve(strict=True)}:/host_repo:ro"] if host else [],
+        workdir="/tmp",
+        pull_never=True,
+    )

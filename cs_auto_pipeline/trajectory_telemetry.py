@@ -19,7 +19,29 @@ _BROAD_BASH_RE = re.compile(r"(?:^|[;&|]\s*)(?:find\s+\.|grep\s+-[a-zA-Z]*r|ls\s
 _WS_PREFIX_RE = re.compile(r"^/+workspace/(?:repo|ws_[0-9a-fA-F]+)(?:/|$)|^workspace/(?:repo|ws_[0-9a-fA-F]+)(?:/|$)")
 _PARENT_REPO_RE = re.compile(r"^(?:repo|ws_[0-9a-fA-F]+)/")
 _SLASH_RE, _CMD_SPLIT_RE = re.compile(r"/+"), re.compile(r"&&|\|\||;")
-_RG_VALUE_FLAGS = frozenset({"-A", "-B", "-C", "-m", "--max-count", "-g", "--glob", "--iglob", "-t", "--type", "-T", "--type-not", "-f", "--file", "-e", "--regexp", "--max-depth", "-d", "--context", "--after-context", "--before-context"})
+_RG_VALUE_FLAGS = frozenset({
+    "-A",
+    "-B",
+    "-C",
+    "-m",
+    "--max-count",
+    "-g",
+    "--glob",
+    "--iglob",
+    "-t",
+    "--type",
+    "-T",
+    "--type-not",
+    "-f",
+    "--file",
+    "-e",
+    "--regexp",
+    "--max-depth",
+    "-d",
+    "--context",
+    "--after-context",
+    "--before-context",
+})
 _PROTECTED_MSG_RE = re.compile(r"protected path|blocked write|read-only test", re.I)
 _ERROR_MSG_RE = re.compile(r"^\[ERROR\]|^error:|Tool error|Unknown tool|outside workspace|FileNotFoundError|PermissionError", re.I)
 
@@ -92,12 +114,20 @@ def _is_broad_bash_cmd(cmd_str: str) -> bool:
         while i < len(tokens):
             tok = tokens[i]
             if not after_dd and tok == "--":
-                after_dd, i = True, i + 1; continue
+                after_dd, i = True, i + 1
+                continue
             if not after_dd and tok.startswith("-"):
-                if tok in ("-e", "--regexp", "-f", "--file") or tok.startswith(("--regexp=", "--file=")) or (len(tok) > 2 and tok[:2] in ("-e", "-f") and not tok.startswith("--")):
+                if tok in (
+                    "-e",
+                    "--regexp",
+                    "-f",
+                    "--file",
+                ) or tok.startswith(("--regexp=", "--file=")) or (len(tok) > 2 and tok[:2] in ("-e", "-f") and not tok.startswith("--")):
                     explicit_pat = True
-                i += 2 if (tok in _RG_VALUE_FLAGS and i + 1 < len(tokens)) else 1; continue
-            pos.append(tok); i += 1
+                i += 2 if (tok in _RG_VALUE_FLAGS and i + 1 < len(tokens)) else 1
+                continue
+            pos.append(tok)
+            i += 1
         paths = pos if explicit_pat else pos[1:]
         if not paths or any(_normalize_target_path(p) == "" for p in paths):
             return True
@@ -159,7 +189,13 @@ def analyze_trajectory_behavior(
             for blk in (msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), list) else ()):
                 if isinstance(blk, dict) and blk.get("type") == "tool_use":
                     t_in = blk.get("input") if isinstance(blk.get("input"), dict) else {}
-                    tool_calls.append((assistant_turn, str(blk.get("id") or f"call_{len(tool_calls)}"), str(blk.get("name") or "").strip().lower(), t_in, _canonical_args(t_in)))
+                    tool_calls.append((
+                        assistant_turn,
+                        str(blk.get("id") or f"call_{len(tool_calls)}"),
+                        str(blk.get("name") or "").strip().lower(),
+                        t_in,
+                        _canonical_args(t_in),
+                    ))
         elif etype == "user":
             msg = obj.get("message")
             for blk in (msg.get("content") if isinstance(msg, dict) and isinstance(msg.get("content"), list) else ()):
@@ -194,7 +230,8 @@ def analyze_trajectory_behavior(
 
     for turn_i, tid, tname, t_in, canon in tool_calls:
         sig = (tname, canon)
-        cnt = sig_counts.get(sig, 0) + 1; sig_counts[sig] = cnt
+        cnt = sig_counts.get(sig, 0) + 1
+        sig_counts[sig] = cnt
         if prev_sig == sig or cnt >= 3:
             repeated_actions += 1
         prev_sig = sig
@@ -217,7 +254,12 @@ def analyze_trajectory_behavior(
             if (spath in ("", ".") and (len(pat) <= 2 or pat in (".*", ".+", "\\w+"))) or n_lines > 80:
                 broad_scans += 1
         elif tname in _LIST_TOOLS:
-            if _normalize_target_path(t_in.get("path") or "") in ("", ".") and str(t_in.get("pattern") or "*").strip() in ("*", "**", "**/*", "*.py"):
+            if _normalize_target_path(t_in.get("path") or "") in ("", ".") and str(t_in.get("pattern") or "*").strip() in (
+                "*",
+                "**",
+                "**/*",
+                "*.py",
+            ):
                 root_list_count += 1
                 if root_list_count >= 2:
                     broad_scans += 1
@@ -259,11 +301,21 @@ def summarize_behavioral_telemetry(trials: list[dict[str, Any]]) -> dict[str, An
     valid = [t for t in trials if isinstance(t, dict) and not t.get("infra_error")]
     if not valid:
         return {"n_trials": 0, "drivers": {}, "quality_counts": {}, "avg_behavioral_penalty": 0.0, "avg_shaped_reward": 0.0}
-    drivers: dict[str, int] = {}; qualities: dict[str, int] = {}; pen_sum = rew_sum = 0.0
+    drivers: dict[str, int] = {}
+    qualities: dict[str, int] = {}
+    pen_sum = rew_sum = 0.0
     for t in valid:
-        d = str(t.get("agent_driver") or "unknown"); drivers[d] = drivers.get(d, 0) + 1
+        d = str(t.get("agent_driver") or "unknown")
+        drivers[d] = drivers.get(d, 0) + 1
         q = str(t.get("trajectory_quality") or (t.get("behavioral_metrics") or {}).get("trajectory_quality") or "unknown")
         qualities[q] = qualities.get(q, 0) + 1
-        pen_sum += safe_float(t.get("behavioral_penalty"), 0.0); rew_sum += safe_float(t.get("shaped_reward"), 0.0)
+        pen_sum += safe_float(t.get("behavioral_penalty"), 0.0)
+        rew_sum += safe_float(t.get("shaped_reward"), 0.0)
     n = len(valid)
-    return {"n_trials": n, "drivers": drivers, "quality_counts": qualities, "avg_behavioral_penalty": round(pen_sum / n, 4), "avg_shaped_reward": round(rew_sum / n, 4)}
+    return {
+        "n_trials": n,
+        "drivers": drivers,
+        "quality_counts": qualities,
+        "avg_behavioral_penalty": round(pen_sum / n, 4),
+        "avg_shaped_reward": round(rew_sum / n, 4),
+    }

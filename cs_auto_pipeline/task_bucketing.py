@@ -12,7 +12,14 @@ ALL_BUCKETS = ("code_sense_hard_verified", "code_sense_hard", "code_sense_medium
 
 
 def _s2(status: str, bucket: str | None, s3: bool, rlvr: bool, reason: str | None, missed: list[str]) -> dict[str, Any]:
-    return {"status": status, "bucket": bucket, "stage3_eligible": s3, "rlvr_eligible": rlvr, "reject_reason": reason, "missed_hard_gates": missed}
+    return {
+        "status": status,
+        "bucket": bucket,
+        "stage3_eligible": s3,
+        "rlvr_eligible": rlvr,
+        "reject_reason": reason,
+        "missed_hard_gates": missed,
+    }
 
 
 def classify_stage2_bucket(
@@ -64,13 +71,21 @@ def classify_stage3_bucket(
         return {"final_bucket": None, "rlvr_eligible": False, "note": reason or "behavioral_penalty_filter"}
     if status in ("PASS_STAGE3", "PASS_ASTRA_ANTI_KILL"):
         is_hard = stage2_bucket == "code_sense_hard"
-        return {"final_bucket": "code_sense_hard_verified" if is_hard else "code_sense_medium", "rlvr_eligible": True, "note": "verified_sweet_spot" if is_hard else "verified_medium"}
+        return {
+            "final_bucket": "code_sense_hard_verified" if is_hard else "code_sense_medium",
+            "rlvr_eligible": True,
+            "note": "verified_sweet_spot" if is_hard else "verified_medium",
+        }
     if status == "SKIPPED_STAGE3":
         return {"final_bucket": stage2_bucket or "rlvr_train", "rlvr_eligible": True, "note": "stage3_skipped_by_profile"}
     if bucket_mode == "strict_reject":
         return {"final_bucket": None, "rlvr_eligible": False, "note": reason or "rejected"}
 
-    q_max = float(qwen_max_pass_rate) if qwen_max_pass_rate is not None else float((getattr(profile, "params", None) or {}).get("qwen_max_pass_rate", 0.80))
+    q_max = float(qwen_max_pass_rate) if qwen_max_pass_rate is not None else float((getattr(
+        profile,
+        "params",
+        None,
+    ) or {}).get("qwen_max_pass_rate", 0.80))
     gap, q_rate = decision.get("astra_minus_qwen_gap"), qwen.get("ut_pass_rate")
     if is_finite_number(gap) and float(gap) >= medium_min_gap:
         return {"final_bucket": "code_sense_medium", "rlvr_eligible": True, "note": f"mid_gap({float(gap)*100:+.1f}%)"}
@@ -95,7 +110,20 @@ def write_bucket_index(run_dir: Path, entries: list[dict[str, Any]], *, stage: s
         source_counts[src] = source_counts.get(src, 0) + 1
     counts, now = {b: len(items) for b, items in sorted(by_bucket.items())}, utc_now()
     index_path = run_dir / "bucket_index.json"
-    write_json(index_path, {"stage": stage, "generated_at": now, "total_archived": sum(counts.values()), "bucket_counts": counts, "issue_source_counts": source_counts, "buckets": by_bucket})
+    write_json(
+        index_path,
+        {
+            "stage": stage,
+            "generated_at": now,
+            "total_archived": sum(counts.values()),
+            "bucket_counts": counts,
+            "issue_source_counts": source_counts,
+            "buckets": by_bucket,
+        },
+    )
     for bname, items in by_bucket.items():
-        write_json(run_dir / "buckets" / bname / "index.json", {"bucket": bname, "stage": stage, "generated_at": now, "count": len(items), "tasks": items})
+        write_json(
+            run_dir / "buckets" / bname / "index.json",
+            {"bucket": bname, "stage": stage, "generated_at": now, "count": len(items), "tasks": items},
+        )
     return index_path

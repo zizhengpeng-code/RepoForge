@@ -44,7 +44,11 @@ def collect_base_repo_module_inventory(repo_path: Path | None, base_sha: str, *,
     if not repo_path or not Path(repo_path).exists() or not base_sha:
         return []
     try:
-        all_files = subprocess.check_output(["git", "-C", str(repo_path), "ls-tree", "-r", "--name-only", base_sha], text=True, errors="replace").splitlines()
+        all_files = subprocess.check_output(
+            ["git", "-C", str(repo_path), "ls-tree", "-r", "--name-only", base_sha],
+            text=True,
+            errors="replace",
+        ).splitlines()
     except Exception:
         return []
     inventory, seen = [], set()
@@ -129,9 +133,17 @@ def extract_blind_domain_stems(
     det_stems = extract_deterministic_blind_stems(query_text, reproduce_py=reproduce_py, repo_inventory=inventory, max_stems=max_stems)
     llm_stems, mode = [], "deterministic"
     if llm_ask is not None and (query_text or reproduce_py):
-        usr = {"bug_description": (query_text or "")[:1800], "reproducer_excerpt": (reproduce_py or "")[:1200], "repo_module_inventory": inventory[:100]}
+        usr = {
+            "bug_description": (query_text or "")[:1800],
+            "reproducer_excerpt": (reproduce_py or "")[:1200],
+            "repo_module_inventory": inventory[:100],
+        }
         try:
-            parsed = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", llm_ask(_STEM_SYS_PROMPT, json.dumps(usr, ensure_ascii=False)).strip()))
+            parsed = json.loads(re.sub(
+                r"^```(?:json)?\s*|\s*```$",
+                "",
+                llm_ask(_STEM_SYS_PROMPT, json.dumps(usr, ensure_ascii=False)).strip(),
+            ))
             if isinstance(parsed, list):
                 llm_stems = list(dict.fromkeys(
                     tok for item in parsed if isinstance(item, str)

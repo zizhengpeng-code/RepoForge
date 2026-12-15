@@ -83,7 +83,12 @@ def _docker_run_cmd(
 
 
 def _trace_baseline_reproducer(runner_image: str, repo_dir: Path, pp_rel: str | list[str], timeout: int = 60) -> dict[str, Any]:
-    proc = subprocess.run(_docker_run_cmd(runner_image, repo_dir, pp_rel, py_args=["-c", _TRACER_SCRIPT]), capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.run(
+        _docker_run_cmd(runner_image, repo_dir, pp_rel, py_args=["-c", _TRACER_SCRIPT]),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
     out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
     traced, rc, body = [], proc.returncode, out
     if "__CS_LAZY_TRACE__" in out:
@@ -162,7 +167,12 @@ def _apply_edits(repo_dir: Path, edits: list[dict[str, str]], protected: list[st
 
 
 def _run_repro_in_docker(runner_image: str, repo_dir: Path, pp_rel: str | list[str], timeout: int = 60) -> tuple[int, str]:
-    proc = subprocess.run(_docker_run_cmd(runner_image, repo_dir, pp_rel, py_args=["reproduce_issue.py"]), capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.run(
+        _docker_run_cmd(runner_image, repo_dir, pp_rel, py_args=["reproduce_issue.py"]),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
     return proc.returncode, ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else ""))[-2000:]
 
 
@@ -216,10 +226,20 @@ def run_surface_lazy_probe(
             if iso_repo.exists():
                 shutil.rmtree(iso_repo)
             shutil.copytree(base_repo, iso_repo)
-            payload = {"ticket": instr_text, "reproduce_issue_py": repro_text, "baseline_reproduce_output": trace_info["output_tail"], "source_files": blind_files}
+            payload = {
+                "ticket": instr_text,
+                "reproduce_issue_py": repro_text,
+                "baseline_reproduce_output": trace_info["output_tail"],
+                "source_files": blind_files,
+            }
             if feedback:
                 payload["previous_attempt_repro_error"] = feedback
-            raw_reply, u, llm_dt = _call_sub2api_with_usage(_LAZY_SYS_PROMPT, json.dumps(payload, ensure_ascii=False), api_key=api_key, model=model)
+            raw_reply, u, llm_dt = _call_sub2api_with_usage(
+                _LAZY_SYS_PROMPT,
+                json.dumps(payload, ensure_ascii=False),
+                api_key=api_key,
+                model=model,
+            )
             total_usage["input_tokens"] += u.get("input_tokens", 0)
             total_usage["output_tokens"] += u.get("output_tokens", 0)
             try:
@@ -237,7 +257,14 @@ def run_surface_lazy_probe(
                 feedback = "Edits did not apply cleanly: " + "; ".join(apply_errs)
                 continue
             repro_rc, repro_tail = _run_repro_in_docker(runner_image, iso_repo, pp_rel)
-            attempt_logs.append({"attempt": attempt, "llm_sec": llm_dt, "applied_files": applied_files, "apply_errors": apply_errs, "repro_rc": repro_rc, "repro_tail": repro_tail[-400:]})
+            attempt_logs.append({
+                "attempt": attempt,
+                "llm_sec": llm_dt,
+                "applied_files": applied_files,
+                "apply_errors": apply_errs,
+                "repro_rc": repro_rc,
+                "repro_tail": repro_tail[-400:],
+            })
             if repro_rc == 0:
                 repro_passed = True
                 break
@@ -259,7 +286,11 @@ def run_surface_lazy_probe(
     }
     for pct, thresh in (("35pct", 0.35), ("50pct", 0.50), ("70pct", 0.70)):
         probe_out[f"gate_at_{pct}"] = evaluate_surface_lazy_probe(
-            load_profile("code_sense", enable_plugins=["surface_lazy_hard_gate"], param_overrides={"surface_lazy_max_ut_pass_rate": thresh}), probe_out,
+            load_profile(
+                "code_sense",
+                enable_plugins=["surface_lazy_hard_gate"],
+                param_overrides={"surface_lazy_max_ut_pass_rate": thresh},
+            ), probe_out,
         )
     probe_out["profile_eval"] = evaluate_surface_lazy_probe(prof, probe_out)
     return probe_out
@@ -278,7 +309,10 @@ def main() -> None:
             print(f"[LAZY-PROBE START] {Path(td).name} | model={mdl}", flush=True)
             r = run_surface_lazy_probe(Path(td), model=mdl, max_attempts=args.max_attempts)
             results.append(r)
-            print(f"[LAZY-PROBE DONE] {r['task_id']} | model={mdl} | repro={r['repro_passed']} | hidden={r['hidden_ut_passed']}/{r['hidden_ut_total']} ({r['hidden_ut_pass_rate']*100:.1f}%) | files={r['applied_files']} | tokens={r['usage']['input_tokens']}+{r['usage']['output_tokens']} | {r['elapsed_sec']}s", flush=True)
+            print(
+                f"[LAZY-PROBE DONE] {r['task_id']} | model={mdl} | repro={r['repro_passed']} | hidden={r['hidden_ut_passed']}/{r['hidden_ut_total']} ({r['hidden_ut_pass_rate']*100:.1f}%) | files={r['applied_files']} | tokens={r['usage']['input_tokens']}+{r['usage']['output_tokens']} | {r['elapsed_sec']}s",
+                flush=True,
+            )
     write_json(Path(args.out_json), {"generated_at": utc_now(), "results": results})
 
 

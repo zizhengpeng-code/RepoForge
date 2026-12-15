@@ -36,14 +36,21 @@ def build_isolated_python_run_cmd(
 ) -> list[str]:
     """Build a hardened, offline, platform-pinned `docker run` command executing Python `-c <script>`."""
     cmd: list[str] = ["docker", "run", "--rm"]
-    if pull_never: cmd.append("--pull=never")
-    if platform: cmd += ["--platform", platform]
-    if interactive_stdin: cmd.append("-i")
-    if name: cmd += ["--name", name]
+    if pull_never:
+        cmd.append("--pull=never")
+    if platform:
+        cmd += ["--platform", platform]
+    if interactive_stdin:
+        cmd.append("-i")
+    if name:
+        cmd += ["--name", name]
     cmd += list(DOCKER_SECURITY_FLAGS)
-    if workdir: cmd += ["--workdir", workdir]
-    for k, v in (env or {}).items(): cmd += ["-e", f"{k}={v}"]
-    for m in (mounts or []): cmd += ["-v", m]
+    if workdir:
+        cmd += ["--workdir", workdir]
+    for k, v in (env or {}).items():
+        cmd += ["-e", f"{k}={v}"]
+    for m in (mounts or []):
+        cmd += ["-v", m]
     return cmd + ["--entrypoint", python_bin, image, *(["-u", "-c", script] if unbuffered else ["-c", script])]
 
 

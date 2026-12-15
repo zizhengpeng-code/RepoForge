@@ -82,20 +82,39 @@ def summarize_diff_for_precheck(src_files: list[str], src_diff: str, subject: st
 
 def heuristic_issue_diff_alignment(reports: list[dict[str, Any]], src_files: list[str], src_diff: str, subject: str = "") -> dict[str, Any]:
     """Fast, zero-LLM conservative semantic alignment heuristic."""
-    _res = lambda a, mt, c, r: {"checked": True, "aligned": a, "mismatch_type": mt, "confidence": c, "reason": r, "mode": "heuristic_fallback", "elapsed_sec": 0.0}
+    _res = lambda a, mt, c, r: {
+        "checked": True,
+        "aligned": a,
+        "mismatch_type": mt,
+        "confidence": c,
+        "reason": r,
+        "mode": "heuristic_fallback",
+        "elapsed_sec": 0.0,
+    }
     if not reports:
         return _res(False, "empty_issue", 1.0, "no_independent_issue_reports")
 
     diff_s = summarize_diff_for_precheck(src_files, src_diff, subject=subject)
     path_text = " ".join(src_files)
     issue_toks = _tokenize_domain("\n".join(f"{r.get('title', '')}\n{r.get('summary', '')}" for r in reports))
-    diff_toks = _tokenize_domain("\n".join([subject or "", path_text, " ".join(diff_s["touched_symbols"]), " ".join(diff_s["hunk_contexts"]), " ".join(diff_s["added_lines_sample"])]))
+    diff_toks = _tokenize_domain("\n".join([
+        subject or "",
+        path_text,
+        " ".join(diff_s["touched_symbols"]),
+        " ".join(diff_s["hunk_contexts"]),
+        " ".join(diff_s["added_lines_sample"]),
+    ]))
     path_toks = _tokenize_domain(path_text)
     overlap = issue_toks & diff_toks
     i_anc, d_anc = issue_toks & _SUBSYSTEM_ANCHORS, (path_toks | _tokenize_domain(subject or "")) & _SUBSYSTEM_ANCHORS
 
     if i_anc and d_anc and not (i_anc & d_anc) and len(overlap) <= 1:
-        return _res(False, "unrelated_subsystem", 0.88, f"disjoint_subsystem_anchors: issue={sorted(i_anc)[:3]} vs diff={sorted(d_anc)[:3]} (overlap={sorted(overlap)})")
+        return _res(
+            False,
+            "unrelated_subsystem",
+            0.88,
+            f"disjoint_subsystem_anchors: issue={sorted(i_anc)[:3]} vs diff={sorted(d_anc)[:3]} (overlap={sorted(overlap)})",
+        )
     if len(issue_toks) >= 8 and len(path_toks) >= 4 and not overlap and d_anc:
         return _res(False, "unrelated_subsystem", 0.78, f"zero_lexical_overlap_with_diff_anchors:{sorted(d_anc)[:3]}")
     return _res(True, "ok", 0.7 if overlap else 0.55, f"heuristic_aligned(overlap={len(overlap)})")
@@ -109,10 +128,25 @@ def check_issue_diff_alignment(
     """Run read-only Issue-Diff semantic consistency precheck (LLM Flash or heuristic fallback)."""
     t0, verdict = time.time(), None
     if not reports:
-        verdict = {"checked": True, "aligned": False, "mismatch_type": "empty_issue", "confidence": 1.0, "reason": "no_independent_issue_reports", "mode": "deterministic", "elapsed_sec": 0.0}
+        verdict = {
+            "checked": True,
+            "aligned": False,
+            "mismatch_type": "empty_issue",
+            "confidence": 1.0,
+            "reason": "no_independent_issue_reports",
+            "mode": "deterministic",
+            "elapsed_sec": 0.0,
+        }
     elif llm_ask is not None:
-        issues = [{"issue_number": int(r.get("issue_number", 0)), "title": str(r.get("title", ""))[:200], "summary": str(r.get("summary", ""))[:500]} for r in reports[:5]]
-        usr = json.dumps({"issues": issues, "pr_diff_summary": summarize_diff_for_precheck(src_files, src_diff, subject=subject)}, ensure_ascii=False)
+        issues = [{
+            "issue_number": int(r.get("issue_number", 0)),
+            "title": str(r.get("title", ""))[:200],
+            "summary": str(r.get("summary", ""))[:500],
+        } for r in reports[:5]]
+        usr = json.dumps(
+            {"issues": issues, "pr_diff_summary": summarize_diff_for_precheck(src_files, src_diff, subject=subject)},
+            ensure_ascii=False,
+        )
         try:
             parsed = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", llm_ask(_PRECHECK_SYS_PROMPT, usr).strip()))
             if isinstance(parsed, dict) and isinstance(parsed.get("aligned"), bool):
@@ -123,10 +157,17 @@ def check_issue_diff_alignment(
                     "reason": str(parsed.get("reason") or "")[:180], "mode": "llm_flash", "elapsed_sec": round(time.time() - t0, 2),
                 }
         except Exception as exc:
-            verdict = {**heuristic_issue_diff_alignment(reports, src_files, src_diff, subject=subject), "llm_fallback_error": str(exc)[:140], "elapsed_sec": round(time.time() - t0, 2)}
+            verdict = {
+                **heuristic_issue_diff_alignment(reports, src_files, src_diff, subject=subject),
+                "llm_fallback_error": str(exc)[:140],
+                "elapsed_sec": round(time.time() - t0, 2),
+            }
 
     if verdict is None:
-        verdict = {**heuristic_issue_diff_alignment(reports, src_files, src_diff, subject=subject), "elapsed_sec": round(time.time() - t0, 2)}
+        verdict = {
+            **heuristic_issue_diff_alignment(reports, src_files, src_diff, subject=subject),
+            "elapsed_sec": round(time.time() - t0, 2),
+        }
 
     rejected = bool(hard_gate and (not verdict["aligned"]) and verdict["confidence"] >= safe_float(min_confidence, 0.75))
     return {**verdict, "hard_gate": bool(hard_gate), "min_confidence": float(min_confidence), "passed": not rejected}

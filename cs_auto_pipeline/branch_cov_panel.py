@@ -20,15 +20,22 @@ def parse_modified_py_lines(diff_text: str) -> dict[str, list[int]]:
         if ln.startswith("+++ b/"):
             p = ln[6:].split("\t", 1)[0].strip()
             cur_file = p if p.endswith(".py") else None
-            if cur_file: out.setdefault(cur_file, set())
-        elif ln.startswith("+++ "): cur_file = None
+            if cur_file:
+                out.setdefault(cur_file, set())
+        elif ln.startswith("+++ "):
+            cur_file = None
         elif cur_file and ln.startswith("@@ "):
-            if (m := re.search(r"\+(\d+)(?:,(\d+))?", ln)): new_ln = int(m.group(1))
+            if (m := re.search(r"\+(\d+)(?:,(\d+))?", ln)):
+                new_ln = int(m.group(1))
         elif cur_file:
-            if ln.startswith("+") and not ln.startswith("+++"): out[cur_file].add(new_ln); new_ln += 1
+            if ln.startswith("+") and not ln.startswith("+++"):
+                out[cur_file].add(new_ln)
+                new_ln += 1
             elif ln.startswith("-") and not ln.startswith("---"):
-                if new_ln > 0: out[cur_file].add(new_ln)
-            elif ln.startswith(" "): new_ln += 1
+                if new_ln > 0:
+                    out[cur_file].add(new_ln)
+            elif ln.startswith(" "):
+                new_ln += 1
     return {f: sorted(ls) for f, ls in sorted(out.items())}
 
 
@@ -149,7 +156,8 @@ print(json.dumps({"applied": True, "tracer": tracer_used, "target_files": sorted
 def _diff_lookup(mod_lines: dict[str, list[int]] | None, mod_fn_lines: dict[str, list[int]] | None) -> dict[str, set[int]]:
     out: dict[str, set[int]] = {}
     for src in (mod_lines or {}, mod_fn_lines or {}):
-        for rel, lns in src.items(): out.setdefault(rel, set()).update(int(x) for x in (lns or []))
+        for rel, lns in src.items():
+            out.setdefault(rel, set()).update(int(x) for x in (lns or []))
     return out
 
 
@@ -178,10 +186,12 @@ def build_branchcov_matrices_from_arcs(
     for t in func_tests:
         s: set[str] = set()
         for rel, a, b in (func_arcs_by_test.get(t) or []):
-            cid = _classify_func_arc_col(rel, a, b, dl); s.add(cid)
+            cid = _classify_func_arc_col(rel, a, b, dl)
+            s.add(cid)
             if cid.startswith("bcov_diff:") and cid not in col_tg and (grp := _arc_trap_group(rel, a, b, spans)):
                 col_tg[cid] = grp
-        func_sets[t] = s; all_fc.update(s)
+        func_sets[t] = s
+        all_fc.update(s)
     func_cols = sorted(all_fc)
     func_rows = {t: [1 if c in func_sets[t] else 0 for c in func_cols] for t in func_tests}
     n_diff = sum(1 for c in func_cols if c.startswith("bcov_diff:"))
@@ -191,9 +201,13 @@ def build_branchcov_matrices_from_arcs(
     for t in reg_tests:
         su, sa = set(), set()
         for rel, a, b in (reg_arcs_by_test.get(t) or []):
-            cid = f"reg_bcov:{rel}:{a}->{b}"; sa.add(cid)
-            if abs(int(a)) in (ul.get(rel) or ()) or abs(int(b)) in (ul.get(rel) or ()): su.add(cid)
-        reg_u[t], reg_a[t] = su, sa; u_cols.update(su); a_cols.update(sa)
+            cid = f"reg_bcov:{rel}:{a}->{b}"
+            sa.add(cid)
+            if abs(int(a)) in (ul.get(rel) or ()) or abs(int(b)) in (ul.get(rel) or ()):
+                su.add(cid)
+        reg_u[t], reg_a[t] = su, sa
+        u_cols.update(su)
+        a_cols.update(sa)
     used_u = bool(u_cols)
     reg_cols, reg_src = sorted(u_cols if used_u else a_cols), (reg_u if used_u else reg_a)
     reg_rows = {t: [1 if c in reg_src[t] else 0 for c in reg_cols] for t in reg_tests}
@@ -212,10 +226,12 @@ def align_arcs_to_existing_columns(
     for tname, raw_arcs in arcs_by_test.items():
         ids: set[str] = set()
         for rel, a, b in (raw_arcs or []):
-            if channel == "reg": ids.add(f"reg_bcov:{rel}:{a}->{b}")
+            if channel == "reg":
+                ids.add(f"reg_bcov:{rel}:{a}->{b}")
             else:
                 ids.add(f"bcov:{rel}:{a}->{b}")
-                if _classify_func_arc_col(rel, a, b, dl).startswith("bcov_diff:"): ids.add(f"bcov_diff:{rel}:{a}->{b}")
+                if _classify_func_arc_col(rel, a, b, dl).startswith("bcov_diff:"):
+                    ids.add(f"bcov_diff:{rel}:{a}->{b}")
         out[tname] = [1 if c in ids else 0 for c in target_cols]
     return out
 
@@ -228,14 +244,29 @@ def collect_branch_cov_in_docker(
     """Run ONE zero-network Docker container on `golden.patch` to collect per-test branch arcs."""
     t0, host, mod_lines = time.time(), runtime.get("host_repo"), parse_modified_py_lines(gold_patch)
     suites = {k: v for k, v in (("func", func_suite_code if func_tests else ""), ("reg", reg_suite_code if reg_tests else "")) if v.strip()}
-    cmd_str = shlex.join(shlex.split(runtime.get("test_cmd") or shlex.join([runtime["python_bin"], "-m", "pytest"])) + list(runtime.get("pytest_args", [])))
+    cmd_str = shlex.join(shlex.split(runtime.get("test_cmd") or shlex.join([
+        runtime["python_bin"],
+        "-m",
+        "pytest",
+    ])) + list(runtime.get("pytest_args", [])))
     raw = run_isolated_python_json(
         runtime["docker_image"], script=_BCOV_BOOT,
-        payload={"source": "/host_repo" if host else runtime["repo_dir"], "base": runtime["base"], "gold_patch": gold_patch, "mod_lines": mod_lines, "suites": suites, "timeout": per_run_timeout, "per_test_timeout": per_test_timeout, "pythonpath_rel": normalize_pythonpath_rel(runtime.get("pythonpath_rel")), "cmd": cmd_str},
+        payload={
+            "source": "/host_repo" if host else runtime["repo_dir"],
+            "base": runtime["base"],
+            "gold_patch": gold_patch,
+            "mod_lines": mod_lines,
+            "suites": suites,
+            "timeout": per_run_timeout,
+            "per_test_timeout": per_test_timeout,
+            "pythonpath_rel": normalize_pythonpath_rel(runtime.get("pythonpath_rel")),
+            "cmd": cmd_str,
+        },
         timeout_sec=120 + max(1, len(suites)) * per_run_timeout, name_prefix="bcov-ut", python_bin=runtime["python_bin"],
         mounts=[f"{Path(host).resolve(strict=True)}:/host_repo:ro"] if host else [], workdir="/tmp", pull_never=True,
     )
-    if not raw.get("applied"): raise RuntimeError(f"branchcov golden.patch apply failed: {raw.get('error')}")
+    if not raw.get("applied"):
+        raise RuntimeError(f"branchcov golden.patch apply failed: {raw.get('error')}")
     ch_data = raw.get("channels") or {}
     matrix, columns, m_meta = build_branchcov_matrices_from_arcs(
         func_tests=func_tests, reg_tests=reg_tests,
@@ -253,9 +284,29 @@ def collect_branch_cov_in_docker(
                 rr = (r_res.get(rname) or {}).get("func") or {}
                 tmap = rr.get("tests") or {}
                 if rr.get("applied") and rr.get("returncode") in (0, 1) and set(tmap.keys()) == set(func_tests):
-                    cid = f"rollout_fail:{rname}"; columns["func"].append(cid); rollout_cols_added.append(cid)
-                    for t in func_tests: matrix["func"][t].append(1 if tmap.get(t) == "FAIL" else 0)
-    return matrix, columns, {"mode": "branch_cov", "tracer": raw.get("tracer", "unknown"), "n_mutants": 0, "elapsed_sec": round(time.time() - t0, 2), "target_files": raw.get("target_files") or list(mod_lines.keys()), "hybrid_rollout_cols": rollout_cols_added, **m_meta}
+                    cid = f"rollout_fail:{rname}"
+                    columns["func"].append(cid)
+                    rollout_cols_added.append(cid)
+                    for t in func_tests:
+                        matrix["func"][t].append(1 if tmap.get(t) == "FAIL" else 0)
+    return matrix, columns, {
+        "mode": "branch_cov",
+        "tracer": raw.get("tracer", "unknown"),
+        "n_mutants": 0,
+        "elapsed_sec": round(time.time() - t0, 2),
+        "target_files": raw.get("target_files") or list(mod_lines.keys()),
+        "hybrid_rollout_cols": rollout_cols_added,
+        **m_meta,
+    }
 
 
-__all__ = ["_BCOV_BOOT", "parse_modified_py_lines", "build_branchcov_matrices_from_arcs", "align_arcs_to_existing_columns", "collect_branch_cov_in_docker", "_greedy_reset_select", "select_branchcov_reset", "deduplicate_behavior_columns"]
+__all__ = [
+    "_BCOV_BOOT",
+    "parse_modified_py_lines",
+    "build_branchcov_matrices_from_arcs",
+    "align_arcs_to_existing_columns",
+    "collect_branch_cov_in_docker",
+    "_greedy_reset_select",
+    "select_branchcov_reset",
+    "deduplicate_behavior_columns",
+]

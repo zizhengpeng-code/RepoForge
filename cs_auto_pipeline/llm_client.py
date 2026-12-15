@@ -26,9 +26,30 @@ from config import (
 
 _JSON_KEY_FIELDS = ("api_key", "apiKey", "OPENAI_API_KEY", "REPOFORGE_API_KEY", "key", "token", "access_token", "auth_token", "secret")
 _FLASH_ROLES = frozenset({"verifier_reg", "precheck", "domain_stems", "lazy_probe"})
-_STRONG_KEY_ENVS = ("REPOFORGE_STRONG_API_KEY", "CS_STRONG_API_KEY", "SUB2API_ASTRA_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY")
-_CHEAP_KEY_ENVS = ("REPOFORGE_CHEAP_API_KEY", "CS_CHEAP_API_KEY", "SUB2API_QWEN_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY")
-_FLASH_KEY_ENVS = ("REPOFORGE_FLASH_API_KEY", "CS_FLASH_API_KEY", "SUB2API_QWEN_KEY", "REPOFORGE_API_KEY", "CS_LLM_API_KEY", "OPENAI_API_KEY")
+_STRONG_KEY_ENVS = (
+    "REPOFORGE_STRONG_API_KEY",
+    "CS_STRONG_API_KEY",
+    "SUB2API_ASTRA_KEY",
+    "REPOFORGE_API_KEY",
+    "CS_LLM_API_KEY",
+    "OPENAI_API_KEY",
+)
+_CHEAP_KEY_ENVS = (
+    "REPOFORGE_CHEAP_API_KEY",
+    "CS_CHEAP_API_KEY",
+    "SUB2API_QWEN_KEY",
+    "REPOFORGE_API_KEY",
+    "CS_LLM_API_KEY",
+    "OPENAI_API_KEY",
+)
+_FLASH_KEY_ENVS = (
+    "REPOFORGE_FLASH_API_KEY",
+    "CS_FLASH_API_KEY",
+    "SUB2API_QWEN_KEY",
+    "REPOFORGE_API_KEY",
+    "CS_LLM_API_KEY",
+    "OPENAI_API_KEY",
+)
 
 
 def _default_auth_files() -> tuple[Path, ...]:
@@ -208,12 +229,27 @@ def call_llm_unified(
 
     if api_mode == "responses":
         url = f"{base_url.rstrip('/')}/responses"
-        payload: dict[str, Any] = {"model": model, "instructions": system_prompt, "input": [{"role": "user", "content": [{"type": "input_text", "text": user_prompt}]}], "stream": True}
-        for hk, hv in (("Accept", "text/event-stream, application/json"), ("Accept-Encoding", "identity"), ("User-Agent", "codex-cli"), ("Connection", "close")):
+        payload: dict[str, Any] = {
+            "model": model,
+            "instructions": system_prompt,
+            "input": [{"role": "user", "content": [{"type": "input_text", "text": user_prompt}]}],
+            "stream": True,
+        }
+        for hk, hv in (
+            ("Accept", "text/event-stream, application/json"),
+            ("Accept-Encoding", "identity"),
+            ("User-Agent", "codex-cli"),
+            ("Connection", "close"),
+        ):
             headers.setdefault(hk, hv)
     else:
         url = f"{base_url.rstrip('/')}/chat/completions"
-        payload = {"model": model, "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}], "temperature": temperature, "max_tokens": max_tokens}
+        payload = {
+            "model": model,
+            "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
         if thinking_budget is not None and thinking_budget > 0:
             payload.update({"enable_thinking": True, "thinking_budget": int(thinking_budget)})
 
