@@ -32,7 +32,7 @@ import { Inspector } from './Inspector'
 import { MetroMap } from './MetroMap'
 import { TaskView, Bank } from './Views'
 import { RunConsole, type RunPreset } from './RunConsole'
-import { useLiveSnapshot } from './liveData'
+import { useLiveJobs, useLiveSnapshot } from './liveData'
 import './style.css'
 
 const logo = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(logoSvg)
@@ -146,6 +146,7 @@ function App() {
   const [hover, setHover] = useState<Target | null>(null)
   const [selected, setSelected] = useState<Target | null>(null)
   const { snapshot, runs, activeRun, selectRun, refresh, isLive, loading } = useLiveSnapshot()
+  const { activeJob, pollJobs } = useLiveJobs()
   const target = selected ?? 'S4'
   function launchFromStage(stage: Target) {
     if (stage === 'S0' || stage === 'S1' || stage === 'S2') {
@@ -249,6 +250,17 @@ function App() {
             ))}
           </nav>
           <div className="actions flex items-center ml-auto">
+            {activeJob && activeJob.status === 'running' && (
+              <button
+                type="button"
+                className="header-live-pill inline-flex items-center mono"
+                onClick={() => navigate('run')}
+                title={activeJob.latestLine}
+              >
+                <span className="live-dot" />
+                运行中 · {activeJob.currentStage}
+              </button>
+            )}
             <Ticker paused={paused || guide} />
             <span className="divider" />
             <button
@@ -334,6 +346,8 @@ function App() {
             refresh={refresh}
             isLive={isLive}
             loading={loading}
+            activeJob={activeJob}
+            onOpenConsole={() => navigate('run')}
           />
           {peek ? <InspectorSheet close={() => setPeek(false)}>{details}</InspectorSheet> : details}
         </main>
@@ -348,7 +362,12 @@ function App() {
           }}
         />
       ) : view === 'run' ? (
-        <RunConsole preset={runPreset} onRefreshSnapshot={refresh} />
+        <RunConsole
+          preset={runPreset}
+          onRefreshSnapshot={refresh}
+          onJobStarted={pollJobs}
+          onViewPipeline={() => navigate('network')}
+        />
       ) : (
         <Bank snapshot={snapshot} />
       )}

@@ -72,7 +72,48 @@ export interface RunOption {
   path: string
 }
 
+export interface LiveJob {
+  id: string
+  action: string
+  repo: string
+  taskId: string
+  profile: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  currentStage: string
+  latestLine: string
+  returncode: number | null
+  startedAt: string
+  command: string
+  logCount: number
+}
+
 const isHttp = () => typeof window !== 'undefined' && window.location.protocol.startsWith('http')
+
+export function useLiveJobs() {
+  const [jobs, setJobs] = useState<LiveJob[]>([])
+
+  const poll = useCallback(async () => {
+    if (!isHttp()) return
+    try {
+      const res = await fetch('/api/jobs', { cache: 'no-store' })
+      if (!res.ok) return
+      const data = await res.json()
+      if (Array.isArray(data.jobs)) setJobs(data.jobs)
+    } catch {
+      // ignore offline
+    }
+  }, [])
+
+  useEffect(() => {
+    poll()
+    if (!isHttp()) return
+    const timer = setInterval(poll, 1800)
+    return () => clearInterval(timer)
+  }, [poll])
+
+  const activeJob = jobs.find((j) => j.status === 'running') || jobs[0] || null
+  return { jobs, activeJob, pollJobs: poll }
+}
 
 export function useTaskDetail(runName: string | undefined, taskId: string | undefined) {
   const [detail, setDetail] = useState<TaskDetailData | null>(null)

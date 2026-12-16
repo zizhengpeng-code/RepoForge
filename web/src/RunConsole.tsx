@@ -26,9 +26,13 @@ export interface RunPreset {
 export function RunConsole({
   preset,
   onRefreshSnapshot,
+  onJobStarted,
+  onViewPipeline,
 }: {
   preset?: RunPreset | null
   onRefreshSnapshot?: () => void
+  onJobStarted?: () => void
+  onViewPipeline?: () => void
 }) {
   const [doctor, setDoctor] = useState<DoctorData | null>(null)
   const [online, setOnline] = useState(false)
@@ -44,10 +48,49 @@ export function RunConsole({
   const [coevoRounds, setCoevoRounds] = useState(preset?.coevolutionRounds ?? 0)
 
   const [jobId, setJobId] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
   const [status, setStatus] = useState<'idle' | 'running' | 'completed' | 'failed' | 'stopped'>('idle')
   const [logs, setLogs] = useState<string[]>([
-    '# 选择执行模式并点击左侧「启动任务」，此处实时推流终端输出。',
+    '# 选择执行模式并点击左侧「启动流水线」，此处实时推流终端输出。',
   ])
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const logRef = useRef<HTMLPreElement>(null)
+  const esRef = useRef<EventSource | null>(null)
+
+  function attachStream(id: string) {
+    esRef.current?.close()
+    setJobId(id)
+    setLogs([])
+    const es = new EventSource(`/api/jobs/${id}/stream`)
+    esRef.current = es
+    es.onmessage = (ev) => {
+      try {
+        const parsed = JSON.parse(ev.data)
+        if (typeof parsed.line === 'string') {
+          setLogs((prev) => [...prev, parsed.line])
+        }
+        if (parsed.status) setStatus(parsed.status)
+      } catch {
+        // ignore malformed event
+      }
+    }
+    es.addEventListener('done', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data)
+        setStatus(parsed.status || 'completed')
+      } catch {
+        setStatus('completed')
+      }
+      es.close()
+      onJobStarted?.()
+      onRefreshSnapshot?.()
+    })
+    es.onerror = () => {
+      es.close()
+      setStatus((prev) => (prev === 'running' ? 'completed' : prev))
+      onJobStarted?.()
+    }
+  }
 
   useEffect(() => {
     if (!preset) return
@@ -58,9 +101,6 @@ export function RunConsole({
     if (typeof preset.skipEval === 'boolean') setSkipEval(preset.skipEval)
     if (typeof preset.coevolutionRounds === 'number') setCoevoRounds(preset.coevolutionRounds)
   }, [preset])
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const logRef = useRef<HTMLPreElement>(null)
-  const esRef = useRef<EventSource | null>(null)
 
   async function loadDoctor() {
     if (!isHttpMode()) return
@@ -70,6 +110,15 @@ export function RunConsole({
       const data = (await res.json()) as DoctorData
       setDoctor(data)
       setOnline(true)
+      const jRes = await fetch('/api/jobs', { cache: 'no-store' })
+      if (jRes.ok) {
+        const jData = await jRes.json()
+        const latest = Array.isArray(jData.jobs) ? jData.jobs[0] : null
+        if (latest && !esRef.current) {
+          setStatus(latest.status)
+          attachStream(latest.id)
+        }
+      }
     } catch {
       setOnline(false)
     }
@@ -91,9 +140,12 @@ export function RunConsole({
   async function startRun() {
     setErrorMsg(null)
     if (!online) {
-      setErrorMsg('当前处于离线静态预览模式，请先在终端运行 repototask ui 启动本地后端服务。')
+      setErrorMsg('当前处于离线静态预览模式，请先在终端运行 repototask ui 或双击 .command 脚本启动本地服务。')
       return
     }
+    setSubmitting(true)
+    setStatus('running')
+    setLogs([`[UI] 正在提交 repototask ${action} 任务到本地后端...`])
     try {
       esRef.current?.close()
       const res = await fetch('/api/jobs', {
@@ -114,41 +166,19 @@ export function RunConsole({
       })
       const data = await res.json()
       if (!res.ok) {
+        setStatus('failed')
         setErrorMsg(data.error || '启动失败')
+        setLogs((prev) => [...prev, `[错误] ${data.error || '启动失败'}`])
         return
       }
-      setJobId(data.id)
-      setStatus('running')
-      setLogs([])
-
-      const es = new EventSource(`/api/jobs/${data.id}/stream`)
-      esRef.current = es
-      es.onmessage = (ev) => {
-        try {
-          const parsed = JSON.parse(ev.data)
-          if (typeof parsed.line === 'string') {
-            setLogs((prev) => [...prev, parsed.line])
-          }
-        } catch {
-          // ignore malformed event
-        }
-      }
-      es.addEventListener('done', (ev) => {
-        try {
-          const parsed = JSON.parse((ev as MessageEvent).data)
-          setStatus(parsed.status || 'completed')
-        } catch {
-          setStatus('completed')
-        }
-        es.close()
-        onRefreshSnapshot?.()
-      })
-      es.onerror = () => {
-        es.close()
-        setStatus((prev) => (prev === 'running' ? 'completed' : prev))
-      }
+      onJobStarted?.()
+      attachStream(data.id)
     } catch (err) {
+      setStatus('failed')
       setErrorMsg(String(err))
+      setLogs((prev) => [...prev, `[连接错误] ${String(err)}`])
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -378,11 +408,11 @@ export function RunConsole({
             <button
               type="button"
               className="run-primary-btn inline-flex items-center justify-center"
-              disabled={status === 'running'}
+              disabled={submitting || status === 'running'}
               onClick={startRun}
             >
               <Play size={15} />
-              {status === 'running' ? '流水线运行中...' : '启动流水线'}
+              {submitting ? '正在提交...' : status === 'running' ? '流水线运行中...' : '启动流水线'}
             </button>
             <button
               type="button"
@@ -400,19 +430,30 @@ export function RunConsole({
           <div className="run-log-head flex items-center justify-between">
             <span className="inline-flex items-center">
               <Terminal size={15} />
-              实时终端输出（SSE）
+              实时终端输出（SSE · 无缓冲逐行推送）
             </span>
-            <code className="run-status-pill" data-status={status}>
-              {status === 'idle'
-                ? '空闲'
-                : status === 'running'
-                  ? '运行中'
-                  : status === 'completed'
-                    ? '已完成'
-                    : status === 'stopped'
-                      ? '已停止'
-                      : '异常退出'}
-            </code>
+            <div className="flex items-center gap-2">
+              {status === 'running' && onViewPipeline && (
+                <button
+                  type="button"
+                  className="run-track-btn"
+                  onClick={onViewPipeline}
+                >
+                  去流水线总览看实时进度 ↗
+                </button>
+              )}
+              <code className="run-status-pill" data-status={status}>
+                {status === 'idle'
+                  ? '空闲'
+                  : status === 'running'
+                    ? '运行中'
+                    : status === 'completed'
+                      ? '已完成'
+                      : status === 'stopped'
+                        ? '已停止'
+                        : '异常退出'}
+              </code>
+            </div>
           </div>
           <pre ref={logRef} className="run-log-body mono">
             {logs.join('\n')}

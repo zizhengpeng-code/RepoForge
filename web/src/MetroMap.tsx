@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from '
 import { Database, Maximize, Minimize, Minus, Plus, RefreshCw, Scan } from 'lucide-react'
 import { layout, pathData, type Point } from './geometry'
 import { Beams } from './Beams'
-import type { RunOption, RunSnapshot } from './liveData'
+import type { LiveJob, RunOption, RunSnapshot } from './liveData'
 import {
   colorOf,
   ends,
@@ -36,6 +36,8 @@ type Props = {
   refresh: () => void
   isLive: boolean
   loading: boolean
+  activeJob?: LiveJob | null
+  onOpenConsole?: () => void
 }
 
 function activeLines(target: Target | null) {
@@ -113,6 +115,8 @@ export function MetroMap({
   refresh,
   isLive,
   loading,
+  activeJob,
+  onOpenConsole,
 }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
@@ -221,6 +225,19 @@ export function MetroMap({
                     </button>
                   )}
                 </div>
+                {activeJob && activeJob.status === 'running' && (
+                  <button
+                    type="button"
+                    className="map-live-banner flex items-center"
+                    onClick={onOpenConsole}
+                  >
+                    <span className="live-dot" />
+                    <strong className="mono">
+                      运行中 [{activeJob.currentStage}] {activeJob.action} · {activeJob.repo}
+                    </strong>
+                    <span className="mono truncate">{activeJob.latestLine}</span>
+                  </button>
+                )}
               </div>
               <svg
                 className="tracks"
@@ -283,6 +300,7 @@ export function MetroMap({
                       i > 1 ? 'transfer' : '',
                       id === 'S4' ? 'hub' : '',
                       selected === id ? 'selected' : '',
+                      activeJob?.status === 'running' && activeJob.currentStage === id ? 'live-running' : '',
                       dim ? 'dim' : '',
                     ].join(' ')}
                     style={

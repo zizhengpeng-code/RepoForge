@@ -582,6 +582,56 @@
   font-weight: 650;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--positive);
+  flex-shrink: 0;
+  animation: livePulse 1.4s ease-in-out infinite;
+}
+@keyframes livePulse {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--positive) 55%, transparent); }
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--positive) 0%, transparent); }
+}
+.header-live-pill {
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--positive);
+  background: color-mix(in srgb, var(--positive) 12%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--positive) 40%, transparent);
+}
+.map-live-banner {
+  margin-top: 8px;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  max-width: 520px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--positive) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--positive) 42%, transparent);
+}
+.station.live-running .stop {
+  box-shadow: 0 0 0 8px color-mix(in srgb, var(--positive) 22%, transparent);
+  border-color: var(--positive) !important;
+  animation: livePulse 1.5s ease-in-out infinite;
+}
+.run-track-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--pipeline) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--pipeline) 35%, transparent);
+}
 .view-heading {
   gap: 18px;
   margin-bottom: 20px;

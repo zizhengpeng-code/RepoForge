@@ -528,8 +528,25 @@ def collect_doctor_status() -> dict[str, Any]:
     }
 
 
+def _infer_stage_from_line(line: str, current: str) -> str:
+    low = line.lower()
+    if any(k in low for k in ("harbor", "export", "task.toml")):
+        return "OUT"
+    if any(k in low for k in ("stage 4", "stage4", "coevolution", "mechanical gate", "evolve", "review")):
+        return "S4"
+    if any(k in low for k in ("stage 3", "stage3", "model_trials", "strong", "weak", "screen")):
+        return "S3"
+    if any(k in low for k in ("stage 2", "stage2", "freeze", "frozen", "blind", "branchcov", "calibration")):
+        return "S2"
+    if any(k in low for k in ("stage 1", "stage1", "ablation", "f2p", "mine", "candidate", "docker build")):
+        return "S1"
+    if any(k in low for k in ("stage 0", "stage0", "repo_gate", "license", "clone")):
+        return "S0"
+    return current
+
+
 class JobManager:
-    """Manage background `repototask run` subprocesses with SSE log broadcasting."""
+    """Manage background `repototask` subprocesses with unbuffered SSE log broadcasting."""
 
     def __init__(self, default_runs_dir: Path) -> None:
         self.default_runs_dir = default_runs_dir
@@ -541,9 +558,13 @@ class JobManager:
             return [
                 {
                     "id": j["id"],
+                    "action": j.get("action", "mine"),
                     "repo": j["repo"],
+                    "taskId": j.get("taskId", ""),
                     "profile": j["profile"],
                     "status": j["status"],
+                    "currentStage": j.get("currentStage", "S0"),
+                    "latestLine": j["logs"][-1] if j["logs"] else "",
                     "returncode": j["returncode"],
                     "startedAt": j["startedAt"],
                     "command": j["command"],
@@ -592,7 +613,7 @@ class JobManager:
             max_tasks = max(1, min(50, int(payload.get("maxTasks") or 2)))
             out_runs_dir = self.default_runs_dir.parent if _is_run_dir(self.default_runs_dir) else self.default_runs_dir
             cmd = [
-                sys.executable, "-m", "repototask", "mine", repo,
+                sys.executable, "-u", "-m", "repototask", "mine", repo,
                 "--profile", profile,
                 "--depth", str(depth),
                 "--max-tasks", str(max_tasks),
@@ -607,7 +628,7 @@ class JobManager:
             tdir = _resolve_task_dir()
             rounds = max(1, min(5, int(payload.get("coevolutionRounds") or 2)))
             cmd = [
-                sys.executable, "-m", "repototask", "evolve",
+                sys.executable, "-u", "-m", "repototask", "evolve",
                 "--task-dir", str(tdir),
                 "--max-rounds", str(rounds),
                 "--profile", profile,
@@ -616,7 +637,7 @@ class JobManager:
         elif action == "review":
             tdir = _resolve_task_dir()
             cmd = [
-                sys.executable, "-m", "repototask", "review",
+                sys.executable, "-u", "-m", "repototask", "review",
                 "--task-dir", str(tdir),
                 "--run-mechanical-gate",
             ]
@@ -624,23 +645,37 @@ class JobManager:
             tdir = _resolve_task_dir()
             out_dir = tdir.parent.parent / "harbor_exports"
             cmd = [
-                sys.executable, "-m", "repototask", "export",
+                sys.executable, "-u", "-m", "repototask", "export",
                 "--format", "harbor",
                 "--task-dir", str(tdir),
                 "--out", str(out_dir),
             ]
 
+        initial_stage = {
+            "mine": "S0",
+            "evolve": "S4",
+            "review": "S4",
+            "export": "OUT",
+        }.get(action, "S0")
+        display_args = cmd[4:]
         job_id = uuid.uuid4().hex[:10]
         cond = threading.Condition()
+        started_at = time.strftime("%H:%M:%S")
         job: dict[str, Any] = {
             "id": job_id,
-            "repo": repo,
+            "action": action,
+            "repo": repo or task_id,
+            "taskId": task_id,
             "profile": profile,
             "status": "running",
+            "currentStage": initial_stage,
             "returncode": None,
-            "startedAt": time.strftime("%H:%M:%S"),
-            "command": " ".join(["repototask", *cmd[3:]]),
-            "logs": [f"$ repototask {' '.join(cmd[3:])}"],
+            "startedAt": started_at,
+            "command": " ".join(["repototask", *display_args]),
+            "logs": [
+                f"[{started_at}] 启动本地任务：{action} ({repo or task_id})",
+                f"$ repototask {' '.join(display_args)}",
+            ],
             "cond": cond,
             "proc": None,
         }
@@ -649,9 +684,12 @@ class JobManager:
 
         def _runner() -> None:
             try:
+                child_env = dict(os.environ)
+                child_env["PYTHONUNBUFFERED"] = "1"
                 proc = subprocess.Popen(
                     cmd,
                     cwd=str(REPO_ROOT),
+                    env=child_env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
@@ -665,13 +703,14 @@ class JobManager:
                     line = raw.rstrip("\r\n")
                     with cond:
                         job["logs"].append(line)
+                        job["currentStage"] = _infer_stage_from_line(line, job["currentStage"])
                         cond.notify_all()
                 rc = proc.wait()
                 with cond:
                     if job["status"] != "stopped":
                         job["status"] = "completed" if rc == 0 else "failed"
                     job["returncode"] = rc
-                    job["logs"].append(f"[exit code: {rc}]")
+                    job["logs"].append(f"[{time.strftime('%H:%M:%S')}] 任务结束，退出码: {rc}")
                     cond.notify_all()
             except Exception as exc:  # pragma: no cover
                 with cond:
@@ -684,6 +723,7 @@ class JobManager:
         return {
             "id": job_id,
             "status": "running",
+            "currentStage": initial_stage,
             "command": job["command"],
         }
 
