@@ -682,24 +682,17 @@
 .station.live-done .stop {
   border-color: var(--positive);
 }
-.stage-hover-popover {
-  display: none;
-  position: absolute;
-  bottom: calc(100% + 52px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: 280px;
-  padding: 10px 12px;
+.stage-hover-popover-fixed {
+  position: fixed;
+  z-index: 9999;
+  width: 300px;
+  padding: 11px 13px;
   border-radius: 10px;
-  border: 1px solid var(--rule);
+  border: 1.5px solid color-mix(in srgb, var(--positive) 45%, var(--rule));
   background: var(--panel);
   color: var(--ink);
-  box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.28);
   text-align: left;
-  z-index: 40;
-}
-.station.live-running:hover .stage-hover-popover,
-.station.live-running:focus-within .stage-hover-popover {
   display: flex;
   flex-direction: column;
   gap: 8px;

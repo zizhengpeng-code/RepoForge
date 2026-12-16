@@ -122,7 +122,32 @@ export function MetroMap({
   const viewport = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 1400, h: 515 })
   const [zoom, setZoom] = useState(1)
+  const [popover, setPopover] = useState<{
+    id: Target
+    x: number
+    y: number
+    below: boolean
+  } | null>(null)
+  const popoverHideTimer = useRef<number | null>(null)
   const drag = useRef<{ x: number; y: number; top: number; left: number } | null>(null)
+  function showStagePopover(id: Target, el: HTMLElement) {
+    if (popoverHideTimer.current) {
+      window.clearTimeout(popoverHideTimer.current)
+      popoverHideTimer.current = null
+    }
+    const rect = el.getBoundingClientRect()
+    const below = rect.top < 220
+    setPopover({
+      id,
+      x: Math.max(160, Math.min(window.innerWidth - 160, rect.left + rect.width / 2)),
+      y: below ? rect.bottom + 14 : rect.top - 14,
+      below,
+    })
+  }
+  function scheduleHidePopover() {
+    if (popoverHideTimer.current) window.clearTimeout(popoverHideTimer.current)
+    popoverHideTimer.current = window.setTimeout(() => setPopover(null), 180)
+  }
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([e]) => {
       const { width: w, height: h } = e.contentRect
@@ -288,6 +313,14 @@ export function MetroMap({
                   <button
                     key={id}
                     {...bind(id)}
+                    onMouseEnter={(e) => {
+                      if (matchMedia('(hover:hover)').matches) hover(id)
+                      if (isRunningHere) showStagePopover(id, e.currentTarget)
+                    }}
+                    onMouseLeave={() => {
+                      hover(null)
+                      if (isRunningHere) scheduleHidePopover()
+                    }}
                     data-station={id}
                     className={[
                       'station',
@@ -314,31 +347,6 @@ export function MetroMap({
                           ? `并行 ×${stageJobs.length}`
                           : `执行中 · ${Math.round(stageJobs[0].elapsedSec ?? 0)}s`}
                       </span>
-                    )}
-                    {isRunningHere && (
-                      <div className="stage-hover-popover" role="tooltip">
-                        <div className="popover-head mono">
-                          <span>{stageName(id) || specs[id].name} · 并行任务 ({stageJobs.length})</span>
-                        </div>
-                        {stageJobs.map((j) => (
-                          <div
-                            key={j.id}
-                            className="popover-job-row"
-                            onClick={(ev) => {
-                              ev.stopPropagation()
-                              onSelectJob?.(j.id)
-                            }}
-                          >
-                            <div className="flex items-center justify-between gap-2 mono">
-                              <strong>
-                                {j.action} · {j.repo}
-                              </strong>
-                              <span>{Math.round(j.elapsedSec ?? 0)}s</span>
-                            </div>
-                            <div className="popover-job-line mono">{j.latestLine}</div>
-                          </div>
-                        ))}
-                      </div>
                     )}
                     <span className="stage-name mono">{stageName(id)}</span>
                     <span className="stop">
@@ -413,6 +421,53 @@ export function MetroMap({
           </button>
         </div>
       </div>
+      {popover && (() => {
+        const stageJobs = runningJobs.filter((j) => j.currentStage === popover.id)
+        if (stageJobs.length === 0) return null
+        return (
+          <div
+            className="stage-hover-popover-fixed"
+            role="tooltip"
+            style={{
+              left: popover.x,
+              top: popover.y,
+              transform: popover.below ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
+            }}
+            onMouseEnter={() => {
+              if (popoverHideTimer.current) {
+                window.clearTimeout(popoverHideTimer.current)
+                popoverHideTimer.current = null
+              }
+            }}
+            onMouseLeave={scheduleHidePopover}
+          >
+            <div className="popover-head mono">
+              <span>
+                {stageName(popover.id) || specs[popover.id].name} · 正在运行 ({stageJobs.length})
+              </span>
+            </div>
+            {stageJobs.map((j) => (
+              <button
+                key={j.id}
+                type="button"
+                className="popover-job-row"
+                onClick={() => {
+                  setPopover(null)
+                  onSelectJob?.(j.id)
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 mono w-full">
+                  <strong>
+                    {j.action} · {j.repo}
+                  </strong>
+                  <span>{Math.round(j.elapsedSec ?? 0)}s</span>
+                </div>
+                <div className="popover-job-line mono w-full">{j.latestLine}</div>
+              </button>
+            ))}
+          </div>
+        )
+      })()}
     </section>
   )
 }
