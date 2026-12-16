@@ -37,7 +37,6 @@ type Props = {
   isLive: boolean
   loading: boolean
   activeJob?: LiveJob | null
-  onOpenConsole?: () => void
 }
 
 function activeLines(target: Target | null) {
@@ -116,7 +115,6 @@ export function MetroMap({
   isLive,
   loading,
   activeJob,
-  onOpenConsole,
 }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
@@ -225,19 +223,6 @@ export function MetroMap({
                     </button>
                   )}
                 </div>
-                {activeJob && activeJob.status === 'running' && (
-                  <button
-                    type="button"
-                    className="map-live-banner flex items-center"
-                    onClick={onOpenConsole}
-                  >
-                    <span className="live-dot" />
-                    <strong className="mono">
-                      运行中 [{activeJob.currentStage}] {activeJob.action} · {activeJob.repo}
-                    </strong>
-                    <span className="mono truncate">{activeJob.latestLine}</span>
-                  </button>
-                )}
               </div>
               <svg
                 className="tracks"

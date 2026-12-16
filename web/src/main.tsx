@@ -254,11 +254,18 @@ function App() {
               <button
                 type="button"
                 className="header-live-pill inline-flex items-center mono"
-                onClick={() => navigate('run')}
-                title={activeJob.latestLine}
+                onClick={() => {
+                  if (view !== 'network') {
+                    select(activeJob.currentStage as Target)
+                    navigate('network')
+                  } else {
+                    navigate('run')
+                  }
+                }}
+                title={`${activeJob.latestLine}（点击切换流水线总览 / 运行控制台）`}
               >
                 <span className="live-dot" />
-                运行中 · {activeJob.currentStage}
+                <span>运行中 · {activeJob.currentStage}</span>
               </button>
             )}
             <Ticker paused={paused || guide} />
@@ -330,6 +337,30 @@ function App() {
               </div>
             </div>
           </section>
+          {activeJob && activeJob.status === 'running' && (
+            <div className="live-strip">
+              <div className="bar flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  className="live-strip-btn flex items-center min-w-0"
+                  onClick={() => navigate('run')}
+                >
+                  <span className="live-dot" />
+                  <strong className="mono shrink-0">
+                    运行中 [{activeJob.currentStage}] {activeJob.action} · {activeJob.repo}
+                  </strong>
+                  <span className="mono truncate text-[var(--muted)]">{activeJob.latestLine}</span>
+                </button>
+                <button
+                  type="button"
+                  className="run-track-btn shrink-0"
+                  onClick={() => navigate('run')}
+                >
+                  查看实时日志 ↗
+                </button>
+              </div>
+            </div>
+          )}
           <MetroMap
             dark={dark}
             paused={paused || guide}
@@ -347,7 +378,6 @@ function App() {
             isLive={isLive}
             loading={loading}
             activeJob={activeJob}
-            onOpenConsole={() => navigate('run')}
           />
           {peek ? <InspectorSheet close={() => setPeek(false)}>{details}</InspectorSheet> : details}
         </main>
