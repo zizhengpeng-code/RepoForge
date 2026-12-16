@@ -40,6 +40,7 @@ KNOWN_PROMPT_PLUGINS = {
     "surface_lazy_hard_gate",
     "dynamic_blind_stems",
     "commit_issue_fallback",
+    "no_repro_hint",
 }
 KNOWN_SELECTOR_PLUGINS = {"cs_k16_per_trap_cap", "trap_diversity_gate", "branchcov_reset_k16", "branchcov_reset_k8"}
 KNOWN_EVAL_PLUGINS = {
@@ -63,6 +64,7 @@ _PLUGIN_TOGGLES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "surface_lazy_hard_gate": (("surface_lazy_probe_enabled", "surface_lazy_hard_gate"), ("surface_lazy_hard_gate",)),
     "dynamic_blind_stems": (("dynamic_blind_stems_enabled",), ("dynamic_blind_stems_enabled",)),
     "commit_issue_fallback": (("allow_commit_issue_fallback",), ("allow_commit_issue_fallback",)),
+    "no_repro_hint": (("no_repro_hint",), ("no_repro_hint",)),
     "trap_diversity_gate": (("trap_diversity_hard_gate",), ("trap_diversity_hard_gate",)),
     "reviewer_mill": (("reviewer_mill_enabled",), ("reviewer_mill_enabled",)),
     "behavioral_penalty_filter": (("behavioral_penalty_filter_enabled",), ("behavioral_penalty_filter_enabled",)),
@@ -408,6 +410,8 @@ def prompt_requires_onduty_memo(profile: ExperienceProfile) -> bool:
     return profile.has_prompt("abl1_onduty_memo")
 def prompt_allows_commit_issue_fallback(profile: ExperienceProfile) -> bool:
     return bool(profile.has_prompt("commit_issue_fallback") or profile.params.get("allow_commit_issue_fallback", False))
+def prompt_hides_reproducer(profile: ExperienceProfile) -> bool:
+    return bool(profile.has_prompt("no_repro_hint") or profile.params.get("no_repro_hint", False))
 
 
 def evaluate_surface_decouple(profile: ExperienceProfile, repro_res: dict[str, Any]) -> dict[str, Any]:

@@ -1213,6 +1213,53 @@ class V301HardeningTests(unittest.TestCase):
         self.assertIn("--timeout-sec", cmd)
         self.assertIn("600", cmd)
 
+    def test_no_repro_hint_and_disabled_memo_produce_zero_hint_instruction(self):
+        prof = experience_plugins.load_profile(
+            "general_tiered",
+            enable_plugins=["no_repro_hint"],
+            disable_plugins=["abl1_onduty_memo"],
+        )
+        self.assertTrue(experience_plugins.prompt_hides_reproducer(prof))
+        self.assertFalse(experience_plugins.prompt_requires_onduty_memo(prof))
+
+        cand = {
+            "repo": "acme/demo",
+            "src_files": ["src/demo/parser.py"],
+            "golden_patch": "diff --git a/src/demo/parser.py b/src/demo/parser.py\n@@ -1 +1 @@\n-def _helper(): pass\n",
+            "subject": "Handle empty sequence cleanly",
+            "commit_body": "Empty input crashed parser instead of returning empty sequence.",
+            "base_sha": "",
+            "local_repo": "",
+        }
+        fake_brief = json.dumps({
+            "scenario": "Submitting an empty sequence to the parser currently raises a runtime failure instead of yielding an empty result.",
+            "contract": "Empty inputs must return an empty sequence while leaving all non-empty parsing behavior unchanged.",
+        })
+        fake_reqs = json.dumps([
+            {"issue_number": -1, "requirement": "Empty inputs should return an empty list without raising errors while preserving normal outputs."}
+        ])
+        calls = iter([fake_brief, fake_reqs, "assert True\n"])
+        with (
+            mock.patch.object(s2, "resolve_role_endpoint", return_value={"base_url": "http://x", "api_key": "k", "model": "m", "api_mode": "chat", "bypass_proxy": False}),
+            mock.patch.object(s2, "call_llm", side_effect=lambda *_a, **_kw: next(calls)),
+            mock.patch.object(strict_contract, "fetch_independent_issues", return_value=[]),
+        ):
+            instr, _repro, _vreqs, _isrc = s2.synthesize_prompt_and_reproducer(
+                cand,
+                "dummy-key",
+                include_memo=False,
+                include_repro_hint=False,
+                allow_commit_fallback=True,
+                lang="en",
+            )
+        self.assertNotIn("reproduce_issue.py", instr)
+        self.assertNotIn("On-duty note:", instr)
+        self.assertEqual(s2.lint_instruction(instr, cand, lang="en", require_repro_ref=False), [])
+        self.assertIn(
+            "unexpected_reproduce_issue_reference_in_no_repro_hint_mode",
+            s2.lint_instruction(instr + "\nRun reproduce_issue.py.\n", cand, lang="en", require_repro_ref=False),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

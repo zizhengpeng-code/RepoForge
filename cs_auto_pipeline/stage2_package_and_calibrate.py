@@ -23,7 +23,7 @@ from branch_cov_panel import collect_branch_cov_in_docker
 from config import CONTAINER_PYTHON_BIN, DEFAULT_BLIND_UT_K, DOCKER_PLATFORM, FLASH_API_MODE, FLASH_THINKING_BUDGET, MODEL_FLASH, PER_TEST_TIMEOUT_SEC, REG_QUOTA_ALPHA, load_harness, normalize_prompt_lang, sha256_file, utc_now, write_json
 from docker_exec import normalize_pythonpath_rel
 from env_deps import detect_repo_execution_spec, docker_buildkit_available
-from experience_plugins import ExperienceProfile, evaluate_surface_decouple, evaluate_trap_diversity_gate, load_profile, prompt_allows_commit_issue_fallback, prompt_requires_onduty_memo, select_tests_with_plugin
+from experience_plugins import ExperienceProfile, evaluate_surface_decouple, evaluate_trap_diversity_gate, load_profile, prompt_allows_commit_issue_fallback, prompt_hides_reproducer, prompt_requires_onduty_memo, select_tests_with_plugin
 from hunk_ablation import build_subset_patch, parse_unified_diff_hunks
 from issue_diff_precheck import check_issue_diff_alignment
 from llm_client import call_llm_unified, resolve_role_endpoint
@@ -135,11 +135,18 @@ def extract_private_symbols_from_diff(diff_text: str) -> set[str]:
     return {m.group(1) for ln in diff_text.splitlines() if ln.startswith(("+", "-")) and not ln.startswith(("+++", "---")) for m in re.finditer(r"\bdef\s+(_[a-z][a-z0-9_]{2,})\b", ln) if not (m.group(1).startswith("__") and m.group(1).endswith("__"))}
 
 
-def lint_instruction(instr: str, cand: dict, *, lang: str | None = None) -> list[str]:
+def lint_instruction(
+    instr: str,
+    cand: dict,
+    *,
+    lang: str | None = None,
+    require_repro_ref: bool = True,
+) -> list[str]:
     errs = ticket_errors(instr, lang=lang)
     non_empty = [ln.strip() for ln in instr.splitlines() if ln.strip()]
     max_lines = 18 if cand.get("is_cluster") else 15
-    if len(non_empty) < 4:
+    min_lines = 4 if require_repro_ref else 3
+    if len(non_empty) < min_lines:
         errs.append(f"too_short:{len(non_empty)}_lines")
     if len(non_empty) > max_lines:
         errs.append(f"too_long:{len(non_empty)}_lines>{max_lines}")
@@ -147,8 +154,10 @@ def lint_instruction(instr: str, cand: dict, *, lang: str | None = None) -> list
         errs.append(f"numbered_or_bullet_api_menu_detected:{len(numbered)}")
     errs.extend(f"leaked_source_path:{fp}" for fp in cand["src_files"] if fp in instr or Path(fp).name in instr)
     errs.extend(f"leaked_private_symbol:{sym}" for sym in sorted(extract_private_symbols_from_diff(cand["golden_patch"])) if re.search(rf"\b{re.escape(sym)}\b", instr))
-    if "reproduce_issue.py" not in instr:
+    if require_repro_ref and "reproduce_issue.py" not in instr:
         errs.append("missing_reproduce_issue_reference")
+    elif not require_repro_ref and "reproduce_issue.py" in instr:
+        errs.append("unexpected_reproduce_issue_reference_in_no_repro_hint_mode")
     return errs
 
 
@@ -778,6 +787,7 @@ def synthesize_prompt_and_reproducer(
     feedback: str = "",
     *,
     include_memo: bool = True,
+    include_repro_hint: bool = True,
     flash_ask=None,
     allow_commit_fallback: bool = False,
     lang: str | None = None,
@@ -805,22 +815,32 @@ def synthesize_prompt_and_reproducer(
     issue_source = _classify_issue_source(flat_reports)
     verifier_reqs = build_verifier_issue_requirements(flat_reports, ask=ask, lang=eff_lang)
     if eff_lang == "en":
-        ticket_lines = (
-            ["# User Bug Report", brief["scenario"], brief["contract"]]
-            + ([brief["memo"]] if (include_memo and brief.get("memo")) else [])
-            + [
+        tail_lines = (
+            [
                 "Run python reproduce_issue.py from the repository root first to verify an initial minimal fix, then trace the full call chain and symmetric call sites to address the complete root cause.",
                 "Keep reproduce_issue.py unchanged and do not modify existing test directories.",
             ]
+            if include_repro_hint
+            else ["Do not modify existing test directories."]
+        )
+        ticket_lines = (
+            ["# User Bug Report", brief["scenario"], brief["contract"]]
+            + ([brief["memo"]] if (include_memo and brief.get("memo")) else [])
+            + tail_lines
         )
     else:
-        ticket_lines = (
-            ["# 用户故障报告", brief["scenario"], brief["contract"]]
-            + ([brief["memo"]] if (include_memo and brief.get("memo")) else [])
-            + [
+        tail_lines = (
+            [
                 "请先运行仓库根目录的 python reproduce_issue.py，以该复现为起点先完成首轮最小修复并验证通过，再沿着完整调用链与同类对称位置继续扩展排查和修复（不要先通读无关模块而不改码）。",
                 "请保留 reproduce_issue.py 原样，不要修改仓库既有测试目录。",
             ]
+            if include_repro_hint
+            else ["请不要修改仓库既有测试目录。"]
+        )
+        ticket_lines = (
+            ["# 用户故障报告", brief["scenario"], brief["contract"]]
+            + ([brief["memo"]] if (include_memo and brief.get("memo")) else [])
+            + tail_lines
         )
     rpay: dict[str, Any] = dict(repo=cand["repo"], **brief)
     if (ex := _fetch_member0_public_issue_excerpt(cand, allow_commit_fallback=allow_commit_fallback)):
@@ -1309,6 +1329,7 @@ def _pack_phase(
             return rec, False, ws_repo, sol_dir, "", "", parsed, sf_reverts, []
 
     prompt_lang = normalize_prompt_lang(prof.params.get("prompt_lang"))
+    hide_repro = prompt_hides_reproducer(prof)
     instr_md = repro_py = feedback = ""
     vreqs: list[dict] = []
     aerrs: list[str] = []
@@ -1322,6 +1343,7 @@ def _pack_phase(
                     astra_key,
                     feedback=feedback,
                     include_memo=prompt_requires_onduty_memo(prof),
+                    include_repro_hint=not hide_repro,
                     flash_ask=stems_ask if prof.params.get("dynamic_blind_stems_enabled", True) else None,
                     allow_commit_fallback=allow_fb,
                     lang=prompt_lang,
@@ -1364,7 +1386,7 @@ def _pack_phase(
             if "no independent end-user issue" in str(exc) or "no clean shared user contract" in str(exc):
                 break
             continue
-        if (lerrs := lint_instruction(instr_md, cand, lang=prompt_lang)):
+        if (lerrs := lint_instruction(instr_md, cand, lang=prompt_lang, require_repro_ref=not hide_repro)):
             feedback = "; ".join(lerrs)
             aerrs.append(f"attempt_{att+1}: ticket_lint_failed: {feedback[:600]}")
             print(f"    [STAGE2 retry {att+1}] {task_id}: ticket_lint_failed: {feedback[:180]}", flush=True)
@@ -1405,8 +1427,11 @@ def _pack_phase(
         write_json(state_file, rec)
         return rec, False, ws_repo, sol_dir, "", "", parsed, sf_reverts, vreqs
     (task_dir / "instruction.md").write_text(instr_md, encoding="utf-8")
-    (task_dir / "reproduce_issue.py").write_text(repro_py, encoding="utf-8")
-    (ws_repo / "reproduce_issue.py").write_text(repro_py, encoding="utf-8")
+    if hide_repro:
+        (sol_dir / "internal_reproduce.py").write_text(repro_py, encoding="utf-8")
+    else:
+        (task_dir / "reproduce_issue.py").write_text(repro_py, encoding="utf-8")
+        (ws_repo / "reproduce_issue.py").write_text(repro_py, encoding="utf-8")
     write_json(task_dir / "verifier_issue_requirements.json", vreqs)
     rec["n_verifier_issue_requirements"] = len(vreqs)
     rec["runner_image"] = build_task_runner_image(task_id, cand["docker_image"], ws_repo, run_dir / "logs")
@@ -1566,7 +1591,8 @@ def package_one_candidate(
         if rec.get("status") not in ("PACKED_OK", "SYNTH_OK"):
             return rec
         ws_repo, sol_dir, runner_img = task_dir / "workspace" / "repo", task_dir / "solution", rec["runner_image"]
-        instr_md, repro_py = (task_dir / "instruction.md").read_text(encoding="utf-8"), (task_dir / "reproduce_issue.py").read_text(encoding="utf-8")
+        repro_src = (task_dir / "reproduce_issue.py") if (task_dir / "reproduce_issue.py").is_file() else (sol_dir / "internal_reproduce.py")
+        instr_md, repro_py = (task_dir / "instruction.md").read_text(encoding="utf-8"), repro_src.read_text(encoding="utf-8")
         parsed = parse_unified_diff_hunks(cand["golden_patch"])
         sf_reverts = {f"revert_file_{fi}": (fn, build_subset_patch(parsed, {h["id"] for f in parsed for h in f["hunks"] if f["file"] != fn})) for fi, fn in enumerate(sorted({h["file"] for f in parsed for h in f["hunks"] if h["is_functional"]}))}
     else:
@@ -1873,6 +1899,13 @@ def package_one_candidate(
         rec["reject_reason"], rec["elapsed_sec"] = beval["reject_reason"], round(time.time() - t0, 2)
         return rec
 
+    files_sha = {
+        "instruction.md": sha256_file(instr_path),
+        "tests/test_suite.py": sha256_file(final_suite),
+        "solution/golden.patch": sha256_file(sol_dir / "golden.patch"),
+    }
+    if repro_path.is_file():
+        files_sha["reproduce_issue.py"] = sha256_file(repro_path)
     manifest = validate_task_manifest({
         "task_id": task_id, "version": "1.1.0-auto", "frozen_at": utc_now(), "manual_edits": 0, "bucket_mode": bucket_mode, "bucket": beval["bucket"],
         "issue_source": rec.get("issue_source", "github_independent_issue"), "stage3_eligible": beval["stage3_eligible"], "rlvr_eligible": beval["rlvr_eligible"], "missed_hard_gates": beval["missed_hard_gates"],
@@ -1884,7 +1917,7 @@ def package_one_candidate(
         "cluster_members_caught_by_blind_ut": members_caught, "surface_partial_caught": surf_caught, "surface_decouple_check": rec.get("surface_decouple_check"), "issue_diff_precheck": rec.get("issue_diff_precheck"),
         "n_verifier_issue_requirements": rec.get("n_verifier_issue_requirements", 0), "distinct_trap_sigs": rec.get("distinct_trap_sigs"), "max_trap_sig_ratio": rec.get("max_trap_sig_ratio"),
         "trap_sig_distribution": rec.get("trap_sig_distribution"), "trap_diversity_check": rec.get("trap_diversity_check"), "reg_active_columns": rec.get("reg_active_columns"), "merged_golden_collision_pruned": rec.get("merged_golden_collision_pruned", []),
-        "experience_profile": prof.to_dict(), "files_sha256": {"instruction.md": sha256_file(instr_path), "reproduce_issue.py": sha256_file(repro_path), "tests/test_suite.py": sha256_file(final_suite), "solution/golden.patch": sha256_file(sol_dir / "golden.patch")},
+        "experience_profile": prof.to_dict(), "files_sha256": files_sha,
         "calibration_3x": cal_summary,
     }, strict_files=True)
     write_json(task_dir / "version_manifest.json", manifest)

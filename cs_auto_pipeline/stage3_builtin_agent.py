@@ -93,10 +93,10 @@ TOOLS = [
 
 SYSTEM_PROMPT = (
     "You are an autonomous software engineering agent working inside /workspace/repo in an offline container. "
-    "Follow the user's bug report carefully: first run `python reproduce_issue.py` via run_bash to observe the failure, "
+    "Follow the user's bug report carefully: if `reproduce_issue.py` exists, run it first; otherwise reproduce the failure yourself, "
     "inspect the relevant implementation files, apply clean minimal fixes across all affected sites and symmetric callers, "
-    "and verify `python reproduce_issue.py` plus targeted checks pass. "
-    "NEVER modify `reproduce_issue.py` or existing test directories (`tests/`, `test/`, `utest/`). "
+    "and verify your fix with targeted checks. "
+    "NEVER modify `reproduce_issue.py` (if present) or existing test directories (`tests/`, `test/`, `utest/`). "
     "When done and verified, stop calling tools and give a concise summary of the root cause and changes."
 )
 
@@ -368,7 +368,7 @@ def run_agent(
                     "content": (
                         "[Empty Patch Guard] No repository files have been modified yet. "
                         "Do not finish with an empty patch: apply your best concrete fix to the implementation files "
-                        "using edit_file and verify with `python reproduce_issue.py`."
+                        "using edit_file and verify your fix with targeted checks."
                     ),
                 })
                 continue
@@ -384,7 +384,7 @@ def run_agent(
                     f"[Answer Phase Locked] Exploration phase ended (turn {turn}/{max_turns}, "
                     f"{elapsed / 60.0:.1f}m elapsed, ~{rem_min:.0f}m left for answering) with 0 code edits. "
                     "Further search_text/list_files calls are blocked until you apply a concrete fix with "
-                    "edit_file or write_file, then verify with `python reproduce_issue.py`."
+                    "edit_file or write_file, then verify your fix with targeted checks."
                 )
                 is_err = True
                 hard_blocked = True
