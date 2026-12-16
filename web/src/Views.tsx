@@ -1,62 +1,200 @@
-import { useState } from 'react'
-import { CheckCircle2, ChevronDown, Search, Sparkles, XCircle } from 'lucide-react'
-import run from './snapshot.json'
-import { issueLabel } from './network'
+import { Fragment, useState } from 'react'
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  FileText,
+  Scale,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Wrench,
+  XCircle,
+} from 'lucide-react'
+import { useTaskDetail, type RunSnapshot, type SnapshotTask } from './liveData'
 
-type TaskFilter = 'all' | 'frozen' | 'rejected'
+type TaskFilter = 'all' | 'rlvr' | 'bucketed' | 'rejected'
+type DetailTab = 'results' | 'instruction' | 'ut' | 'oracle' | 'next'
 
-function taskSummary(t: (typeof run.tasks)[number]) {
-  if (t.issue === '6096') {
-    const gap = t.tests
-      ? 100 * (t.tests.strong.passed / t.tests.strong.total - t.tests.weak.passed / t.tests.weak.total)
-      : 0
+const MECHANICAL_RULES = [
+  '空提交（Baseline）必须在离线 Docker 容器中触发真实测试失败（base = 0）',
+  '人类参考解（golden.patch）必须连续 2 次全部通过（solve = 1），杜绝偶发误杀',
+  'traps/*.patch 中所有已知缺陷/逃逸补丁必须 100% 被拦截（整题判 0）',
+  'alternatives/*.patch 中所有独立等价解必须 100% 放行，防止过约束写死实现',
+]
+
+function isRlvrTask(t: SnapshotTask) {
+  return Boolean(t.rlvrEligible) || t.finalBucket === 'rlvr_train' || t.status === 'FROZEN_PASS'
+}
+
+function getBucketBadge(t: SnapshotTask) {
+  if (isRlvrTask(t)) return { tone: 'positive', label: 'RL 训练池 (rlvr_train)' }
+  if (t.tests) return { tone: 'verifier', label: `待演化分桶 (${t.finalBucket || t.tests.bucket})` }
+  return { tone: 'negative', label: 'Stage 2 淘汰' }
+}
+
+function nextStepAdvice(t: SnapshotTask) {
+  if (isRlvrTask(t)) {
     return {
-      tone: 'positive',
-      label: '晋升 RL 池',
-      meta: `强弱分差 +${gap}% · ${t.tests?.strong.total ?? 16} 测 · 断网复验`,
+      verdict: '已通过全部核心校验，可直接进入 RLVR 训练池或作为闭卷评测题使用',
+      steps: [
+        '导出标准 Harbor 任务包用于 Terminal-Bench / Harbor / verl 训练或评测',
+        '若需二次复核机械门禁，可执行 --run-mechanical-gate 复验 traps/ 与 alternatives/',
+      ],
+      cmd: `repototask export --format harbor --task-dir ./pilot_runs/ext_stage01/tasks/${t.id} --out ./harbor_tasks`,
     }
   }
-  if (t.issue === '11022') {
+  if (t.tests) {
     return {
-      tone: 'verifier',
-      label: '演化收敛 R2',
-      meta: `逃逸率 100% → 0% · ${t.tests?.strong.total ?? 16} 测 · 0% 误杀`,
+      verdict: '已完成 Stage 2 分桶与 Stage 4 协同演化（逃逸率 0%），建议补齐独立等价解后过正式机械门禁晋升 RL 池',
+      steps: [
+        '将收敛后的 Round 2 演化测试写回正式 tests/test_suite.py（--apply-to-task）',
+        '准备至少 1 份独立等价解放入 alternatives/，执行机械门禁晋升 rlvr_train 桶',
+      ],
+      cmd: `repototask review --task-dir ./pilot_runs/ext_stage01/tasks/${t.id} --run-mechanical-gate`,
     }
   }
   return {
-    tone: 'negative',
-    label: '门禁淘汰',
-    meta: `消融 ${t.ablation.length} 项 · pair < 3 止步 Stage 2`,
+    verdict: '已在 Stage 2 自动淘汰，无需消耗后续大模型评测与演化算力',
+    steps: [
+      `淘汰原因：${t.rejectReason || '有效组合断言不足（pair < 3），抗投机强度不达标'}`,
+      '下一步：无需手工介入，或更换 --profile（如降低组合门槛）重新挖掘该仓库其他提交',
+    ],
+    cmd: `repototask mine ${t.repo} --profile general_tiered --depth 200 --max-tasks 4`,
   }
 }
 
-export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: string) => void }) {
-  const [round, setRound] = useState(2)
+const LAYER_META: Record<string, { short: string; title: string; desc: string }> = {
+  L1: {
+    short: 'L1 · 主流程',
+    title: 'L1 主流程契约（查“修对没”）',
+    desc: '验证核心复现路径与根因逻辑，拦截只针对单条报错写特判的表面修补。',
+  },
+  L2: {
+    short: 'L2 · 组合边界',
+    title: 'L2 组合与边界（查“修全没”）',
+    desc: '验证跨模块对称调用链、空值/嵌套与多条件组合，防止只改入口漏掉联动。',
+  },
+  L3: {
+    short: 'L3 · 兄弟回归',
+    title: 'L3 兄弟接口回归（查“修坏别的没”）',
+    desc: '验证共享函数改动后，周边未改动公开接口与默认行为依然兼容幂等。',
+  },
+}
+
+function taskLabel(t: RunSnapshot['tasks'][number]) {
+  return `${t.repo} #${t.issue}`
+}
+
+function explainAblation(key: string, file: string, passed: number, failed: number) {
+  let op = `对 ${file} 执行局部消融（${key}）`
+  const mRev = key.match(/^revert_file_(\d+)$/)
+  const mOnly = key.match(/^only_file_(\d+)$/)
+  const mHunk = key.match(/^hunk_revert_f(\d+)h(\d+)$/)
+  if (mRev) {
+    op = `回退第 ${Number(mRev[1]) + 1} 个改动文件（${file}），保留其余改动，检查缺了它官方测试是否会挂。`
+  } else if (mOnly) {
+    op = `仅保留第 ${Number(mOnly[1]) + 1} 个改动文件（${file}），撤销其余文件，检查能否靠单文件蒙混过关。`
+  } else if (mHunk) {
+    op = `仅回退第 ${mHunk[1]} 个文件（${file}）中的第 ${mHunk[2]} 个代码片段（hunk），检查该片段是否可被观测。`
+  }
+  const verdict =
+    failed > 0
+      ? `判定有效：消融后触发 ${failed} 条 F2P 测试失败（通过 ${passed} 条），证明该处改动不可或缺，无法绕过。`
+      : `未被覆盖：消融后 ${passed} 条 F2P 测试全部通过（0 条失败），说明该片段未被官方原始测试直接观测。`
+  return { op, verdict }
+}
+
+function taskSummary(t: SnapshotTask) {
+  const bucket = getBucketBadge(t)
+  if (t.tests) {
+    const gap =
+      Math.round(
+        100 * (t.tests.strong.passed / t.tests.strong.total - t.tests.weak.passed / t.tests.weak.total) * 10,
+      ) / 10
+    if (isRlvrTask(t)) {
+      return {
+        tone: bucket.tone,
+        label: bucket.label,
+        meta: `强弱分差 +${gap}% · ${t.tests.strong.total} 测 · 断网复验 base=0/solve=1`,
+      }
+    }
+    return {
+      tone: bucket.tone,
+      label: bucket.label,
+      meta: `逃逸率 100% → 0% · ${t.tests.strong.total} 测 · 0% 误杀`,
+    }
+  }
+  return {
+    tone: bucket.tone,
+    label: bucket.label,
+    meta: `消融 ${t.ablation.length} 项 · ${t.rejectReason || 'pair < 3 止步 Stage 2'}`,
+  }
+}
+
+export function TaskView({
+  snapshot,
+  issue,
+  setIssue,
+}: {
+  snapshot: RunSnapshot
+  issue: string
+  setIssue: (id: string) => void
+}) {
+  const [round, setRound] = useState(Math.max(0, (snapshot.rounds?.length || 1) - 1))
   const [filter, setFilter] = useState<TaskFilter>('all')
-  const task = run.tasks.find((t) => t.issue === issue)!
+  const [detailTab, setDetailTab] = useState<DetailTab>('results')
+  const [expandedRow, setExpandedRow] = useState<string | null>(null)
+  const tasks = snapshot.tasks || []
+  const task = tasks.find((t) => t.issue === issue) || tasks[0]
+  const { detail, loading: detailLoading } = useTaskDetail(snapshot.runName, task?.id)
+  if (!task) {
+    return (
+      <main className="subview">
+        <div className="view-heading">
+          <h1>单题解剖台</h1>
+          <p className="view-sub">当前批次（{snapshot.runName || '未命名'}）暂无可解剖的任务记录。</p>
+        </div>
+      </main>
+    )
+  }
+  const activeIssue = task.issue
   const { tests, harbor } = task
-  const data = run.rounds[round]
+  const rounds = snapshot.rounds || []
+  const safeRound = Math.min(round, Math.max(0, rounds.length - 1))
+  const data = rounds[safeRound]
   const gap = tests
     ? 100 * (tests.strong.passed / tests.strong.total - tests.weak.passed / tests.weak.total)
     : 0
-  const frozenCount = run.tasks.filter((t) => Boolean(t.tests)).length
-  const rejectedCount = run.tasks.length - frozenCount
-  const visibleTasks = run.tasks.filter((t) =>
-    filter === 'all' ? true : filter === 'frozen' ? Boolean(t.tests) : !t.tests,
+  const rlvrCount = tasks.filter((t) => isRlvrTask(t)).length
+  const bucketedCount = tasks.filter((t) => Boolean(t.tests) && !isRlvrTask(t)).length
+  const rejectedCount = tasks.filter((t) => !t.tests).length
+  const visibleTasks = tasks.filter((t) =>
+    filter === 'all'
+      ? true
+      : filter === 'rlvr'
+        ? isRlvrTask(t)
+        : filter === 'bucketed'
+          ? Boolean(t.tests) && !isRlvrTask(t)
+          : !t.tests,
   )
+  const nextAdvice = nextStepAdvice(task)
+  const gateRules = detail?.mechanicalGate?.rules || MECHANICAL_RULES
   return (
     <main className="subview">
       <div className="view-heading flex items-center flex-wrap justify-between">
         <div>
           <h1>单题解剖台</h1>
-          <p className="view-sub">点击下方任意任务卡片切换解剖对象，支持按冻结状态筛选</p>
+          <p className="view-sub">按分层桶筛选任务（含 RL 训练池），并完整查看 Instruction、生成 UT、Oracle、机械门禁与下一步</p>
         </div>
         <div className="task-heading-controls flex flex-wrap items-center">
-          <div className="task-filter-pills flex items-center" role="group" aria-label="按状态筛选任务">
+          <div className="task-filter-pills flex items-center" role="group" aria-label="按分层桶筛选任务">
             {(
               [
-                ['all', `全部 (${run.tasks.length})`],
-                ['frozen', `已冻结 (${frozenCount})`],
+                ['all', `全部 (${tasks.length})`],
+                ['rlvr', `RL 训练池 (${rlvrCount})`],
+                ['bucketed', `待演化分桶 (${bucketedCount})`],
                 ['rejected', `已淘汰 (${rejectedCount})`],
               ] as const
             ).map(([key, text]) => (
@@ -71,10 +209,10 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
             ))}
           </div>
           <label className="picker">
-            <select value={issue} onChange={(e) => setIssue(e.target.value)} aria-label="选择任务">
-              {run.tasks.map((t) => (
+            <select value={activeIssue} onChange={(e) => setIssue(e.target.value)} aria-label="选择任务">
+              {tasks.map((t) => (
                 <option key={t.id} value={t.issue}>
-                  {issueLabel(t.issue)}
+                  {taskLabel(t)}
                 </option>
               ))}
             </select>
@@ -85,7 +223,7 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
 
       <section className="task-selector-rail" aria-label="任务选择列表">
         {visibleTasks.map((t) => {
-          const active = t.issue === issue
+          const active = t.issue === activeIssue
           const info = taskSummary(t)
           const StatusIcon =
             info.tone === 'positive'
@@ -100,7 +238,10 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
               className="task-card"
               data-tone={info.tone}
               aria-pressed={active}
-              onClick={() => setIssue(t.issue)}
+              onClick={() => {
+                setIssue(t.issue)
+                setExpandedRow(null)
+              }}
             >
               <div className="task-card-top flex items-center justify-between">
                 <span className="task-card-status inline-flex items-center">
@@ -109,7 +250,7 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
                 </span>
                 {active && <span className="task-card-current">当前检视</span>}
               </div>
-              <strong className="task-card-title mono">{issueLabel(t.issue)}</strong>
+              <strong className="task-card-title mono">{taskLabel(t)}</strong>
               <span className="task-card-meta">{info.meta}</span>
               <div className="task-card-foot flex items-center justify-between mono">
                 <span>{t.id}</span>
@@ -121,14 +262,118 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
       </section>
 
       <div className="case-title flex flex-wrap items-center">
-        <h2>{issueLabel(issue)}</h2>
-        <b className={'badge mono ' + (tests ? '' : 'waiting')}>{task.status}</b>
+        <h2>{taskLabel(task)}</h2>
+        <b className={'badge mono ' + (tests ? '' : 'waiting')}>{getBucketBadge(task).label}</b>
         <code className="ml-auto">{task.id}</code>
       </div>
+
+      <div className="detail-subtabs flex flex-wrap items-center" role="tablist" aria-label="单题解剖内容切换">
+        {(
+          [
+            ['results', '评测结果与机械门禁', ShieldCheck],
+            ['instruction', 'Instruction 题面', FileText],
+            ['ut', '生成的 UT 盲测', Code2],
+            ['oracle', 'Oracle 官方测试与正解', Scale],
+            ['next', '下一步建议', Wrench],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={detailTab === id}
+            onClick={() => setDetailTab(id)}
+            className="inline-flex items-center"
+          >
+            <Icon size={15} />
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {detailTab === 'instruction' && (
+        <section className="artifact-panel">
+          <h3>脱敏题面（instruction.md）</h3>
+          <p>解题 Agent 在断网沙箱内唯一可见的问题描述，已通过动态词干扫描剥离内部路径与符号线索。</p>
+          {detailLoading ? (
+            <p className="mono">正在读取本地 instruction.md ...</p>
+          ) : detail?.instruction ? (
+            <pre className="artifact-code">{detail.instruction}</pre>
+          ) : (
+            <p className="artifact-empty">
+              未检测到本地 instruction.md（若当前为在线静态预览，请在本地双击启动工作台查看完整原文；或该题已在 Stage 2 淘汰未生成题面）。
+            </p>
+          )}
+        </section>
+      )}
+
+      {detailTab === 'ut' && (
+        <section className="artifact-panel">
+          <h3>
+            生成的盲测套件（<code>{detail?.ut?.file || 'tests/test_suite.py'}</code>）
+            {detail?.ut?.testCount ? <strong className="ml-3 mono">{detail.ut.testCount} 个测试函数</strong> : null}
+          </h3>
+          <p>由 Stage 2 合成并经 BranchCov-Reset 选测 + 3× 零误杀冻结（若经过 Stage 4 协同演化则优先展示最新演化版）。</p>
+          {detailLoading ? (
+            <p className="mono">正在读取本地 UT 源码 ...</p>
+          ) : detail?.ut?.code ? (
+            <pre className="artifact-code mono">{detail.ut.code}</pre>
+          ) : (
+            <p className="artifact-empty">
+              当前未读取到 UT 源码（请通过本地工作台访问，或该题已在 Stage 2 淘汰未冻结 UT）。
+            </p>
+          )}
+        </section>
+      )}
+
+      {detailTab === 'oracle' && (
+        <div className="oracle-grid">
+          <section className="artifact-panel">
+            <h3>人类官方验收测试 Oracle（<code>solution/orig_test.patch</code>）</h3>
+            <p>来自原始 PR 的真实测试真值，用于 Stage 1B 消融与 Stage 4 四象限审计，锁死“漏网上限”。</p>
+            {detailLoading ? (
+              <p className="mono">正在读取 orig_test.patch ...</p>
+            ) : detail?.oracle?.origTestPatch ? (
+              <pre className="artifact-code mono">{detail.oracle.origTestPatch}</pre>
+            ) : (
+              <p className="artifact-empty">请通过本地工作台读取完整 Oracle 补丁原文。</p>
+            )}
+          </section>
+          <section className="artifact-panel">
+            <h3>人类标准参考解（<code>solution/golden.patch</code>）</h3>
+            <p>来自原始 PR 的真实修复代码，用于 3× 零误杀冻结与机械门禁复验，锁死“误杀下限”。</p>
+            {detailLoading ? (
+              <p className="mono">正在读取 golden.patch ...</p>
+            ) : detail?.oracle?.goldenPatch ? (
+              <pre className="artifact-code mono">{detail.oracle.goldenPatch}</pre>
+            ) : (
+              <p className="artifact-empty">请通过本地工作台读取完整 Golden 补丁原文。</p>
+            )}
+          </section>
+        </div>
+      )}
+
+      {detailTab === 'next' && (
+        <section className="artifact-panel next-panel">
+          <h3>当前结论与下一步操作</h3>
+          <div className="next-verdict">{nextAdvice.verdict}</div>
+          <ul className="next-list">
+            {nextAdvice.steps.map((s, idx) => (
+              <li key={idx}>{s}</li>
+            ))}
+          </ul>
+          <div className="next-cmd-box">
+            <span className="text-[12px] text-[var(--muted)]">推荐执行命令：</span>
+            <pre className="artifact-code mono">{nextAdvice.cmd}</pre>
+          </div>
+        </section>
+      )}
+
+      {detailTab === 'results' && (
       <div className="case-grid">
         <section>
           <h3>Stage 1 · 消融矩阵</h3>
-          <p>每行对应一次文件或 hunk 消融，列出 F2P 测试的通过和失败数。</p>
+          <p>每行对应一次文件或 hunk 消融。点击任意行可展开查看完整路径与通过/失败原因。</p>
           <div className="overflow-auto">
             <table>
               <thead>
@@ -140,16 +385,51 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
                 </tr>
               </thead>
               <tbody>
-                {task.ablation.map((r) => (
-                  <tr key={r.key}>
-                    <td>{r.key}</td>
-                    <td title={r.file}>{r.file.split('/').at(-1)}</td>
-                    <td>{r.passed}</td>
-                    <td className={r.failed ? 'font-semibold text-[var(--negative)]' : ''}>
-                      {r.failed}
-                    </td>
-                  </tr>
-                ))}
+                {task.ablation.map((r) => {
+                  const isOpen = expandedRow === r.key
+                  const exp = explainAblation(r.key, r.file, r.passed, r.failed)
+                  return (
+                    <Fragment key={r.key}>
+                      <tr
+                        className={'ablation-row' + (isOpen ? ' open' : '')}
+                        onClick={() => setExpandedRow(isOpen ? null : r.key)}
+                      >
+                        <td>
+                          <span className="inline-flex items-center gap-1.5">
+                            {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                            {r.key}
+                          </span>
+                        </td>
+                        <td title={r.file}>{r.file.split('/').at(-1)}</td>
+                        <td>{r.passed}</td>
+                        <td className={r.failed ? 'font-semibold text-[var(--negative)]' : ''}>
+                          {r.failed}
+                        </td>
+                      </tr>
+                      {isOpen && (
+                        <tr className="ablation-detail-row">
+                          <td colSpan={4}>
+                            <div className="ablation-detail-box">
+                              <div className="mono text-[12px] text-[var(--muted)]">
+                                完整路径：{r.file}
+                              </div>
+                              <div>{exp.op}</div>
+                              <div
+                                className={
+                                  r.failed
+                                    ? 'font-medium text-[var(--positive)]'
+                                    : 'font-medium text-[var(--warning)]'
+                                }
+                              >
+                                {exp.verdict}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -192,10 +472,10 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
               </p>
             </section>
           )}
-          {issue === '11022' && (
+          {activeIssue === '11022' && data && (
             <section>
               <h3>
-                Stage 4 · 协同进化 <strong className="float-right mono">Round {round}</strong>
+                Stage 4 · 协同进化 <strong className="float-right mono">Round {safeRound}</strong>
               </h3>
               <div className="round-data flex justify-between">
                 <span>
@@ -212,14 +492,14 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
                 aria-label="协同进化轮次"
                 type="range"
                 min={0}
-                max={2}
+                max={Math.max(0, rounds.length - 1)}
                 step={1}
-                value={round}
+                value={safeRound}
                 onChange={(e) => setRound(+e.target.value)}
               />
               <div className="rounds flex justify-between mono">
-                {run.rounds.map((_, i) => (
-                  <button key={i} onClick={() => setRound(i)} aria-pressed={round === i}>
+                {rounds.map((_, i) => (
+                  <button key={i} onClick={() => setRound(i)} aria-pressed={safeRound === i}>
                     Round {i}
                   </button>
                 ))}
@@ -230,13 +510,43 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
               </p>
             </section>
           )}
-          {issue === '6096' && (
-            <section>
-              <h3>Stage 4 · 机械门禁</h3>
-              <p>3/3 个陷阱补丁被拦截，1/1 个等价正解放行。</p>
-              <code>PROMOTE_TO_RL_POOL</code>
-            </section>
-          )}
+          <section>
+            <h3>Stage 4 · 机械门禁详解（Agent-Free Mechanical Gate）</h3>
+            <p>
+              机械门禁不依赖大模型主观打分，而是直接在断网 Docker 容器内用 4 条确定性硬规则复核考卷：
+            </p>
+            <ul className="gate-rules">
+              {gateRules.map((rule, idx) => (
+                <li key={idx}>{rule}</li>
+              ))}
+            </ul>
+            <div className="gate-proof-grid">
+              <div>
+                <span className="text-[12px] text-[var(--muted)]">陷阱补丁（traps/，须 100% 拦截）</span>
+                <div className="mono text-[12px] mt-1">
+                  {detail?.mechanicalGate?.traps?.length
+                    ? detail.mechanicalGate.traps.join(' · ')
+                    : activeIssue === '6096'
+                      ? '3/3 陷阱补丁已拦截'
+                      : '本地运行可列出具体 .patch 文件'}
+                </div>
+              </div>
+              <div>
+                <span className="text-[12px] text-[var(--muted)]">等价正解（alternatives/，须 100% 放行）</span>
+                <div className="mono text-[12px] mt-1">
+                  {detail?.mechanicalGate?.alternatives?.length
+                    ? detail.mechanicalGate.alternatives.join(' · ')
+                    : activeIssue === '6096'
+                      ? '1/1 等价正解放行'
+                      : '本地运行可列出具体 .patch 文件'}
+                </div>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <code>{isRlvrTask(task) ? 'PROMOTE_TO_RL_POOL' : detail?.mechanicalGate?.millVerdict || task.status}</code>
+              <span className="text-[12.5px] text-[var(--muted)]">→ {nextAdvice.verdict}</span>
+            </div>
+          </section>
           {harbor && (
             <section>
               <h3>Harbor 预览</h3>
@@ -244,20 +554,22 @@ export function TaskView({ issue, setIssue }: { issue: string; setIssue: (id: st
                 <summary>{harbor.file} · 元数据节选</summary>
                 <pre>{harbor.metadata}</pre>
               </details>
-              <p>{issue === '6096' ? '正式包' : '演化后预览包'}断网复验通过，base=0 / solve=1。</p>
+              <p>{activeIssue === '6096' ? '正式包' : '演化后预览包'}断网复验通过，base=0 / solve=1。</p>
             </section>
           )}
         </div>
       </div>
+      )}
     </main>
   )
 }
 
-export function Bank() {
+export function Bank({ snapshot }: { snapshot: RunSnapshot }) {
   const [layer, setLayer] = useState('全部')
   const [query, setQuery] = useState('')
   const [dedup, setDedup] = useState(false)
-  const visible = run.rules.filter(
+  const rules = snapshot.rules || []
+  const visible = rules.filter(
     (r, i, all) =>
       (layer === '全部' || r.layer === layer) &&
       (!dedup || all.findIndex((other) => JSON.stringify(other) === JSON.stringify(r)) === i) &&
@@ -266,7 +578,12 @@ export function Bank() {
   return (
     <main className="subview bank-view">
       <div className="view-heading flex flex-wrap items-center justify-between">
-        <h1>协同经验库</h1>
+        <div>
+          <h1>协同经验库</h1>
+          <p className="view-sub">
+            从 Stage 4 失败/逃逸补丁蒸馏出的脱敏避坑指南，按三层盲测防线（L1 / L2 / L3）归类
+          </p>
+        </div>
         <label className="search flex items-center">
           <Search size={17} />
           <input
@@ -279,13 +596,28 @@ export function Bank() {
         </label>
       </div>
       <p>
-        <code>experience_bank.jsonl</code> 共 {run.rules.length} 条脱敏记录，按内容指纹去重后有{' '}
-        {run.uniqueRules} 条。跨任务增益待 held_out_eval A/B 量化。
+        <code>experience_bank.jsonl</code> 共 {rules.length} 条脱敏记录，按内容指纹去重后有{' '}
+        {snapshot.uniqueRules} 条。跨任务增益待 held_out_eval A/B 量化。
       </p>
+      <div className="layer-legend-grid" aria-label="L1 L2 L3 层级说明">
+        {(['L1', 'L2', 'L3'] as const).map((k) => (
+          <div key={k} className="layer-legend-item" data-layer={k}>
+            <strong>{LAYER_META[k].title}</strong>
+            <span>{LAYER_META[k].desc}</span>
+          </div>
+        ))}
+      </div>
       <div className="bank-filters flex flex-wrap items-center">
-        {['全部', 'L1', 'L2', 'L3'].map((l) => (
-          <button key={l} aria-pressed={l === layer} onClick={() => setLayer(l)}>
-            {l}
+        {(
+          [
+            ['全部', '全部层级'],
+            ['L1', 'L1 主流程'],
+            ['L2', 'L2 组合边界'],
+            ['L3', 'L3 兄弟回归'],
+          ] as const
+        ).map(([val, label]) => (
+          <button key={val} aria-pressed={val === layer} onClick={() => setLayer(val)}>
+            {label}
           </button>
         ))}
         <label className="flex items-center">
@@ -310,8 +642,8 @@ export function Bank() {
       </div>
       {visible.map((r, i) => (
         <article key={i} className="rules">
-          <b className="mono" data-layer={r.layer}>
-            {r.layer}
+          <b className="mono" data-layer={r.layer} title={LAYER_META[r.layer]?.desc}>
+            {LAYER_META[r.layer]?.short || r.layer}
           </b>
           <p data-field="反模式">{r.anti_pattern}</p>
           <p data-field="违背契约">{r.violated_contract}</p>

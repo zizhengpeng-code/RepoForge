@@ -77,13 +77,18 @@ def _is_run_dir(path: Path) -> bool:
 
 
 def discover_run_dirs(base_dir: Path) -> list[dict[str, str]]:
-    """Discover valid run directories under base_dir (or base_dir itself)."""
+    """Discover valid run directories under base_dir (or its sibling pilot_runs)."""
     base = base_dir.expanduser().resolve()
     found: list[Path] = []
     if _is_run_dir(base):
         found.append(base)
-    if base.is_dir():
-        for child in sorted(base.iterdir()):
+    scan_roots = [base]
+    if _is_run_dir(base) and base.parent.is_dir():
+        scan_roots.append(base.parent)
+    for root in scan_roots:
+        if not root.is_dir():
+            continue
+        for child in sorted(root.iterdir()):
             if child.is_dir() and _is_run_dir(child) and child not in found:
                 found.append(child)
             elif child.is_dir() and (child / "runs").is_dir():
@@ -128,6 +133,69 @@ def _extract_harbor(run_dir: Path, task_id: str) -> dict[str, str] | None:
     return None
 
 
+def _read_text_truncated(path: Path, max_chars: int = 32000) -> str | None:
+    if not path.is_file():
+        return None
+    try:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+        if len(txt) > max_chars:
+            return txt[:max_chars] + f"\n\n... (已截断，总长 {len(txt)} 字符)"
+        return txt
+    except OSError:
+        return None
+
+
+def build_task_detail(run_dir: Path, task_id: str) -> dict[str, Any]:
+    """Read real per-task artifacts (instruction, UT, Oracle, mechanical gate, next step)."""
+    if not task_id or "/" in task_id or "\\" in task_id or ".." in task_id:
+        raise ValueError("Invalid task_id")
+    tdir = run_dir / "tasks" / task_id
+    if not tdir.is_dir():
+        return {"taskId": task_id, "exists": False}
+
+    instruction = _read_text_truncated(tdir / "instruction.md", 16000) or ""
+    repro = _read_text_truncated(tdir / "reproduce_issue.py", 12000) or ""
+
+    # Generated UT: prefer latest evolved suite if present, else frozen tests/test_suite.py
+    ut_file = "tests/test_suite.py"
+    ut_code = _read_text_truncated(tdir / "tests" / "test_suite.py", 32000) or ""
+    coevo_suites = sorted((tdir / "coevolution").glob("round_*/test_suite_evolved.py")) if (tdir / "coevolution").is_dir() else []
+    if coevo_suites:
+        latest = coevo_suites[-1]
+        ut_file = latest.relative_to(tdir).as_posix()
+        ut_code = _read_text_truncated(latest, 32000) or ut_code
+
+    oracle_patch = _read_text_truncated(tdir / "solution" / "orig_test.patch", 24000) or ""
+    golden_patch = _read_text_truncated(tdir / "solution" / "golden.patch", 24000) or ""
+
+    traps = sorted(p.name for p in (tdir / "traps").glob("*.patch")) if (tdir / "traps").is_dir() else []
+    alts = sorted(p.name for p in (tdir / "alternatives").glob("*.patch")) if (tdir / "alternatives").is_dir() else []
+    review = _read_json(tdir / "review_report.json") or {}
+
+    return {
+        "taskId": task_id,
+        "exists": True,
+        "instruction": instruction,
+        "reproduceScript": repro,
+        "ut": {"file": ut_file, "code": ut_code, "testCount": ut_code.count("def test_")},
+        "oracle": {"origTestPatch": oracle_patch, "goldenPatch": golden_patch},
+        "mechanicalGate": {
+            "traps": traps,
+            "alternatives": alts,
+            "millState": review.get("mill_state") or "unknown",
+            "millVerdict": review.get("mill_verdict") or "",
+            "promoteToRlPool": bool(review.get("promote_to_rl_pool", False)),
+            "recommendedActions": review.get("recommended_actions") or [],
+            "rules": [
+                "空提交（Baseline）必须在离线 Docker 容器中触发真实测试失败（base = 0）",
+                "人类参考解（golden.patch）必须连续 2 次全部通过（solve = 1），杜绝偶发误杀",
+                "traps/*.patch 中所有已知缺陷/逃逸补丁必须 100% 被拦截（整题判 0）",
+                "alternatives/*.patch 中所有独立等价解必须 100% 放行，防止过约束写死实现",
+            ],
+        },
+    }
+
+
 def build_run_snapshot(run_dir: Path) -> dict[str, Any]:
     """Build a sanitized, frontend-compatible snapshot dict from a pipeline run directory."""
     s0 = _read_json(run_dir / "stage0_report.json") or {}
@@ -135,6 +203,18 @@ def build_run_snapshot(run_dir: Path) -> dict[str, Any]:
     s2 = _read_json(run_dir / "stage2_report.json") or {}
     s3 = _read_json(run_dir / "stage3_report.json") or {}
     s3_weak = _read_json(run_dir / "stage3_report_qwen.json") or {}
+    bucket_idx = _read_json(run_dir / "bucket_index.json") or {}
+
+    final_bucket_by_tid: dict[str, dict[str, Any]] = {}
+    for bname, items in (bucket_idx.get("buckets") or {}).items():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if isinstance(item, dict) and item.get("task_id"):
+                final_bucket_by_tid[str(item["task_id"])] = {
+                    "finalBucket": str(item.get("final_bucket") or bname),
+                    "rlvrEligible": bool(item.get("rlvr_eligible", bname == "rlvr_train")),
+                }
 
     exec_by_cid = {
         str(r.get("candidate_id")): r
@@ -188,11 +268,15 @@ def build_run_snapshot(run_dir: Path) -> dict[str, Any]:
                 "bucket": str(t.get("bucket") or "default"),
             }
         harbor = _extract_harbor(run_dir, task_id) if status != "REJECT" else None
+        fb = final_bucket_by_tid.get(task_id, {})
         tasks.append({
             "repo": str(t.get("repo") or ""),
             "issue": issue,
             "id": task_id,
             "status": status,
+            "rejectReason": str(t.get("reject_reason") or ""),
+            "finalBucket": fb.get("finalBucket") or (str(t.get("bucket") or "") if status != "REJECT" else "rejected"),
+            "rlvrEligible": bool(fb.get("rlvrEligible", False)),
             "ablation": ablation,
             "tests": tests_payload,
             "harbor": harbor,
@@ -419,21 +503,27 @@ class JobManager:
 
         skip_eval = bool(payload.get("skipEval", False))
         coevo_rounds = max(0, min(5, int(payload.get("coevolutionRounds") or 0)))
+        max_tasks = max(1, min(50, int(payload.get("maxTasks") or 2)))
+
+        # Avoid writing directly into an existing run directory; use its parent if it is a single run dir
+        out_runs_dir = self.default_runs_dir.parent if _is_run_dir(self.default_runs_dir) else self.default_runs_dir
 
         cmd = [
             sys.executable,
             "-m",
             "repototask",
-            "run",
+            "mine",
             repo,
             "--profile",
             profile,
             "--depth",
             str(depth),
+            "--max-tasks",
+            str(max_tasks),
             "--prompt-lang",
             lang,
             "--runs-dir",
-            str(self.default_runs_dir),
+            str(out_runs_dir),
         ]
         if skip_eval:
             cmd.append("--skip-eval")
@@ -596,6 +686,18 @@ def make_handler(runs_dir: Path, jobs: JobManager) -> type[BaseHTTPRequestHandle
                 snap = build_run_snapshot(target)
                 snap["availableRuns"] = [r["id"] for r in discover_run_dirs(resolved_runs)]
                 self._send_json(snap)
+                return
+
+            if path == "/api/task-detail":
+                target = self._resolve_target_run(query)
+                task_id = (query.get("task_id") or [""])[0].strip()
+                if target is None or not task_id:
+                    self._send_json({"error": "Missing run or task_id"}, HTTPStatus.BAD_REQUEST)
+                    return
+                try:
+                    self._send_json(build_task_detail(target, task_id))
+                except ValueError as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
 
             if path == "/api/doctor":

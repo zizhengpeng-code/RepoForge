@@ -1,7 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { Database, Maximize, Minimize, Minus, Plus, Scan } from 'lucide-react'
+import { Database, Maximize, Minimize, Minus, Plus, RefreshCw, Scan } from 'lucide-react'
 import { layout, pathData, type Point } from './geometry'
 import { Beams } from './Beams'
+import type { RunOption, RunSnapshot } from './liveData'
 import {
   colorOf,
   ends,
@@ -28,6 +29,13 @@ type Props = {
   select: (id: Target | null) => void
   expanded: boolean
   expand: () => void
+  snapshot: RunSnapshot
+  runs: RunOption[]
+  activeRun: string
+  selectRun: (id: string) => void
+  refresh: () => void
+  isLive: boolean
+  loading: boolean
 }
 
 function activeLines(target: Target | null) {
@@ -89,7 +97,23 @@ function arrows(id: Line, points: Point[], mobile: boolean) {
   ))
 }
 
-export function MetroMap({ dark, paused, selected, focus, hover, select, expanded, expand }: Props) {
+export function MetroMap({
+  dark,
+  paused,
+  selected,
+  focus,
+  hover,
+  select,
+  expanded,
+  expand,
+  snapshot,
+  runs,
+  activeRun,
+  selectRun,
+  refresh,
+  isLive,
+  loading,
+}: Props) {
   const box = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 1400, h: 515 })
@@ -165,12 +189,38 @@ export function MetroMap({ dark, paused, selected, focus, hover, select, expande
             >
               <div className="map-title">
                 <h1>任务构建与协同进化</h1>
-                <p className="flex items-center">
+                <div className="map-run-bar flex items-center">
                   <Database size={15} />
-                  <span className="mono">ext_stage01</span>
+                  {isLive && runs.length > 0 ? (
+                    <select
+                      className="map-run-select mono"
+                      aria-label="切换本地实验批次"
+                      value={activeRun}
+                      onChange={(e) => selectRun(e.target.value)}
+                    >
+                      {runs.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="mono">{snapshot.runName || 'ext_stage01'}</span>
+                  )}
                   <span className="divider" />
-                  实测回放
-                </p>
+                  <span>{isLive ? '实时本地数据' : '静态快照'}</span>
+                  {isLive && (
+                    <button
+                      type="button"
+                      className="map-refresh-btn"
+                      title="刷新当前批次数据"
+                      aria-label="刷新当前批次数据"
+                      onClick={refresh}
+                    >
+                      <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                    </button>
+                  )}
+                </div>
               </div>
               <svg
                 className="tracks"

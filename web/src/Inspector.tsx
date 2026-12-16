@@ -5,6 +5,7 @@ import {
   BookOpen,
   ChartNoAxesCombined,
   GitPullRequest,
+  Play,
   ScanLine,
 } from 'lucide-react'
 import {
@@ -22,6 +23,7 @@ interface Props {
   target: Target
   navigate: Inspect
   step: (direction: number) => void
+  onLaunchStage?: (target: Target) => void
 }
 
 function Trend({ index }: { index: number }) {
@@ -46,7 +48,7 @@ function Trend({ index }: { index: number }) {
   )
 }
 
-export function Inspector({ target, navigate, step }: Props) {
+export function Inspector({ target, navigate, step, onLaunchStage }: Props) {
   const item = specs[target]
   const loop = isLoop(target)
   const title = targetName(target)
@@ -130,6 +132,16 @@ export function Inspector({ target, navigate, step }: Props) {
             <ArrowUpRight size={16} />
           </button>
           <p>{item.evidence}</p>
+          {onLaunchStage && (
+            <button
+              type="button"
+              className="launch-stage-btn inline-flex items-center"
+              onClick={() => onLaunchStage(target)}
+            >
+              <Play size={13} />
+              在运行控制台执行此阶段
+            </button>
+          )}
         </div>
       </div>
     </section>

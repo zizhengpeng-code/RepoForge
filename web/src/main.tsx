@@ -31,7 +31,8 @@ import logoSvg from './icon.svg?raw'
 import { Inspector } from './Inspector'
 import { MetroMap } from './MetroMap'
 import { TaskView, Bank } from './Views'
-import { RunConsole } from './RunConsole'
+import { RunConsole, type RunPreset } from './RunConsole'
+import { useLiveSnapshot } from './liveData'
 import './style.css'
 
 const logo = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(logoSvg)
@@ -139,11 +140,23 @@ function App() {
   const [expanded, setExpanded] = useState(false)
   const [view, setView] = useState<View>('network')
   const [issue, setIssue] = useState('11022')
+  const [runPreset, setRunPreset] = useState<RunPreset | null>(null)
   const [guide, setGuide] = useState(false)
   const [peek, setPeek] = useState(false)
   const [hover, setHover] = useState<Target | null>(null)
   const [selected, setSelected] = useState<Target | null>(null)
+  const { snapshot, runs, activeRun, selectRun, refresh, isLive, loading } = useLiveSnapshot()
   const target = selected ?? 'S4'
+  function launchFromStage(stage: Target) {
+    if (stage === 'S0' || stage === 'S1' || stage === 'S2') {
+      setRunPreset({ skipEval: true, coevolutionRounds: 0 })
+    } else if (stage === 'S4' || stage === 'verifier' || stage === 'preference') {
+      setRunPreset({ skipEval: false, coevolutionRounds: 2 })
+    } else {
+      setRunPreset({ skipEval: false, coevolutionRounds: 0 })
+    }
+    navigate('run')
+  }
   function select(id: Target | null) {
     setAuto(false)
     setSelected(id)
@@ -199,7 +212,9 @@ function App() {
     return () => window.removeEventListener('keydown', keydown)
   })
 
-  const details = <Inspector target={target} navigate={navigate} step={step} />
+  const details = (
+    <Inspector target={target} navigate={navigate} step={step} onLaunchStage={launchFromStage} />
+  )
   return (
     <div className="app" data-theme={dark ? 'dark' : 'light'}>
       <link rel="icon" href={logo} />
@@ -306,15 +321,22 @@ function App() {
             select={inspect}
             expanded={expanded}
             expand={() => setExpanded((v) => !v)}
+            snapshot={snapshot}
+            runs={runs}
+            activeRun={activeRun}
+            selectRun={selectRun}
+            refresh={refresh}
+            isLive={isLive}
+            loading={loading}
           />
           {peek ? <InspectorSheet close={() => setPeek(false)}>{details}</InspectorSheet> : details}
         </main>
       ) : view === 'task' ? (
-        <TaskView issue={issue} setIssue={setIssue} />
+        <TaskView snapshot={snapshot} issue={issue} setIssue={setIssue} />
       ) : view === 'run' ? (
-        <RunConsole />
+        <RunConsole preset={runPreset} onRefreshSnapshot={refresh} />
       ) : (
-        <Bank />
+        <Bank snapshot={snapshot} />
       )}
       {guide && <Guide close={() => setGuide(false)} />}
     </div>

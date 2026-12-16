@@ -11,21 +11,39 @@ interface DoctorData {
 
 const isHttpMode = () => typeof window !== 'undefined' && window.location.protocol.startsWith('http')
 
-export function RunConsole({ onRefreshSnapshot }: { onRefreshSnapshot?: () => void }) {
+export interface RunPreset {
+  skipEval?: boolean
+  coevolutionRounds?: number
+}
+
+export function RunConsole({
+  preset,
+  onRefreshSnapshot,
+}: {
+  preset?: RunPreset | null
+  onRefreshSnapshot?: () => void
+}) {
   const [doctor, setDoctor] = useState<DoctorData | null>(null)
   const [online, setOnline] = useState(false)
   const [repo, setRepo] = useState('pallets/flask')
   const [profile, setProfile] = useState('general_tiered')
   const [depth, setDepth] = useState(200)
+  const [maxTasks, setMaxTasks] = useState(2)
   const [promptLang, setPromptLang] = useState<'zh' | 'en'>('zh')
-  const [skipEval, setSkipEval] = useState(false)
-  const [coevoRounds, setCoevoRounds] = useState(0)
+  const [skipEval, setSkipEval] = useState(Boolean(preset?.skipEval))
+  const [coevoRounds, setCoevoRounds] = useState(preset?.coevolutionRounds ?? 0)
 
   const [jobId, setJobId] = useState<string | null>(null)
   const [status, setStatus] = useState<'idle' | 'running' | 'completed' | 'failed' | 'stopped'>('idle')
   const [logs, setLogs] = useState<string[]>([
-    '# 点击左侧「启动流水线」调用本地 repototask run，此处实时推流终端输出。',
+    '# 点击左侧「启动流水线」调用本地 repototask mine，此处实时推流终端输出。',
   ])
+
+  useEffect(() => {
+    if (!preset) return
+    if (typeof preset.skipEval === 'boolean') setSkipEval(preset.skipEval)
+    if (typeof preset.coevolutionRounds === 'number') setCoevoRounds(preset.coevolutionRounds)
+  }, [preset])
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const logRef = useRef<HTMLPreElement>(null)
   const esRef = useRef<EventSource | null>(null)
@@ -71,6 +89,7 @@ export function RunConsole({ onRefreshSnapshot }: { onRefreshSnapshot?: () => vo
           repo,
           profile,
           depth,
+          maxTasks,
           promptLang,
           skipEval,
           coevolutionRounds: coevoRounds,
@@ -184,7 +203,7 @@ export function RunConsole({ onRefreshSnapshot }: { onRefreshSnapshot?: () => vo
 
       <div className="run-grid">
         <section className="run-form-card">
-          <h3>发起新任务（repototask run）</h3>
+          <h3>发起新任务（repototask mine）</h3>
           <div className="run-fields">
             <label>
               <span>GitHub 仓库或本地路径</span>
@@ -228,6 +247,17 @@ export function RunConsole({ onRefreshSnapshot }: { onRefreshSnapshot?: () => vo
             </div>
             <div className="run-two-col">
               <label>
+                <span>最大产出题数（--max-tasks）</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={maxTasks}
+                  onChange={(e) => setMaxTasks(Number(e.target.value) || 2)}
+                  className="mono"
+                />
+              </label>
+              <label>
                 <span>提示词语言</span>
                 <select
                   value={promptLang}
@@ -237,6 +267,8 @@ export function RunConsole({ onRefreshSnapshot }: { onRefreshSnapshot?: () => vo
                   <option value="en">英文 (en)</option>
                 </select>
               </label>
+            </div>
+            <div className="run-two-col">
               <label>
                 <span>Stage 4 协同演化轮数</span>
                 <input
@@ -248,15 +280,15 @@ export function RunConsole({ onRefreshSnapshot }: { onRefreshSnapshot?: () => vo
                   className="mono"
                 />
               </label>
+              <label className="run-checkbox flex items-center" style={{ alignSelf: 'end', height: 40 }}>
+                <input
+                  type="checkbox"
+                  checked={skipEval}
+                  onChange={(e) => setSkipEval(e.target.checked)}
+                />
+                <span>冻结后停止（--skip-eval）</span>
+              </label>
             </div>
-            <label className="run-checkbox flex items-center">
-              <input
-                type="checkbox"
-                checked={skipEval}
-                onChange={(e) => setSkipEval(e.target.checked)}
-              />
-              <span>在 Stage 2 盲测冻结后停止（--skip-eval）</span>
-            </label>
           </div>
           {errorMsg && <p className="run-error">{errorMsg}</p>}
           <div className="run-actions flex items-center">
