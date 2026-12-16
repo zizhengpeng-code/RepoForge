@@ -771,9 +771,22 @@ def make_handler(runs_dir: Path, jobs: JobManager) -> type[BaseHTTPRequestHandle
                 self._send_json({"stopped": ok}, HTTPStatus.OK if ok else HTTPStatus.NOT_FOUND)
                 return
 
+            if path == "/api/shutdown":
+                client_ip = self.client_address[0] if self.client_address else ""
+                if client_ip not in ("127.0.0.1", "::1"):
+                    self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
+                    return
+                self._send_json({"stopping": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+
             self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
     return StudioHandler
+
+
+class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
 
 
 def serve_studio(
@@ -786,7 +799,7 @@ def serve_studio(
     """Start the local RepoToTask Studio HTTP server."""
     jobs = JobManager(default_runs_dir=runs_dir.expanduser().resolve())
     handler = make_handler(runs_dir, jobs)
-    server = ThreadingHTTPServer((host, port), handler)
+    server = _ReusableThreadingHTTPServer((host, port), handler)
     actual_port = server.server_address[1]
     url = f"http://{host}:{actual_port}"
     print(f"RepoToTask Studio running at {url}")

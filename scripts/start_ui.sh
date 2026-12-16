@@ -37,12 +37,47 @@ if [ ! -d "${DEFAULT_RUNS_DIR}" ]; then
 fi
 
 HAS_RUNS_DIR=0
+TARGET_PORT=8765
+PREV_ARG=""
 for arg in "$@"; do
+  if [ "${PREV_ARG}" = "--port" ]; then
+    TARGET_PORT="${arg}"
+  elif [[ "${arg}" == --port=* ]]; then
+    TARGET_PORT="${arg#--port=}"
+  fi
   if [ "${arg}" = "--runs-dir" ] || [[ "${arg}" == --runs-dir=* ]]; then
     HAS_RUNS_DIR=1
-    break
   fi
+  PREV_ARG="${arg}"
 done
+
+# 若目标端口已有旧版 RepoToTask Studio 在运行，自动温和关闭并重启
+restart_existing_if_running() {
+  local port="$1"
+  if command -v curl >/dev/null 2>&1; then
+    if curl -fsS -X POST "http://127.0.0.1:${port}/api/shutdown" >/dev/null 2>&1; then
+      echo "[RESTART] 已关闭旧版 RepoToTask 工作台 (port ${port})，正在启动新实例..."
+      sleep 0.5
+      return 0
+    fi
+  fi
+  if command -v lsof >/dev/null 2>&1; then
+    local pids pid cmdline
+    pids="$(lsof -ti "tcp:${port}" -sTCP:LISTEN 2>/dev/null || true)"
+    for pid in ${pids}; do
+      cmdline="$(ps -p "${pid}" -o command= 2>/dev/null || true)"
+      if [[ "${cmdline}" == *repototask* ]] || [[ "${cmdline}" == *studio_server* ]]; then
+        echo "[RESTART] 检测到旧工作台进程 (PID ${pid}, port ${port})，正在自动重启..."
+        kill "${pid}" 2>/dev/null || true
+        sleep 0.6
+      fi
+    done
+  fi
+}
+
+if [[ "$*" != *"--help"* ]] && [[ "$*" != *"-h"* ]]; then
+  restart_existing_if_running "${TARGET_PORT}"
+fi
 
 cd "${REPO_ROOT}"
 if [ "${HAS_RUNS_DIR}" -eq 1 ]; then
