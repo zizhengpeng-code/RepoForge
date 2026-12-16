@@ -710,6 +710,7 @@ class JobManager:
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
+                    start_new_session=True,
                 )
                 job["proc"] = proc
                 assert proc.stdout is not None
@@ -742,6 +743,20 @@ class JobManager:
             "command": job["command"],
         }
 
+    def _terminate_proc(self, proc: Any) -> None:
+        if not proc or proc.poll() is not None:
+            return
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, 15)
+            else:
+                proc.terminate()
+        except OSError:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
     def stop_job(self, job_id: str) -> bool:
         with self._lock:
             job = self._jobs.get(job_id)
@@ -751,11 +766,25 @@ class JobManager:
         cond: threading.Condition = job["cond"]
         with cond:
             job["status"] = "stopped"
+            job["endedTs"] = time.time()
             job["logs"].append("[stopped by user]")
             cond.notify_all()
-        if proc and proc.poll() is None:
-            proc.terminate()
+        self._terminate_proc(proc)
         return True
+
+    def stop_all(self) -> int:
+        """Terminate all running child jobs cleanly on server restart/shutdown."""
+        with self._lock:
+            running = [j for j in self._jobs.values() if j.get("status") == "running"]
+        for job in running:
+            cond: threading.Condition = job["cond"]
+            with cond:
+                job["status"] = "stopped"
+                job["endedTs"] = time.time()
+                job["logs"].append("[stopped on server restart]")
+                cond.notify_all()
+            self._terminate_proc(job.get("proc"))
+        return len(running)
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -931,7 +960,8 @@ def make_handler(runs_dir: Path, jobs: JobManager) -> type[BaseHTTPRequestHandle
                 if client_ip not in ("127.0.0.1", "::1"):
                     self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                     return
-                self._send_json({"stopping": True})
+                stopped_count = jobs.stop_all()
+                self._send_json({"stopping": True, "stoppedJobs": stopped_count})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
 
@@ -967,5 +997,6 @@ def serve_studio(
     except KeyboardInterrupt:
         print("\nStopping RepoToTask Studio...")
     finally:
+        jobs.stop_all()
         server.server_close()
     return 0

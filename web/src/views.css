@@ -628,7 +628,6 @@
   color: #ffffff !important;
   border-color: var(--positive) !important;
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--positive) 26%, transparent);
-  position: relative;
 }
 .station.live-running .stop svg {
   color: #ffffff !important;
