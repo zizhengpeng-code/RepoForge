@@ -81,6 +81,7 @@ export interface LiveJob {
   status: 'running' | 'completed' | 'failed' | 'stopped'
   currentStage: string
   latestLine: string
+  elapsedSec?: number
   returncode: number | null
   startedAt: string
   command: string

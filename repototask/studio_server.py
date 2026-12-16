@@ -554,9 +554,21 @@ class JobManager:
         self._jobs: dict[str, dict[str, Any]] = {}
 
     def list_jobs(self) -> list[dict[str, Any]]:
+        now = time.time()
         with self._lock:
-            return [
-                {
+            out = []
+            for j in reversed(list(self._jobs.values())):
+                elapsed = round(
+                    (j.get("endedTs") or now) - float(j.get("startedTs") or now),
+                    1,
+                )
+                raw_lines = j["logs"]
+                # Prefer latest non-command output line so user sees actual progress rather than the CLI invocation
+                meaningful = next(
+                    (ln for ln in reversed(raw_lines) if ln.strip() and not ln.startswith("$ ")),
+                    raw_lines[-1] if raw_lines else "",
+                )
+                out.append({
                     "id": j["id"],
                     "action": j.get("action", "mine"),
                     "repo": j["repo"],
@@ -564,14 +576,14 @@ class JobManager:
                     "profile": j["profile"],
                     "status": j["status"],
                     "currentStage": j.get("currentStage", "S0"),
-                    "latestLine": j["logs"][-1] if j["logs"] else "",
+                    "latestLine": meaningful,
+                    "elapsedSec": max(0.0, elapsed),
                     "returncode": j["returncode"],
                     "startedAt": j["startedAt"],
                     "command": j["command"],
-                    "logCount": len(j["logs"]),
-                }
-                for j in reversed(list(self._jobs.values()))
-            ]
+                    "logCount": len(raw_lines),
+                })
+            return out
 
     def start_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action") or "mine").strip()
@@ -671,9 +683,11 @@ class JobManager:
             "currentStage": initial_stage,
             "returncode": None,
             "startedAt": started_at,
+            "startedTs": time.time(),
+            "endedTs": None,
             "command": " ".join(["repototask", *display_args]),
             "logs": [
-                f"[{started_at}] 启动本地任务：{action} ({repo or task_id})",
+                f"[{started_at}] 正在执行 {action}（{repo or task_id}），等待子进程实时输出...",
                 f"$ repototask {' '.join(display_args)}",
             ],
             "cond": cond,
@@ -710,6 +724,7 @@ class JobManager:
                     if job["status"] != "stopped":
                         job["status"] = "completed" if rc == 0 else "failed"
                     job["returncode"] = rc
+                    job["endedTs"] = time.time()
                     job["logs"].append(f"[{time.strftime('%H:%M:%S')}] 任务结束，退出码: {rc}")
                     cond.notify_all()
             except Exception as exc:  # pragma: no cover

@@ -347,7 +347,8 @@ function App() {
                 >
                   <span className="live-dot" />
                   <strong className="mono shrink-0">
-                    运行中 [{activeJob.currentStage}] {activeJob.action} · {activeJob.repo}
+                    正在执行 [{activeJob.currentStage}] {activeJob.action} · {activeJob.repo} ·{' '}
+                    {Math.round(activeJob.elapsedSec ?? 0)}s
                   </strong>
                   <span className="mono truncate text-[var(--muted)]">{activeJob.latestLine}</span>
                 </button>

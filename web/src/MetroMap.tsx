@@ -275,6 +275,12 @@ export function MetroMap({
                 const Icon = symbols[id]
                 const loopFocus = focus && isLoop(focus) ? focus : null
                 const dim = loopFocus && !ends[loopFocus].includes(id)
+                const isRunningHere = activeJob?.status === 'running' && activeJob.currentStage === id
+                const runningIdx =
+                  activeJob?.status === 'running'
+                    ? stationIds.indexOf(activeJob.currentStage as (typeof stationIds)[number])
+                    : -1
+                const isPassedBefore = runningIdx > 0 && i < runningIdx
                 return (
                   <button
                     key={id}
@@ -285,18 +291,28 @@ export function MetroMap({
                       i > 1 ? 'transfer' : '',
                       id === 'S4' ? 'hub' : '',
                       selected === id ? 'selected' : '',
-                      activeJob?.status === 'running' && activeJob.currentStage === id ? 'live-running' : '',
+                      isRunningHere ? 'live-running' : '',
+                      isPassedBefore ? 'live-done' : '',
                       dim ? 'dim' : '',
                     ].join(' ')}
                     style={
                       {
                         ...position(stops[id]),
-                        '--node': colorOf(loopFocus && !dim ? loopFocus : id),
+                        '--node': isRunningHere
+                          ? 'var(--positive)'
+                          : colorOf(loopFocus && !dim ? loopFocus : id),
                       } as CSSProperties
                     }
                   >
+                    {isRunningHere && (
+                      <span className="live-stage-tag mono">
+                        <i />
+                        执行中 · {Math.round(activeJob.elapsedSec ?? 0)}s
+                      </span>
+                    )}
                     <span className="stage-name mono">{stageName(id)}</span>
                     <span className="stop">
+                      {isRunningHere && <span className="radar-ring" aria-hidden />}
                       <Icon aria-hidden size={21} strokeWidth={1.85} />
                     </span>
                     <span className="stop-copy">
