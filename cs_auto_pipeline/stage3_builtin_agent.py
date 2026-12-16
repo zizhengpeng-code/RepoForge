@@ -258,6 +258,43 @@ def _exec_tool(name: str, args: dict) -> tuple[str, bool]:
         return f"error: {type(exc).__name__}: {exc}", True
 
 
+def _agent_request_timeout_sec() -> int:
+    raw = os.environ.get("REPOTOTASK_AGENT_REQUEST_TIMEOUT") or os.environ.get("CS_AGENT_REQUEST_TIMEOUT") or "450"
+    try:
+        return max(60, int(raw))
+    except ValueError:
+        return 450
+
+
+def _is_temp_repro_path(rel_path: str) -> bool:
+    norm = str(rel_path or "").strip().replace("\\", "/")
+    if not norm or norm.startswith("/tmp/"):
+        return True
+    base = Path(norm).name.lower()
+    if "/" not in norm.lstrip("./"):
+        if re.match(r"^(repro|tmp|temp|debug|scratch|check)[_\-a-z0-9]*\.py$", base):
+            return True
+    return False
+
+
+def _is_readonly_search_bash(cmd: str) -> bool:
+    """Detect read-only repo search/inspection bash commands used to bypass search_text/list_files lock."""
+    s = str(cmd or "").strip()
+    if not s:
+        return False
+    # Allow test/repro execution or file-mutating bash commands.
+    if re.search(r"(^|[\s;|&])(pytest|python3?|pip|tox|nox|git\s+(apply|checkout|restore)|patch|tee|mv|cp|rm)\b", s):
+        return False
+    if re.search(r"(>>?|sed\s+-i|perl\s+-pi)", s):
+        return False
+    return bool(
+        re.search(
+            r"(^|[\s;|&])(grep|egrep|fgrep|rg|ag|fd|find|sed|cat|head|tail|ls|tree|awk|nl|wc|git\s+(grep|log|show|diff|status))\b",
+            s,
+        )
+    )
+
+
 def _post_messages(base_url: str, api_key: str, payload: dict) -> dict:
     url, body = base_url.rstrip("/") + "/v1/messages", json.dumps(payload, ensure_ascii=False).encode("utf-8")
     hdrs = {
@@ -267,10 +304,11 @@ def _post_messages(base_url: str, api_key: str, payload: dict) -> dict:
         "Accept": "application/json",
         "Connection": "close",
     }
+    req_timeout = _agent_request_timeout_sec()
     opener, last_err = urllib.request.build_opener(urllib.request.ProxyHandler({})), None
-    for attempt in range(4):
+    for attempt in range(3):
         try:
-            with opener.open(urllib.request.Request(url, data=body, headers=hdrs, method="POST"), timeout=240) as resp:
+            with opener.open(urllib.request.Request(url, data=body, headers=hdrs, method="POST"), timeout=req_timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             last_err = f"HTTP {exc.code}: {exc.read().decode('utf-8', errors='ignore')[:400]}"
@@ -285,13 +323,15 @@ def _post_messages(base_url: str, api_key: str, payload: dict) -> dict:
 def _workspace_has_edits() -> bool:
     try:
         proc = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "diff", "--name-only"],
             cwd=str(WORKSPACE_ROOT),
             capture_output=True,
             text=True,
             timeout=10,
         )
-        return proc.returncode == 0 and bool(proc.stdout.strip())
+        if proc.returncode == 0:
+            return any(ln.strip() and not _is_temp_repro_path(ln.strip()) for ln in proc.stdout.splitlines())
+        return False
     except Exception:
         return False
 
@@ -331,6 +371,7 @@ def run_agent(
     empty_guard_used = 0
     recent_sigs: list[str] = []
     consec_errors = 0
+    agent_error: str | None = None
 
     for turn in range(1, max_turns + 1):
         _compact_messages_if_needed(messages)
@@ -342,8 +383,9 @@ def run_agent(
                 {"model": model_id, "max_tokens": 8192, "system": sys_p, "tools": tools_p, "messages": msg_p, "stream": False},
             )
         except Exception as exc:
-            print(json.dumps({"type": "error", "turn": turn, "error": str(exc)}, ensure_ascii=False), flush=True)
-            print(f"[AGENT ERROR] turn={turn}: {exc}", file=sys.stderr, flush=True)
+            agent_error = str(exc)
+            print(json.dumps({"type": "error", "turn": turn, "error": agent_error}, ensure_ascii=False), flush=True)
+            print(f"[AGENT ERROR] turn={turn}: {agent_error}", file=sys.stderr, flush=True)
             break
         turns, u = turn, resp.get("usage") or {}
         for k in totals:
@@ -378,19 +420,23 @@ def run_agent(
         for tu in tool_uses:
             tname, tid = str(tu.get("name") or ""), tu.get("id") or ""
             tinp = tu.get("input") if isinstance(tu.get("input"), dict) else {}
-            if not has_edited and tname in ("search_text", "list_files") and (turn >= hard_turn or elapsed >= hard_sec):
+            is_locked_search = tname in ("search_text", "list_files") or (
+                tname == "run_bash" and _is_readonly_search_bash(str(tinp.get("command") or ""))
+            )
+            if not has_edited and is_locked_search and (turn >= hard_turn or elapsed >= hard_sec):
                 rem_min = max(0.0, (float(timeout_sec) - elapsed) / 60.0) if timeout_sec > 0 else 0.0
                 out_txt = (
                     f"[Answer Phase Locked] Exploration phase ended (turn {turn}/{max_turns}, "
                     f"{elapsed / 60.0:.1f}m elapsed, ~{rem_min:.0f}m left for answering) with 0 code edits. "
-                    "Further search_text/list_files calls are blocked until you apply a concrete fix with "
-                    "edit_file or write_file, then verify your fix with targeted checks."
+                    "Further search_text/list_files and read-only bash search commands (grep/sed/cat/find) are blocked "
+                    "until you apply a concrete fix to repository source files with edit_file or write_file, "
+                    "then verify your fix with targeted checks."
                 )
                 is_err = True
                 hard_blocked = True
             else:
                 out_txt, is_err = _exec_tool(tname, tinp)
-                if not is_err and tname in ("edit_file", "write_file"):
+                if not is_err and tname in ("edit_file", "write_file") and not _is_temp_repro_path(str(tinp.get("path") or "")):
                     has_edited = True
             sig = f"{tname}:{json.dumps(tinp, sort_keys=True, ensure_ascii=False)[:160]}"
             recent_sigs.append(sig)
@@ -434,10 +480,12 @@ def run_agent(
 
     if turns >= max_turns and last_stop == "tool_use":
         last_stop = "max_turns"
-    print(
-        json.dumps({"type": "result", "num_turns": turns, "stop_reason": last_stop or "end_turn", "usage": totals}, ensure_ascii=False),
-        flush=True,
-    )
+    result_rec = {"type": "result", "num_turns": turns, "stop_reason": last_stop or "end_turn", "usage": totals}
+    if agent_error:
+        result_rec["agent_error"] = agent_error
+    print(json.dumps(result_rec, ensure_ascii=False), flush=True)
+    if agent_error:
+        return 2
     return 0 if turns > 0 else 1
 
 

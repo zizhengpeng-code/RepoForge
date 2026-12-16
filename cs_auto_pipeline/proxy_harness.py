@@ -449,10 +449,15 @@ def start_dual_proxy(
             return gzip.decompress(raw) if ("gzip" in (self.headers.get("Content-Encoding") or "").lower() and raw) else raw
         def _post(self, url: str, body: bytes, hdrs: dict, tries: int = 4, *, bypass: bool | None = None):
             use_bypass = eff_bypass if bypass is None else bypass
+            raw_to = os.environ.get("REPOTOTASK_PROXY_UPSTREAM_TIMEOUT") or os.environ.get("CS_PROXY_UPSTREAM_TIMEOUT") or "420"
+            try:
+                upstream_timeout = max(60, int(raw_to))
+            except ValueError:
+                upstream_timeout = 420
             op, last_err = (urllib.request.build_opener(urllib.request.ProxyHandler({})) if use_bypass else urllib.request.build_opener()), None
             for i in range(tries):
                 try:
-                    return op.open(urllib.request.Request(url, data=body, headers=hdrs, method="POST"), timeout=180), None
+                    return op.open(urllib.request.Request(url, data=body, headers=hdrs, method="POST"), timeout=upstream_timeout), None
                 except urllib.error.HTTPError as e:
                     last_err = (e.code, scrub_secrets(e.read().decode("utf-8", errors="ignore"), all_secrets))
                     if e.code < 500 and e.code != 429:

@@ -1260,6 +1260,66 @@ class V301HardeningTests(unittest.TestCase):
             s2.lint_instruction(instr + "\nRun reproduce_issue.py.\n", cand, lang="en", require_repro_ref=False),
         )
 
+    def test_answer_phase_blocks_bash_search_ignores_temp_repro_and_flags_mid_run_proxy_error(self):
+        import copy
+        import stage3_builtin_agent
+
+        # 1. Read-only bash search detection blocks grep/sed/cat/find but allows pytest/python/writes
+        self.assertTrue(stage3_builtin_agent._is_readonly_search_bash("cd /workspace/repo && grep -rn foo src/"))
+        self.assertTrue(stage3_builtin_agent._is_readonly_search_bash("sed -n 10,40p src/app.py"))
+        self.assertFalse(stage3_builtin_agent._is_readonly_search_bash("pytest tests/test_core.py"))
+        self.assertFalse(stage3_builtin_agent._is_readonly_search_bash("python3 -c 'print(1)'"))
+        self.assertFalse(stage3_builtin_agent._is_readonly_search_bash("sed -i 's/a/b/' src/app.py"))
+
+        # 2. Temporary repro scripts must not disarm 0-edit guard, while real source files do
+        self.assertTrue(stage3_builtin_agent._is_temp_repro_path("repro_tmp.py"))
+        self.assertTrue(stage3_builtin_agent._is_temp_repro_path("/tmp/check.py"))
+        self.assertFalse(stage3_builtin_agent._is_temp_repro_path("src/flask/app.py"))
+        self.assertFalse(stage3_builtin_agent._is_temp_repro_path("tests/test_app.py"))
+
+        # 3. In Answer Phase Locked (turn >= 7 on max_turns=10), write_file("repro_tmp.py") does NOT unlock
+        #    and subsequent run_bash("grep ...") is blocked; mid-run proxy RuntimeError exits with rc=2.
+        seen_payloads: list[dict] = []
+        turn_counter = {"n": 0}
+
+        def _fake_post(_base, _key, payload):
+            turn_counter["n"] += 1
+            seen_payloads.append(copy.deepcopy(payload))
+            n = turn_counter["n"]
+            if n == 1:
+                return {
+                    "stop_reason": "tool_use",
+                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                    "content": [{"type": "tool_use", "id": "tu1", "name": "write_file", "input": {"path": "repro_tmp.py", "content": "print(1)\n"}}],
+                }
+            if n <= 7:
+                return {
+                    "stop_reason": "tool_use",
+                    "usage": {"input_tokens": 10, "output_tokens": 5},
+                    "content": [{"type": "tool_use", "id": f"tu{n}", "name": "run_bash", "input": {"command": "grep -rn foo src/"}}],
+                }
+            raise RuntimeError("proxy request failed after retries: TimeoutError: timed out")
+
+        with (
+            mock.patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:9999"}, clear=False),
+            mock.patch.object(stage3_builtin_agent, "_post_messages", side_effect=_fake_post),
+            mock.patch.object(stage3_builtin_agent, "_exec_tool", return_value=("ok", False)),
+            mock.patch.object(stage3_builtin_agent, "_workspace_has_edits", return_value=False),
+        ):
+            rc = stage3_builtin_agent.run_agent("m", 10, "fix bug", enable_cache=False, timeout_sec=900)
+
+        self.assertEqual(rc, 2)
+        t8_msg = seen_payloads[7]["messages"][-1]["content"][0]["content"]
+        self.assertIn("[Answer Phase Locked]", t8_msg)
+
+        # 4. _extract_agent_error catches mid-run proxy timeout from JSONL trajectory
+        traj = (
+            '{"type":"assistant","message":{"stop_reason":"tool_use"}}\n'
+            '{"type":"error","turn":21,"error":"proxy request failed after retries: TimeoutError: timed out"}\n'
+            '{"type":"result","num_turns":20,"stop_reason":"tool_use","agent_error":"proxy request failed after retries: TimeoutError: timed out"}\n'
+        )
+        self.assertIn("TimeoutError", stage3_screen_models._extract_agent_error(traj))
+
 
 if __name__ == "__main__":
     unittest.main()

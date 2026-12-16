@@ -87,6 +87,26 @@ def _decode(val: bytes | str | None) -> str:
     return val.decode("utf-8", errors="ignore") if isinstance(val, bytes) else (val or "")
 
 
+def _extract_agent_error(stdout_txt: str) -> str:
+    """Extract terminal proxy/runtime error from builtin agent JSONL trajectory."""
+    last_err = ""
+    for line in (stdout_txt or "").splitlines():
+        s = line.strip()
+        if not s.startswith("{"):
+            continue
+        try:
+            rec = json.loads(s)
+        except Exception:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("type") == "error" and rec.get("error"):
+            last_err = str(rec.get("error"))
+        elif rec.get("type") == "result" and rec.get("agent_error"):
+            last_err = str(rec.get("agent_error"))
+    return last_err
+
+
 def _make_container_writable(root_dir: Path) -> None:
     """Grant container `runner` read/write access while preserving `+x` bits and skipping symlinks."""
     for cur, _dirs, files in os.walk(root_dir):
@@ -236,9 +256,11 @@ def run_one_frozen_trial(
     xml = H.parse_junit_xml(trial_dir / "tests.xml")
     turns, last_stop = H.parse_stream_turns(stdout_txt)
     usage = parse_usage_tokens(stdout_txt)
+    agent_error = _extract_agent_error(stdout_txt)
     xml_missing = xml.get("failed_tests") == ["XML_MISSING"]
     reward = 1 if (not xml_missing and not violations and xml["total"] > 0 and xml["passed"] == xml["total"]) else 0
-    infra_error = (turns == 0 and rc != 0 and usage["input_tokens"] == 0) or xml_missing
+    mid_run_proxy_error = bool(agent_error) and not changed_files
+    infra_error = (turns == 0 and rc != 0 and usage["input_tokens"] == 0) or xml_missing or mid_run_proxy_error
     pass_rate = round(xml["passed"] / max(xml["total"], 1), 4)
     tel = analyze_trajectory_behavior(
         stdout_txt,
@@ -262,6 +284,7 @@ def run_one_frozen_trial(
         "agent_exit_code": rc,
         "timed_out": timed_out,
         "infra_error": infra_error,
+        "agent_error": agent_error,
         "turns_used": turns,
         "last_stop_reason": last_stop,
         "usage": usage,
