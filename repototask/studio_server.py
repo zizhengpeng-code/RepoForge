@@ -553,47 +553,82 @@ class JobManager:
             ]
 
     def start_job(self, payload: dict[str, Any]) -> dict[str, Any]:
-        repo = str(payload.get("repo") or "").strip()
-        if not repo or any(ch in repo for ch in ("\n", "\r", ";", "|", "&", "`", "$")):
-            raise ValueError("Invalid repository argument")
+        action = str(payload.get("action") or "mine").strip()
+        if action not in ("mine", "evolve", "review", "export"):
+            raise ValueError("Invalid action")
 
         profile = str(payload.get("profile") or "general_tiered").strip()
         if not _SAFE_PROFILE_RE.match(profile):
             raise ValueError("Invalid profile name")
 
-        depth = max(1, min(1000, int(payload.get("depth") or 200)))
         lang = str(payload.get("promptLang") or "zh").strip()
         if lang not in ("zh", "en"):
             lang = "zh"
 
-        skip_eval = bool(payload.get("skipEval", False))
-        coevo_rounds = max(0, min(5, int(payload.get("coevolutionRounds") or 0)))
-        max_tasks = max(1, min(50, int(payload.get("maxTasks") or 2)))
+        run_name = str(payload.get("runName") or "").strip()
+        task_id = str(payload.get("taskId") or "").strip()
+        repo = str(payload.get("repo") or "").strip()
 
-        # Avoid writing directly into an existing run directory; use its parent if it is a single run dir
-        out_runs_dir = self.default_runs_dir.parent if _is_run_dir(self.default_runs_dir) else self.default_runs_dir
+        def _resolve_task_dir() -> Path:
+            if not task_id or "/" in task_id or "\\" in task_id or ".." in task_id:
+                raise ValueError("Invalid taskId")
+            target_run = self.default_runs_dir
+            if run_name:
+                for item in discover_run_dirs(self.default_runs_dir):
+                    if item["id"] == run_name:
+                        target_run = Path(item["path"])
+                        break
+            tdir = target_run / "tasks" / task_id
+            if not tdir.is_dir():
+                raise ValueError(f"Task directory not found: {task_id}")
+            return tdir
 
-        cmd = [
-            sys.executable,
-            "-m",
-            "repototask",
-            "mine",
-            repo,
-            "--profile",
-            profile,
-            "--depth",
-            str(depth),
-            "--max-tasks",
-            str(max_tasks),
-            "--prompt-lang",
-            lang,
-            "--runs-dir",
-            str(out_runs_dir),
-        ]
-        if skip_eval:
-            cmd.append("--skip-eval")
-        if coevo_rounds > 0:
-            cmd.extend(["--coevolution-rounds", str(coevo_rounds)])
+        if action == "mine":
+            if not repo or any(ch in repo for ch in ("\n", "\r", ";", "|", "&", "`", "$")):
+                raise ValueError("Invalid repository argument")
+            depth = max(1, min(1000, int(payload.get("depth") or 200)))
+            skip_eval = bool(payload.get("skipEval", False))
+            coevo_rounds = max(0, min(5, int(payload.get("coevolutionRounds") or 0)))
+            max_tasks = max(1, min(50, int(payload.get("maxTasks") or 2)))
+            out_runs_dir = self.default_runs_dir.parent if _is_run_dir(self.default_runs_dir) else self.default_runs_dir
+            cmd = [
+                sys.executable, "-m", "repototask", "mine", repo,
+                "--profile", profile,
+                "--depth", str(depth),
+                "--max-tasks", str(max_tasks),
+                "--prompt-lang", lang,
+                "--runs-dir", str(out_runs_dir),
+            ]
+            if skip_eval:
+                cmd.append("--skip-eval")
+            if coevo_rounds > 0:
+                cmd.extend(["--coevolution-rounds", str(coevo_rounds)])
+        elif action == "evolve":
+            tdir = _resolve_task_dir()
+            rounds = max(1, min(5, int(payload.get("coevolutionRounds") or 2)))
+            cmd = [
+                sys.executable, "-m", "repototask", "evolve",
+                "--task-dir", str(tdir),
+                "--max-rounds", str(rounds),
+                "--profile", profile,
+                "--prompt-lang", lang,
+            ]
+        elif action == "review":
+            tdir = _resolve_task_dir()
+            cmd = [
+                sys.executable, "-m", "repototask", "review",
+                "--task-dir", str(tdir),
+                "--run-mechanical-gate",
+            ]
+        else:
+            tdir = _resolve_task_dir()
+            out_dir = tdir.parent.parent / "harbor_exports"
+            cmd = [
+                sys.executable, "-m", "repototask", "export",
+                "--format", "harbor",
+                "--task-dir", str(tdir),
+                "--out", str(out_dir),
+            ]
 
         job_id = uuid.uuid4().hex[:10]
         cond = threading.Condition()

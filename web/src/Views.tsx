@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Code2,
   FileText,
+  Play,
   Scale,
   Search,
   ShieldCheck,
@@ -13,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import { useTaskDetail, type RunSnapshot, type SnapshotTask } from './liveData'
+import type { RunPreset } from './RunConsole'
 
 type TaskFilter = 'all' | 'rlvr' | 'bucketed' | 'rejected'
 type DetailTab = 'results' | 'instruction' | 'ut' | 'oracle' | 'next'
@@ -137,10 +139,12 @@ export function TaskView({
   snapshot,
   issue,
   setIssue,
+  onOpenConsole,
 }: {
   snapshot: RunSnapshot
   issue: string
   setIssue: (id: string) => void
+  onOpenConsole?: (preset: RunPreset) => void
 }) {
   const [round, setRound] = useState(Math.max(0, (snapshot.rounds?.length || 1) - 1))
   const [filter, setFilter] = useState<TaskFilter>('all')
@@ -281,6 +285,25 @@ export function TaskView({
         <h2>{taskLabel(task)}</h2>
         <b className={'badge mono ' + (tests ? '' : 'waiting')}>{getBucketBadge(task).label}</b>
         <code className="ml-auto">{task.id}</code>
+        {onOpenConsole && (
+          <button
+            type="button"
+            className="task-console-btn inline-flex items-center"
+            onClick={() =>
+              onOpenConsole({
+                action: isRlvrTask(task) ? 'export' : task.tests ? 'review' : 'mine',
+                repo: task.repo,
+                taskId: task.id,
+                runName: snapshot.runName,
+                issue: task.issue,
+                coevolutionRounds: task.tests && !isRlvrTask(task) ? 2 : 0,
+              })
+            }
+          >
+            <Play size={13} />
+            去控制台执行此题
+          </button>
+        )}
       </div>
 
       <div className="detail-subtabs flex flex-wrap items-center" role="tablist" aria-label="单题解剖内容切换">
@@ -382,6 +405,75 @@ export function TaskView({
             <span className="text-[12px] text-[var(--muted)]">推荐执行命令：</span>
             <pre className="artifact-code mono">{nextAdvice.cmd}</pre>
           </div>
+          {onOpenConsole && (
+            <div className="stage-drill-actions flex flex-wrap items-center" style={{ marginTop: 14 }}>
+              {task.tests && (
+                <>
+                  <button
+                    type="button"
+                    className="repo-task-btn inline-flex items-center"
+                    onClick={() =>
+                      onOpenConsole({
+                        action: 'review',
+                        repo: task.repo,
+                        taskId: task.id,
+                        runName: snapshot.runName,
+                        issue: task.issue,
+                      })
+                    }
+                  >
+                    <Play size={13} />
+                    在控制台跑机械门禁 (review)
+                  </button>
+                  <button
+                    type="button"
+                    className="repo-task-btn secondary inline-flex items-center"
+                    onClick={() =>
+                      onOpenConsole({
+                        action: 'evolve',
+                        repo: task.repo,
+                        taskId: task.id,
+                        runName: snapshot.runName,
+                        issue: task.issue,
+                        coevolutionRounds: 2,
+                      })
+                    }
+                  >
+                    继续 Stage 4 演化 (evolve)
+                  </button>
+                  <button
+                    type="button"
+                    className="repo-task-btn secondary inline-flex items-center"
+                    onClick={() =>
+                      onOpenConsole({
+                        action: 'export',
+                        repo: task.repo,
+                        taskId: task.id,
+                        runName: snapshot.runName,
+                        issue: task.issue,
+                      })
+                    }
+                  >
+                    导出 Harbor 任务包 (export)
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="repo-task-btn secondary inline-flex items-center"
+                onClick={() =>
+                  onOpenConsole({
+                    action: 'mine',
+                    repo: task.repo,
+                    runName: snapshot.runName,
+                    issue: task.issue,
+                  })
+                }
+              >
+                在控制台重挖 {task.repo} (mine)
+              </button>
+            </div>
+          )}
         </section>
       )}
 

@@ -338,7 +338,15 @@ function App() {
           {peek ? <InspectorSheet close={() => setPeek(false)}>{details}</InspectorSheet> : details}
         </main>
       ) : view === 'task' ? (
-        <TaskView snapshot={snapshot} issue={issue} setIssue={setIssue} />
+        <TaskView
+          snapshot={snapshot}
+          issue={issue}
+          setIssue={setIssue}
+          onOpenConsole={(p) => {
+            setRunPreset(p)
+            navigate('run')
+          }}
+        />
       ) : view === 'run' ? (
         <RunConsole preset={runPreset} onRefreshSnapshot={refresh} />
       ) : (

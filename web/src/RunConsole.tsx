@@ -11,7 +11,14 @@ interface DoctorData {
 
 const isHttpMode = () => typeof window !== 'undefined' && window.location.protocol.startsWith('http')
 
+export type RunAction = 'mine' | 'evolve' | 'review' | 'export'
+
 export interface RunPreset {
+  action?: RunAction
+  repo?: string
+  taskId?: string
+  runName?: string
+  issue?: string
   skipEval?: boolean
   coevolutionRounds?: number
 }
@@ -25,7 +32,10 @@ export function RunConsole({
 }) {
   const [doctor, setDoctor] = useState<DoctorData | null>(null)
   const [online, setOnline] = useState(false)
-  const [repo, setRepo] = useState('pallets/flask')
+  const [action, setAction] = useState<RunAction>(preset?.action || 'mine')
+  const [repo, setRepo] = useState(preset?.repo || 'pallets/flask')
+  const [taskId, setTaskId] = useState(preset?.taskId || '')
+  const [runName, setRunName] = useState(preset?.runName || '')
   const [profile, setProfile] = useState('general_tiered')
   const [depth, setDepth] = useState(200)
   const [maxTasks, setMaxTasks] = useState(2)
@@ -36,11 +46,15 @@ export function RunConsole({
   const [jobId, setJobId] = useState<string | null>(null)
   const [status, setStatus] = useState<'idle' | 'running' | 'completed' | 'failed' | 'stopped'>('idle')
   const [logs, setLogs] = useState<string[]>([
-    '# 点击左侧「启动流水线」调用本地 repototask mine，此处实时推流终端输出。',
+    '# 选择执行模式并点击左侧「启动任务」，此处实时推流终端输出。',
   ])
 
   useEffect(() => {
     if (!preset) return
+    if (preset.action) setAction(preset.action)
+    if (preset.repo) setRepo(preset.repo)
+    if (preset.taskId !== undefined) setTaskId(preset.taskId)
+    if (preset.runName !== undefined) setRunName(preset.runName)
     if (typeof preset.skipEval === 'boolean') setSkipEval(preset.skipEval)
     if (typeof preset.coevolutionRounds === 'number') setCoevoRounds(preset.coevolutionRounds)
   }, [preset])
@@ -86,7 +100,10 @@ export function RunConsole({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          action,
           repo,
+          taskId,
+          runName,
           profile,
           depth,
           maxTasks,
@@ -203,92 +220,158 @@ export function RunConsole({
 
       <div className="run-grid">
         <section className="run-form-card">
-          <h3>发起新任务（repototask mine）</h3>
+          <h3>发起本地任务（repototask {action}）</h3>
+          {preset?.taskId && (
+            <div className="run-context-banner mono">
+              已带入单题：{preset.repo} #{preset.issue} · {preset.taskId}
+            </div>
+          )}
+          <div className="run-action-tabs" role="group" aria-label="选择执行子命令">
+            {(
+              [
+                ['mine', '挖题 mine'],
+                ['evolve', '演化 evolve'],
+                ['review', '门禁 review'],
+                ['export', '导出 export'],
+              ] as const
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={action === k}
+                onClick={() => setAction(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
           <div className="run-fields">
-            <label>
-              <span>GitHub 仓库或本地路径</span>
-              <input
-                type="text"
-                value={repo}
-                onChange={(e) => setRepo(e.target.value)}
-                placeholder="例如 pallets/flask"
-                className="mono"
-              />
-            </label>
-            <div className="run-two-col">
-              <label>
-                <span>运行预设（Profile）</span>
-                <select value={profile} onChange={(e) => setProfile(e.target.value)} className="mono">
-                  {(doctor?.profiles?.length
-                    ? doctor.profiles
-                    : [
-                        { name: 'general_tiered', description: 'general_tiered' },
-                        { name: 'code_sense', description: 'code_sense' },
-                        { name: 'data_factory_tiered', description: 'data_factory_tiered' },
-                      ]
-                  ).map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                <span>提交扫描深度（Depth）</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={depth}
-                  onChange={(e) => setDepth(Number(e.target.value) || 200)}
-                  className="mono"
-                />
-              </label>
-            </div>
-            <div className="run-two-col">
-              <label>
-                <span>最大产出题数（--max-tasks）</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={maxTasks}
-                  onChange={(e) => setMaxTasks(Number(e.target.value) || 2)}
-                  className="mono"
-                />
-              </label>
-              <label>
-                <span>提示词语言</span>
-                <select
-                  value={promptLang}
-                  onChange={(e) => setPromptLang(e.target.value === 'en' ? 'en' : 'zh')}
-                >
-                  <option value="zh">中文 (zh)</option>
-                  <option value="en">英文 (en)</option>
-                </select>
-              </label>
-            </div>
-            <div className="run-two-col">
-              <label>
-                <span>Stage 4 协同演化轮数</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={5}
-                  value={coevoRounds}
-                  onChange={(e) => setCoevoRounds(Number(e.target.value) || 0)}
-                  className="mono"
-                />
-              </label>
-              <label className="run-checkbox flex items-center" style={{ alignSelf: 'end', height: 40 }}>
-                <input
-                  type="checkbox"
-                  checked={skipEval}
-                  onChange={(e) => setSkipEval(e.target.checked)}
-                />
-                <span>冻结后停止（--skip-eval）</span>
-              </label>
-            </div>
+            {action === 'mine' ? (
+              <>
+                <label>
+                  <span>GitHub 仓库或本地路径</span>
+                  <input
+                    type="text"
+                    value={repo}
+                    onChange={(e) => setRepo(e.target.value)}
+                    placeholder="例如 pallets/flask"
+                    className="mono"
+                  />
+                </label>
+                <div className="run-two-col">
+                  <label>
+                    <span>运行预设（Profile）</span>
+                    <select value={profile} onChange={(e) => setProfile(e.target.value)} className="mono">
+                      {(doctor?.profiles?.length
+                        ? doctor.profiles
+                        : [
+                            { name: 'general_tiered', description: 'general_tiered' },
+                            { name: 'code_sense', description: 'code_sense' },
+                            { name: 'data_factory_tiered', description: 'data_factory_tiered' },
+                          ]
+                      ).map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>提交扫描深度（Depth）</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      value={depth}
+                      onChange={(e) => setDepth(Number(e.target.value) || 200)}
+                      className="mono"
+                    />
+                  </label>
+                </div>
+                <div className="run-two-col">
+                  <label>
+                    <span>最大产出题数（--max-tasks）</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={maxTasks}
+                      onChange={(e) => setMaxTasks(Number(e.target.value) || 2)}
+                      className="mono"
+                    />
+                  </label>
+                  <label>
+                    <span>提示词语言</span>
+                    <select
+                      value={promptLang}
+                      onChange={(e) => setPromptLang(e.target.value === 'en' ? 'en' : 'zh')}
+                    >
+                      <option value="zh">中文 (zh)</option>
+                      <option value="en">英文 (en)</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="run-two-col">
+                  <label>
+                    <span>Stage 4 协同演化轮数</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={5}
+                      value={coevoRounds}
+                      onChange={(e) => setCoevoRounds(Number(e.target.value) || 0)}
+                      className="mono"
+                    />
+                  </label>
+                  <label className="run-checkbox flex items-center" style={{ alignSelf: 'end', height: 40 }}>
+                    <input
+                      type="checkbox"
+                      checked={skipEval}
+                      onChange={(e) => setSkipEval(e.target.checked)}
+                    />
+                    <span>冻结后停止（--skip-eval）</span>
+                  </label>
+                </div>
+              </>
+            ) : (
+              <>
+                <label>
+                  <span>目标任务 ID（--task-dir）</span>
+                  <input
+                    type="text"
+                    value={taskId}
+                    onChange={(e) => setTaskId(e.target.value)}
+                    placeholder="例如 CS-AUTO-03-flask-05e9c6"
+                    className="mono"
+                  />
+                </label>
+                {action === 'evolve' && (
+                  <div className="run-two-col">
+                    <label>
+                      <span>最大演化轮数（--max-rounds）</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={5}
+                        value={coevoRounds || 2}
+                        onChange={(e) => setCoevoRounds(Number(e.target.value) || 2)}
+                        className="mono"
+                      />
+                    </label>
+                    <label>
+                      <span>经验规则语言</span>
+                      <select
+                        value={promptLang}
+                        onChange={(e) => setPromptLang(e.target.value === 'en' ? 'en' : 'zh')}
+                      >
+                        <option value="zh">中文 (zh)</option>
+                        <option value="en">英文 (en)</option>
+                      </select>
+                    </label>
+                  </div>
+                )}
+              </>
+            )}
           </div>
           {errorMsg && <p className="run-error">{errorMsg}</p>}
           <div className="run-actions flex items-center">
