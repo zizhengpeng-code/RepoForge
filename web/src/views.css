@@ -330,6 +330,8 @@
   margin-top: 4px;
 }
 .repo-cand-row {
+  text-align: left;
+  width: 100%;
   padding: 8px 10px;
   border-radius: 7px;
   border: 1px solid var(--rule);
@@ -337,6 +339,81 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
+  transition: border-color 0.14s ease;
+}
+.repo-cand-row:hover,
+.repo-cand-row.open {
+  border-color: var(--pipeline);
+}
+.repo-cand-extra {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  white-space: normal;
+}
+.repo-pill-status.mid {
+  color: var(--verifier);
+  background: color-mix(in srgb, var(--verifier) 13%, var(--panel));
+}
+.stage-drill-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+.stage-drill-card {
+  text-align: left;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stage-drill-card.clickable {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.stage-drill-card.clickable:hover {
+  border-color: var(--pipeline);
+  background: var(--panel);
+}
+.stage-drill-actions {
+  gap: 8px;
+  margin-top: 4px;
+}
+.repo-task-btn {
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--pipeline);
+  color: #ffffff;
+}
+.repo-task-btn.secondary {
+  background: var(--panel);
+  color: var(--copy);
+  border: 1px solid var(--rule);
+}
+.repo-task-btn.secondary:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+.stage-harbor-pre {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .repo-master-detail,
 .task-master-detail {

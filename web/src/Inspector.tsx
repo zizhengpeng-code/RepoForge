@@ -58,6 +58,17 @@ export function Inspector({ target, snapshot, navigate, step, onLaunchStage }: P
   const title = targetName(target)
   const trend = target === 'S4' || target === 'verifier'
   const showRepoBrowser = target === 'IN' || target === 'S0' || target === 'S1'
+  const showTaskDrilldown =
+    target === 'S2' ||
+    target === 'S3' ||
+    target === 'S4' ||
+    target === 'OUT' ||
+    target === 'pipeline' ||
+    target === 'verifier' ||
+    target === 'preference'
+  const showBankDrilldown = target === 'transfer' || target === 'mining'
+  const [expandedCand, setExpandedCand] = useState<string | null>(null)
+  const [expandedHarbor, setExpandedHarbor] = useState<string | null>(null)
   const repoDetails: RepoDetail[] =
     snapshot.repoDetails && snapshot.repoDetails.length > 0
       ? snapshot.repoDetails
@@ -371,32 +382,48 @@ export function Inspector({ target, snapshot, navigate, step, onLaunchStage }: P
                     {selectedRepo.candidates.length > 0 && (
                       <div className="repo-cand-list">
                         <span className="text-[12px] text-[var(--muted)]">
-                          Stage 1B 探测记录（{selectedRepo.candidates.length} 条）：
+                          Stage 1B 探测记录（{selectedRepo.candidates.length} 条 · 点击展开）：
                         </span>
-                        {selectedRepo.candidates.map((c) => (
-                          <div key={c.candidateId} className="repo-cand-row">
-                            <div className="flex items-center justify-between gap-2 mono text-[12px]">
-                              <span>{c.commitSha}</span>
-                              <span
-                                className={
-                                  c.status === 'PASS_STAGE1'
-                                    ? 'text-[var(--positive)] font-semibold'
-                                    : 'text-[var(--negative)]'
-                                }
-                              >
-                                {c.status} · F2P {c.f2pCount}
-                              </span>
-                            </div>
-                            <div className="text-[12px] text-[var(--copy)] truncate" title={c.subject}>
-                              {c.subject}
-                            </div>
-                            {c.rejectReason && (
-                              <div className="text-[11.5px] text-[var(--negative)] mono">
-                                原因：{c.rejectReason}
+                        {selectedRepo.candidates.map((c) => {
+                          const open = expandedCand === c.candidateId
+                          return (
+                            <button
+                              key={c.candidateId}
+                              type="button"
+                              className={'repo-cand-row' + (open ? ' open' : '')}
+                              onClick={() => setExpandedCand(open ? null : c.candidateId)}
+                            >
+                              <div className="flex items-center justify-between gap-2 mono text-[12px] w-full">
+                                <span>{c.commitSha}</span>
+                                <span
+                                  className={
+                                    c.status === 'PASS_STAGE1'
+                                      ? 'text-[var(--positive)] font-semibold'
+                                      : 'text-[var(--negative)]'
+                                  }
+                                >
+                                  {c.status} · F2P {c.f2pCount}
+                                </span>
                               </div>
-                            )}
-                          </div>
-                        ))}
+                              <div className="text-[12px] text-[var(--copy)] truncate w-full" title={c.subject}>
+                                {c.subject}
+                              </div>
+                              {open && (
+                                <div className="repo-cand-extra">
+                                  <div className="mono text-[11.5px] text-[var(--muted)]">
+                                    候选 ID：{c.candidateId}
+                                  </div>
+                                  <div className="text-[12px] text-[var(--copy)]">{c.subject}</div>
+                                  {c.rejectReason && (
+                                    <div className="text-[11.5px] text-[var(--negative)] mono">
+                                      淘汰原因：{c.rejectReason}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </button>
+                          )
+                        })}
                       </div>
                     )}
                   </div>
@@ -404,6 +431,137 @@ export function Inspector({ target, snapshot, navigate, step, onLaunchStage }: P
               </div>
             </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {showTaskDrilldown && (snapshot.tasks || []).length > 0 && (
+        <div className="repo-browser">
+          <div className="repo-browser-head flex items-center justify-between flex-wrap">
+            <h3 className="flex items-center">
+              <GitPullRequest size={16} />
+              {target === 'S2'
+                ? 'Stage 2 · 全部题目冻结与淘汰清单（点击任意题进入单题解剖台）'
+                : target === 'S3'
+                  ? 'Stage 3 · 强弱模型断网实测对比（点击任意题进入单题解剖台）'
+                  : target === 'S4' || target === 'verifier'
+                    ? 'Stage 4 · 协同演化与机械门禁清单（点击任意题查看 UT / Oracle / 门禁）'
+                    : target === 'OUT' || target === 'preference'
+                      ? `标准化交付物 · Harbor 任务包与 DPO 难负例（共 ${snapshot.pairs} 条，去重 ${snapshot.uniquePairs} 条）`
+                      : '全链路任务产出总览（点击任意题直达单题解剖台）'}
+            </h3>
+            <span className="text-[12.5px] text-[var(--muted)]">
+              共 {snapshot.tasks.length} 道任务 · 每项均可直接点开检视
+            </span>
+          </div>
+          <div className="stage-drill-grid">
+            {snapshot.tasks.map((tk) => {
+              const gap = tk.tests
+                ? Math.round(
+                    100 *
+                      (tk.tests.strong.passed / tk.tests.strong.total -
+                        tk.tests.weak.passed / tk.tests.weak.total) *
+                      10,
+                  ) / 10
+                : null
+              const isHarborOpen = expandedHarbor === tk.id
+              return (
+                <div key={tk.id} className="stage-drill-card">
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="mono text-[14px]">
+                      {tk.repo} #{tk.issue}
+                    </strong>
+                    <span
+                      className={
+                        'repo-pill-status ' +
+                        (tk.rlvrEligible || tk.status === 'FROZEN_PASS'
+                          ? 'pass'
+                          : tk.tests
+                            ? 'mid'
+                            : 'fail')
+                      }
+                    >
+                      {tk.rlvrEligible || tk.status === 'FROZEN_PASS'
+                        ? 'RL 训练池'
+                        : tk.tests
+                          ? tk.finalBucket || tk.tests.bucket
+                          : 'Stage 2 淘汰'}
+                    </span>
+                  </div>
+                  <div className="mono text-[12px] text-[var(--muted)]">{tk.id}</div>
+                  {tk.tests ? (
+                    <div className="text-[12.5px] text-[var(--copy)] mono">
+                      强模型 {tk.tests.strong.passed}/{tk.tests.strong.total} · 弱模型{' '}
+                      {tk.tests.weak.passed}/{tk.tests.weak.total} · 分差 {gap! > 0 ? `+${gap}%` : `${gap}%`}
+                    </div>
+                  ) : (
+                    <div className="text-[12.5px] text-[var(--negative)]">
+                      淘汰原因：{tk.rejectReason || 'pair < 3，未进入 Stage 3/4'}
+                    </div>
+                  )}
+                  <div className="stage-drill-actions flex flex-wrap items-center">
+                    <button
+                      type="button"
+                      className="repo-task-btn inline-flex items-center"
+                      onClick={() => navigate('task', tk.issue)}
+                    >
+                      打开单题解剖台 <ArrowUpRight size={14} />
+                    </button>
+                    {tk.harbor && (
+                      <button
+                        type="button"
+                        className="repo-task-btn secondary inline-flex items-center"
+                        onClick={() => setExpandedHarbor(isHarborOpen ? null : tk.id)}
+                      >
+                        {isHarborOpen ? '收起' : '查看'} {tk.harbor.file}
+                      </button>
+                    )}
+                  </div>
+                  {isHarborOpen && tk.harbor && (
+                    <pre className="stage-harbor-pre mono">{tk.harbor.metadata}</pre>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {showBankDrilldown && (
+        <div className="repo-browser">
+          <div className="repo-browser-head flex items-center justify-between flex-wrap">
+            <h3 className="flex items-center">
+              <BookOpen size={16} />
+              {target === 'transfer'
+                ? `飞轮 ④ · 可回灌的脱敏避坑经验（共 ${snapshot.rules.length} 条，点击任意项前往完整经验库）`
+                : '飞轮 ③ · 失败模式定向挖题卡片（基于已沉淀失败模式加权 Stage 1A 挖掘）'}
+            </h3>
+            <button
+              type="button"
+              className="repo-task-btn inline-flex items-center"
+              onClick={() => navigate('bank')}
+            >
+              打开完整协同经验库 <ArrowUpRight size={14} />
+            </button>
+          </div>
+          <div className="stage-drill-grid">
+            {(snapshot.rules || []).map((r, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className="stage-drill-card clickable"
+                onClick={() => navigate('bank')}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="repo-pill-status mid">{r.layer}</span>
+                  <span className="text-[12px] text-[var(--accent)] inline-flex items-center gap-1">
+                    去经验库查看 <ArrowUpRight size={13} />
+                  </span>
+                </div>
+                <div className="text-[13px] font-semibold text-[var(--ink)]">{r.anti_pattern}</div>
+                <div className="text-[12px] text-[var(--muted)]">护栏：{r.guardrail_check}</div>
+              </button>
+            ))}
           </div>
         </div>
       )}
