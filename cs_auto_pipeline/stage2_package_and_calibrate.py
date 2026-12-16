@@ -1612,7 +1612,8 @@ def package_one_candidate(
             return rec
         runner_img = rec["runner_image"]
 
-    instr_path, repro_path, cache_dir, comput_out = task_dir / "instruction.md", task_dir / "reproduce_issue.py", task_dir / "comput_cache", task_dir / "comput_run"
+    instr_path, cache_dir, comput_out = task_dir / "instruction.md", task_dir / "comput_cache", task_dir / "comput_run"
+    repro_path = (task_dir / "reproduce_issue.py") if (task_dir / "reproduce_issue.py").is_file() else (sol_dir / "internal_reproduce.py")
     cache_dir.mkdir(exist_ok=True)
     if comput_out.exists():
         for g in GROUPS:
@@ -1904,8 +1905,8 @@ def package_one_candidate(
         "tests/test_suite.py": sha256_file(final_suite),
         "solution/golden.patch": sha256_file(sol_dir / "golden.patch"),
     }
-    if repro_path.is_file():
-        files_sha["reproduce_issue.py"] = sha256_file(repro_path)
+    if (pub_repro := task_dir / "reproduce_issue.py").is_file():
+        files_sha["reproduce_issue.py"] = sha256_file(pub_repro)
     manifest = validate_task_manifest({
         "task_id": task_id, "version": "1.1.0-auto", "frozen_at": utc_now(), "manual_edits": 0, "bucket_mode": bucket_mode, "bucket": beval["bucket"],
         "issue_source": rec.get("issue_source", "github_independent_issue"), "stage3_eligible": beval["stage3_eligible"], "rlvr_eligible": beval["rlvr_eligible"], "missed_hard_gates": beval["missed_hard_gates"],
