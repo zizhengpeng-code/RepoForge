@@ -11,7 +11,16 @@ interface DoctorData {
 
 const isHttpMode = () => typeof window !== 'undefined' && window.location.protocol.startsWith('http')
 
-export type RunAction = 'mine' | 'evolve' | 'review' | 'export'
+export type RunAction = 'mine' | 'snapshot' | 'evolve' | 'review' | 'export'
+
+const RECOMMENDED_REPOS = [
+  'encode/httpx',
+  'marshmallow-code/marshmallow',
+  'beartype/beartype',
+  'narwhals-dev/narwhals',
+  'textualize/rich',
+  'python-attrs/attrs',
+]
 
 export interface RunPreset {
   action?: RunAction
@@ -46,6 +55,10 @@ export function RunConsole({
   const [promptLang, setPromptLang] = useState<'zh' | 'en'>('zh')
   const [skipEval, setSkipEval] = useState(Boolean(preset?.skipEval))
   const [coevoRounds, setCoevoRounds] = useState(preset?.coevolutionRounds ?? 0)
+  const [baseRef, setBaseRef] = useState('HEAD')
+  const [fixRef, setFixRef] = useState('')
+  const [snapQuery, setSnapQuery] = useState('')
+  const [deidentify, setDeidentify] = useState(true)
 
   const [jobId, setJobId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -162,6 +175,10 @@ export function RunConsole({
           promptLang,
           skipEval,
           coevolutionRounds: coevoRounds,
+          baseRef,
+          fixRef,
+          query: snapQuery,
+          deidentify,
         }),
       })
       const data = await res.json()
@@ -256,10 +273,11 @@ export function RunConsole({
               已带入单题：{preset.repo} #{preset.issue} · {preset.taskId}
             </div>
           )}
-          <div className="run-action-tabs" role="group" aria-label="选择执行子命令">
+          <div className="run-action-tabs five-cols" role="group" aria-label="选择执行子命令">
             {(
               [
                 ['mine', '挖题 mine'],
+                ['snapshot', '快照 snapshot'],
                 ['evolve', '演化 evolve'],
                 ['review', '门禁 review'],
                 ['export', '导出 export'],
@@ -284,10 +302,25 @@ export function RunConsole({
                     type="text"
                     value={repo}
                     onChange={(e) => setRepo(e.target.value)}
-                    placeholder="例如 pallets/flask"
+                    placeholder="例如 encode/httpx 或本地路径"
                     className="mono"
                   />
                 </label>
+                <div className="repo-presets">
+                  <span className="text-[11.5px] text-[var(--muted)]">推荐高产仓（点击即填）：</span>
+                  <div className="repo-preset-chips">
+                    {RECOMMENDED_REPOS.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        className="mono"
+                        onClick={() => setRepo(r)}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="run-two-col">
                   <label>
                     <span>运行预设（Profile）</span>
@@ -362,6 +395,59 @@ export function RunConsole({
                     <span>冻结后停止（--skip-eval）</span>
                   </label>
                 </div>
+              </>
+            ) : action === 'snapshot' ? (
+              <>
+                <label>
+                  <span>本地 Git 仓库路径</span>
+                  <input
+                    type="text"
+                    value={repo}
+                    onChange={(e) => setRepo(e.target.value)}
+                    placeholder="/path/to/your/local-repo"
+                    className="mono"
+                  />
+                </label>
+                <div className="run-two-col">
+                  <label>
+                    <span>修复前基线 Ref（--base-ref）</span>
+                    <input
+                      type="text"
+                      value={baseRef}
+                      onChange={(e) => setBaseRef(e.target.value)}
+                      placeholder="HEAD"
+                      className="mono"
+                    />
+                  </label>
+                  <label>
+                    <span>修复 Commit（留空抓工作区 diff）</span>
+                    <input
+                      type="text"
+                      value={fixRef}
+                      onChange={(e) => setFixRef(e.target.value)}
+                      placeholder="可选，如 HEAD"
+                      className="mono"
+                    />
+                  </label>
+                </div>
+                <label>
+                  <span>Bug 问题描述（写入 instruction.md）</span>
+                  <textarea
+                    rows={3}
+                    value={snapQuery}
+                    onChange={(e) => setSnapQuery(e.target.value)}
+                    placeholder="例如：空输入会导致解析器崩溃，应返回空列表且不影响非空输入。"
+                    className="run-textarea"
+                  />
+                </label>
+                <label className="run-checkbox flex items-center">
+                  <input
+                    type="checkbox"
+                    checked={deidentify}
+                    onChange={(e) => setDeidentify(e.target.checked)}
+                  />
+                  <span>自动脱敏问题文本（--deidentify-query）</span>
+                </label>
               </>
             ) : (
               <>

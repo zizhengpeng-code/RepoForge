@@ -587,7 +587,7 @@ class JobManager:
 
     def start_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action") or "mine").strip()
-        if action not in ("mine", "evolve", "review", "export"):
+        if action not in ("mine", "evolve", "review", "export", "snapshot"):
             raise ValueError("Invalid action")
 
         profile = str(payload.get("profile") or "general_tiered").strip()
@@ -653,6 +653,26 @@ class JobManager:
                 "--task-dir", str(tdir),
                 "--run-mechanical-gate",
             ]
+        elif action == "snapshot":
+            if not repo or any(ch in repo for ch in ("\n", "\r", ";", "|", "&", "`", "$")):
+                raise ValueError("请填写有效的本地 Git 仓库路径")
+            base_ref = str(payload.get("baseRef") or "HEAD").strip() or "HEAD"
+            fix_ref = str(payload.get("fixRef") or "").strip()
+            query = str(payload.get("query") or "").strip()
+            if not query:
+                raise ValueError("请填写一句话 Bug 问题描述")
+            out_base = self.default_runs_dir.parent if _is_run_dir(self.default_runs_dir) else self.default_runs_dir
+            snap_out = out_base / "snapshots"
+            cmd = [
+                sys.executable, "-u", "-m", "repototask", "snapshot", repo,
+                "--base-ref", base_ref,
+                "--out-dir", str(snap_out),
+                "--query", query,
+            ]
+            if fix_ref:
+                cmd.extend(["--fix-ref", fix_ref])
+            if bool(payload.get("deidentify", True)):
+                cmd.append("--deidentify-query")
         else:
             tdir = _resolve_task_dir()
             out_dir = tdir.parent.parent / "harbor_exports"
@@ -668,6 +688,7 @@ class JobManager:
             "evolve": "S4",
             "review": "S4",
             "export": "OUT",
+            "snapshot": "S2",
         }.get(action, "S0")
         display_args = cmd[4:]
         job_id = uuid.uuid4().hex[:10]
