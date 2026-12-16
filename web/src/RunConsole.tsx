@@ -11,7 +11,7 @@ interface DoctorData {
 
 const isHttpMode = () => typeof window !== 'undefined' && window.location.protocol.startsWith('http')
 
-export type RunAction = 'mine' | 'snapshot' | 'evolve' | 'review' | 'export'
+export type RunAction = 'mine' | 'snapshot' | 'eval' | 'evolve' | 'review' | 'export'
 
 const RECOMMENDED_REPOS = [
   'encode/httpx',
@@ -59,6 +59,10 @@ export function RunConsole({
   const [fixRef, setFixRef] = useState('')
   const [snapQuery, setSnapQuery] = useState('')
   const [deidentify, setDeidentify] = useState(true)
+  const [driver, setDriver] = useState<'auto' | 'builtin_python' | 'claude_cli' | 'codex_cli'>('auto')
+  const [maxTurns, setMaxTurns] = useState(55)
+  const [useExperienceBank, setUseExperienceBank] = useState(true)
+  const [includeBucketed, setIncludeBucketed] = useState(true)
 
   const [jobId, setJobId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -179,6 +183,10 @@ export function RunConsole({
           fixRef,
           query: snapQuery,
           deidentify,
+          driver,
+          maxTurns,
+          useExperienceBank,
+          includeBucketed,
         }),
       })
       const data = await res.json()
@@ -273,11 +281,12 @@ export function RunConsole({
               已带入单题：{preset.repo} #{preset.issue} · {preset.taskId}
             </div>
           )}
-          <div className="run-action-tabs five-cols" role="group" aria-label="选择执行子命令">
+          <div className="run-action-tabs six-cols" role="group" aria-label="选择执行子命令">
             {(
               [
                 ['mine', '挖题 mine'],
                 ['snapshot', '快照 snapshot'],
+                ['eval', '评测 eval'],
                 ['evolve', '演化 evolve'],
                 ['review', '门禁 review'],
                 ['export', '导出 export'],
@@ -448,6 +457,87 @@ export function RunConsole({
                   />
                   <span>自动脱敏问题文本（--deidentify-query）</span>
                 </label>
+              </>
+            ) : action === 'eval' ? (
+              <>
+                <label>
+                  <span>目标运行批次（--run-dir）</span>
+                  <input
+                    type="text"
+                    value={runName}
+                    onChange={(e) => setRunName(e.target.value)}
+                    placeholder="例如 ext_stage01（留空使用当前默认批次）"
+                    className="mono"
+                  />
+                </label>
+                <div className="run-two-col">
+                  <label>
+                    <span>运行预设（Profile）</span>
+                    <select value={profile} onChange={(e) => setProfile(e.target.value)} className="mono">
+                      {(doctor?.profiles?.length
+                        ? doctor.profiles
+                        : [
+                            { name: 'general_tiered', description: 'general_tiered' },
+                            { name: 'code_sense', description: 'code_sense' },
+                            { name: 'data_factory_tiered', description: 'data_factory_tiered' },
+                          ]
+                      ).map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Agent 驱动（--driver）</span>
+                    <select
+                      value={driver}
+                      onChange={(e) =>
+                        setDriver(e.target.value as 'auto' | 'builtin_python' | 'claude_cli' | 'codex_cli')
+                      }
+                      className="mono"
+                    >
+                      <option value="auto">auto（自动选择）</option>
+                      <option value="builtin_python">builtin_python</option>
+                      <option value="claude_cli">claude_cli</option>
+                      <option value="codex_cli">codex_cli</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="run-two-col">
+                  <label>
+                    <span>最大交互步数（--max-turns）</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={120}
+                      value={maxTurns}
+                      onChange={(e) => setMaxTurns(Number(e.target.value) || 55)}
+                      className="mono"
+                    />
+                  </label>
+                  <label className="run-checkbox flex items-center" style={{ alignSelf: 'end', height: 40 }}>
+                    <input
+                      type="checkbox"
+                      checked={includeBucketed}
+                      onChange={(e) => setIncludeBucketed(e.target.checked)}
+                    />
+                    <span>含全部分桶题目</span>
+                  </label>
+                </div>
+                <label className="run-checkbox flex items-center">
+                  <input
+                    type="checkbox"
+                    checked={useExperienceBank}
+                    onChange={(e) => setUseExperienceBank(e.target.checked)}
+                  />
+                  <span>注入经验库（experience_bank.jsonl）辅助解题</span>
+                </label>
+                {doctor && !doctor.llmGateway.configured && (
+                  <p className="text-[12px] text-[var(--muted)]" style={{ margin: '2px 0 0' }}>
+                    提示：当前本机 `.env` 尚未配置 LLM 网关 API Key，运行 Stage 3 断网评测前需先填入模型凭证。
+                  </p>
+                )}
               </>
             ) : (
               <>

@@ -154,11 +154,13 @@ function App() {
   const target = selected ?? 'S4'
   function launchFromStage(stage: Target) {
     if (stage === 'S0' || stage === 'S1' || stage === 'S2') {
-      setRunPreset({ skipEval: true, coevolutionRounds: 0 })
+      setRunPreset({ action: 'mine', skipEval: true, coevolutionRounds: 0 })
+    } else if (stage === 'S3' || stage === 'transfer') {
+      setRunPreset({ action: 'eval', runName: activeRun || snapshot.runName })
     } else if (stage === 'S4' || stage === 'verifier' || stage === 'preference') {
-      setRunPreset({ skipEval: false, coevolutionRounds: 2 })
+      setRunPreset({ action: 'mine', skipEval: false, coevolutionRounds: 2 })
     } else {
-      setRunPreset({ skipEval: false, coevolutionRounds: 0 })
+      setRunPreset({ action: 'mine', skipEval: false, coevolutionRounds: 0 })
     }
     navigate('run')
   }

@@ -573,6 +573,9 @@
 .run-action-tabs.five-cols {
   grid-template-columns: repeat(5, 1fr);
 }
+.run-action-tabs.six-cols {
+  grid-template-columns: repeat(3, 1fr);
+}
 .repo-presets {
   display: flex;
   flex-direction: column;

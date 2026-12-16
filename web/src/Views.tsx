@@ -430,6 +430,21 @@ export function TaskView({
                     className="repo-task-btn secondary inline-flex items-center"
                     onClick={() =>
                       onOpenConsole({
+                        action: 'eval',
+                        repo: task.repo,
+                        taskId: task.id,
+                        runName: snapshot.runName,
+                        issue: task.issue,
+                      })
+                    }
+                  >
+                    重跑 Stage 3 评测 (eval)
+                  </button>
+                  <button
+                    type="button"
+                    className="repo-task-btn secondary inline-flex items-center"
+                    onClick={() =>
+                      onOpenConsole({
                         action: 'evolve',
                         repo: task.repo,
                         taskId: task.id,

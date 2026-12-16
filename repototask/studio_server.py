@@ -587,7 +587,7 @@ class JobManager:
 
     def start_job(self, payload: dict[str, Any]) -> dict[str, Any]:
         action = str(payload.get("action") or "mine").strip()
-        if action not in ("mine", "evolve", "review", "export", "snapshot"):
+        if action not in ("mine", "eval", "evolve", "review", "export", "snapshot"):
             raise ValueError("Invalid action")
 
         profile = str(payload.get("profile") or "general_tiered").strip()
@@ -602,15 +602,21 @@ class JobManager:
         task_id = str(payload.get("taskId") or "").strip()
         repo = str(payload.get("repo") or "").strip()
 
-        def _resolve_task_dir() -> Path:
-            if not task_id or "/" in task_id or "\\" in task_id or ".." in task_id:
-                raise ValueError("Invalid taskId")
+        def _resolve_run_dir() -> Path:
             target_run = self.default_runs_dir
             if run_name:
                 for item in discover_run_dirs(self.default_runs_dir):
                     if item["id"] == run_name:
                         target_run = Path(item["path"])
                         break
+            if not target_run.is_dir():
+                raise ValueError(f"Run directory not found: {run_name or target_run.name}")
+            return target_run
+
+        def _resolve_task_dir() -> Path:
+            if not task_id or "/" in task_id or "\\" in task_id or ".." in task_id:
+                raise ValueError("Invalid taskId")
+            target_run = _resolve_run_dir()
             tdir = target_run / "tasks" / task_id
             if not tdir.is_dir():
                 raise ValueError(f"Task directory not found: {task_id}")
@@ -636,6 +642,28 @@ class JobManager:
                 cmd.append("--skip-eval")
             if coevo_rounds > 0:
                 cmd.extend(["--coevolution-rounds", str(coevo_rounds)])
+        elif action == "eval":
+            rdir = _resolve_run_dir()
+            driver = str(payload.get("driver") or "auto").strip()
+            if driver not in ("auto", "builtin_python", "claude_cli", "codex_cli"):
+                raise ValueError("Invalid driver")
+            max_turns = max(5, min(120, int(payload.get("maxTurns") or 55)))
+            cmd = [
+                sys.executable, "-u", "-m", "repototask", "eval",
+                "--run-dir", str(rdir),
+                "--profile", profile,
+                "--max-turns", str(max_turns),
+            ]
+            if driver != "auto":
+                cmd.extend(["--driver", driver])
+            if bool(payload.get("includeBucketed", True)):
+                cmd.append("--include-bucketed")
+            if bool(payload.get("useExperienceBank", True)):
+                bank_path = rdir / "experience_bank.jsonl"
+                if bank_path.is_file():
+                    cmd.extend(["--experience-bank", str(bank_path)])
+            if not repo:
+                repo = run_name or rdir.name
         elif action == "evolve":
             tdir = _resolve_task_dir()
             rounds = max(1, min(5, int(payload.get("coevolutionRounds") or 2)))
@@ -685,6 +713,7 @@ class JobManager:
 
         initial_stage = {
             "mine": "S0",
+            "eval": "S3",
             "evolve": "S4",
             "review": "S4",
             "export": "OUT",
