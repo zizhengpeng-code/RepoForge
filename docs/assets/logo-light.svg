@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="232" height="44" viewBox="0 0 232 44" fill="none" role="img" aria-label="RepoToTask">
+  <g transform="translate(2, 6)">
+    <rect x="3" y="8" width="9" height="2.8" rx="1.4" fill="#0F172A"/>
+    <rect x="6.1" y="10.2" width="2.8" height="9.8" rx="1.4" fill="#0F172A"/>
+    <circle cx="7.5" cy="23.5" r="1.5" fill="#0EA5E9"/>
+    <circle cx="16" cy="18.2" r="3.4" stroke="#0F172A" stroke-width="2.6"/>
+    <rect x="20" y="8" width="9" height="2.8" rx="1.4" fill="#0F172A"/>
+    <rect x="23.1" y="10.2" width="2.8" height="9.8" rx="1.4" fill="#0F172A"/>
+    <circle cx="24.5" cy="23.5" r="1.5" fill="#0EA5E9"/>
+  </g>
+  <text x="44" y="30" fill="#0F172A" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="25" font-weight="700" letter-spacing="-0.6">RepoToTask</text>
+</svg>

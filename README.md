@@ -1,6 +1,12 @@
 <div align="center">
 
-# RepoToTask
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg" />
+  <img src="docs/assets/logo-light.svg" alt="RepoToTask" height="54" />
+</picture>
+
+<br/>
 
 **Turn any Python repository into verified Docker coding tasks, anti-cheat blind tests, and RLVR / DPO training data — in one command.**
 

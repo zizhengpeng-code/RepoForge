@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 32 32" fill="none" role="img" aria-label="RepoToTask">
+  <style>
+    .fg { fill: #0F172A; }
+    .fg-stroke { stroke: #0F172A; }
+    .tear { fill: #0EA5E9; }
+    @media (prefers-color-scheme: dark) {
+      .fg { fill: #F8FAFC; }
+      .fg-stroke { stroke: #F8FAFC; }
+      .tear { fill: #38BDF8; }
+    }
+  </style>
+  <rect x="3" y="8" width="9" height="2.8" rx="1.4" class="fg"/>
+  <rect x="6.1" y="10.2" width="2.8" height="9.8" rx="1.4" class="fg"/>
+  <circle cx="7.5" cy="23.5" r="1.5" class="tear"/>
+  <circle cx="16" cy="18.2" r="3.4" class="fg-stroke" stroke-width="2.6"/>
+  <rect x="20" y="8" width="9" height="2.8" rx="1.4" class="fg"/>
+  <rect x="23.1" y="10.2" width="2.8" height="9.8" rx="1.4" class="fg"/>
+  <circle cx="24.5" cy="23.5" r="1.5" class="tear"/>
+</svg>

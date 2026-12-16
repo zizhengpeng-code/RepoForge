@@ -243,6 +243,16 @@ class V301HardeningTests(unittest.TestCase):
             self.assertIn("en", evo_cmd)
 
     def test_english_prompt_and_experience_rule_pipeline(self):
+        # 0. Default prompt_lang resolves to "en" when unset, and honors explicit "zh"
+        clean_lang_env = {
+            k: v for k, v in os.environ.items()
+            if k not in ("REPOTOTASK_PROMPT_LANG", "REPOFORGE_PROMPT_LANG", "CS_PROMPT_LANG")
+        }
+        with mock.patch.dict(os.environ, clean_lang_env, clear=True):
+            self.assertEqual(config.normalize_prompt_lang(None), "en")
+            self.assertEqual(config.normalize_prompt_lang("zh"), "zh")
+            self.assertEqual(config.normalize_prompt_lang("en"), "en")
+
         # 1. ticket_errors validates English rules properly
         self.assertEqual(
             strict_contract.ticket_errors(
@@ -1128,35 +1138,35 @@ class V301HardeningTests(unittest.TestCase):
         from contextlib import redirect_stdout
         import stage3_builtin_agent as agent
 
-        # 1. Soft budget nudge + hard exploration cap + empty-patch guard
+        # 1. Soft budget nudge + hard 2/3 answer-phase lock + empty-patch guard
         seen_payloads: list[dict] = []
-        # With max_turns=10: soft_turn=4, hard_turn=6
+        # With max_turns=10 and explore_ratio=2/3: soft_turn=4, hard_turn=7
         fake_resps = [
-            # Turns 1..5: repeated search_text calls (hits soft nudge on turn 4 and stuck detector on turn 3)
+            # Turns 1..6: repeated search_text calls (hits stuck detector on turn 3 and soft nudge on turn 4)
             *[{
                 "stop_reason": "tool_use",
                 "content": [{"type": "tool_use", "id": f"t{i}", "name": "search_text", "input": {"pattern": "foo"}}],
                 "usage": {"input_tokens": 10, "output_tokens": 5},
-            } for i in range(1, 6)],
-            # Turn 6: search_text must be hard-blocked until edit_file is called
+            } for i in range(1, 7)],
+            # Turn 7: search_text must be hard-blocked by Answer Phase Lock until edit_file is called
             {
                 "stop_reason": "tool_use",
-                "content": [{"type": "tool_use", "id": "t6", "name": "search_text", "input": {"pattern": "bar"}}],
+                "content": [{"type": "tool_use", "id": "t7", "name": "search_text", "input": {"pattern": "bar"}}],
                 "usage": {"input_tokens": 10, "output_tokens": 5},
             },
-            # Turn 7: model tries to stop with empty patch -> Empty Patch Guard must bounce it once
+            # Turn 8: model tries to stop with empty patch -> Empty Patch Guard must bounce it once
             {
                 "stop_reason": "end_turn",
                 "content": [{"type": "text", "text": "done without edits"}],
                 "usage": {"input_tokens": 10, "output_tokens": 5},
             },
-            # Turn 8: model finally calls edit_file -> succeeds and unlocks editing
+            # Turn 9: model finally calls edit_file -> succeeds and unlocks editing
             {
                 "stop_reason": "tool_use",
-                "content": [{"type": "tool_use", "id": "t8", "name": "edit_file", "input": {"path": "a.py", "old_text": "1", "new_text": "2"}}],
+                "content": [{"type": "tool_use", "id": "t9", "name": "edit_file", "input": {"path": "a.py", "old_text": "1", "new_text": "2"}}],
                 "usage": {"input_tokens": 10, "output_tokens": 5},
             },
-            # Turn 9: clean finish
+            # Turn 10: clean finish
             {
                 "stop_reason": "end_turn",
                 "content": [{"type": "text", "text": "fixed"}],
@@ -1176,21 +1186,21 @@ class V301HardeningTests(unittest.TestCase):
             mock.patch.object(agent, "_workspace_has_edits", return_value=False),
             redirect_stdout(io.StringIO()),
         ):
-            rc = agent.run_agent("m", 10, "Fix bug", enable_cache=False, timeout_sec=900)
+            rc = agent.run_agent("m", 10, "Fix bug", enable_cache=False, timeout_sec=3600)
 
         self.assertEqual(rc, 0)
-        self.assertEqual(len(seen_payloads), 9)
+        self.assertEqual(len(seen_payloads), 10)
         # Turn 3 triggered StuckDetector in turn 4's input
         t4_user = seen_payloads[3]["messages"][-1]["content"][0]["content"]
         self.assertIn("[StuckDetector]", t4_user)
         # Turn 4 triggered Soft Budget Notice in turn 5's input
         t5_user = seen_payloads[4]["messages"][-1]["content"][0]["content"]
         self.assertIn("[Budget Notice]", t5_user)
-        # Turn 6 triggered Hard Exploration Cap in turn 7's input
-        t7_user = seen_payloads[6]["messages"][-1]["content"][0]["content"]
-        self.assertIn("[Exploration Budget Reached]", t7_user)
-        # Turn 7 empty end_turn triggered Empty Patch Guard in turn 8's input
-        self.assertIn("[Empty Patch Guard]", seen_payloads[7]["messages"][-1]["content"])
+        # Turn 7 triggered Hard Answer Phase Lock in turn 8's input
+        t8_user = seen_payloads[7]["messages"][-1]["content"][0]["content"]
+        self.assertIn("[Answer Phase Locked]", t8_user)
+        # Turn 8 empty end_turn triggered Empty Patch Guard in turn 9's input
+        self.assertIn("[Empty Patch Guard]", seen_payloads[8]["messages"][-1]["content"])
 
         # 2. build_stage3_agent_command forwards --timeout-sec for builtin_python
         cmd = experience_plugins.build_stage3_agent_command(

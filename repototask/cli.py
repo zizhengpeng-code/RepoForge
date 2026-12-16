@@ -255,7 +255,7 @@ def cmd_init(args: argparse.Namespace) -> int:
             "# REPOTOTASK_CHEAP_API_MODE=",
             "# REPOTOTASK_CHEAP_API_KEY=",
             "", "# Docker runner & caching", "REPOTOTASK_BASE_IMAGE=repototask-base:v1", "REPOTOTASK_DOCKER_PLATFORM=linux/amd64",
-            "REPOTOTASK_AGENT_DRIVER=auto", "# REPOTOTASK_PROMPT_LANG=zh  # zh | en", "# REPOTOTASK_RUNS_DIR=/path/to/runs", "# REPOTOTASK_WHEELHOUSE_DIR=/path/to/wheelhouse", "# REPOTOTASK_UV_CACHE_DIR=/path/to/uv-cache",
+            "REPOTOTASK_AGENT_DRIVER=auto", "# REPOTOTASK_PROMPT_LANG=en  # en | zh", "# REPOTOTASK_RUNS_DIR=/path/to/runs", "# REPOTOTASK_WHEELHOUSE_DIR=/path/to/wheelhouse", "# REPOTOTASK_UV_CACHE_DIR=/path/to/uv-cache",
             "# GITHUB_TOKEN=ghp_optional_token_for_higher_rate_limits", "",
         ]
         target.write_text("\n".join(lines), encoding="utf-8")

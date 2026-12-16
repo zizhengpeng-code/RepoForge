@@ -1,6 +1,12 @@
 <div align="center">
 
-# RepoToTask
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg" />
+  <img src="docs/assets/logo-light.svg" alt="RepoToTask" height="54" />
+</picture>
+
+<br/>
 
 **一条命令，把任意 Python 代码仓自动锻造成「可复现 Docker 编程任务 + 反作弊盲测套件 + RLVR / DPO 难负例数据」。**
 

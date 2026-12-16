@@ -109,7 +109,12 @@ def has_code_identifiers(text: str) -> bool:
 
 
 def ticket_errors(text: str, *, lang: str | None = None) -> list[str]:
-    eff_lang = normalize_prompt_lang(lang)
+    if lang is not None:
+        eff_lang = normalize_prompt_lang(lang)
+    elif re.search(r"[\u4e00-\u9fff]", text or ""):
+        eff_lang = "zh"
+    else:
+        eff_lang = normalize_prompt_lang(None)
     t = (text or "").replace("reproduce_issue.py", "")
     lines = (text or "").strip().splitlines()
     errors: list[str] = []

@@ -477,7 +477,7 @@ class GeneralizationUpgradeTests(unittest.TestCase):
         with mock.patch("strict_contract.fetch_independent_issues", return_value=[]):
             with self.assertRaises(ValueError):
                 public_brief(cand, fake_brief_llm, allow_commit_fallback=False)
-            brief, used_reps = public_brief(cand, fake_brief_llm, return_reports=True, allow_commit_fallback=True)
+            brief, used_reps = public_brief(cand, fake_brief_llm, return_reports=True, allow_commit_fallback=True, lang="zh")
             self.assertIn("scenario", brief)
             self.assertEqual(_classify_issue_source(used_reps), "commit_deidentified")
 

@@ -792,7 +792,10 @@ def format_experience_prompt_block(rules: list[dict[str, Any]], *, max_chars: in
             eff_lang = "zh"
         else:
             joined = " ".join(f"{r.get('anti_pattern', '')} {r.get('guardrail_check', '')}" for r in (rules or []) if isinstance(r, dict))
-            eff_lang = "en" if (joined.strip() and not _HAS_CJK_RE.search(joined)) else normalize_prompt_lang(None)
+            if joined.strip():
+                eff_lang = "zh" if _HAS_CJK_RE.search(joined) else "en"
+            else:
+                eff_lang = normalize_prompt_lang(None)
 
     if eff_lang == "en":
         lines = ["## Cross-Task Engineering Checklist (distilled from prior failures, repo-agnostic)"]

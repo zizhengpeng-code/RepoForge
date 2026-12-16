@@ -202,13 +202,13 @@ AGENT_DRIVER = _cfg_str(("REPOTOTASK_AGENT_DRIVER", "REPOFORGE_AGENT_DRIVER", "C
 
 
 def normalize_prompt_lang(lang: str | None = None) -> str:
-    """Normalize prompt/checklist language into `'en'` or `'zh'`."""
+    """Normalize prompt/checklist language into `'en'` or `'zh'` (defaults to `'en'`)."""
     raw = (
         (lang or "").strip()
         or _first_env(("REPOTOTASK_PROMPT_LANG", "REPOFORGE_PROMPT_LANG", "CS_PROMPT_LANG"))
         or str(RUNTIME_CONFIG.get("prompt_lang") or "")
     ).strip().lower()
-    return "en" if raw.startswith("en") else "zh"
+    return "zh" if raw.startswith("zh") else "en"
 
 
 PROMPT_LANGUAGE = normalize_prompt_lang()
