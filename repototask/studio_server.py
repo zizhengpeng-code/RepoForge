@@ -77,11 +77,20 @@ def _is_run_dir(path: Path) -> bool:
 
 
 def discover_run_dirs(base_dir: Path) -> list[dict[str, str]]:
-    """Discover valid run directories under base_dir (or its sibling pilot_runs)."""
+    """Discover valid run directories under base_dir (with unique readable IDs)."""
     base = base_dir.expanduser().resolve()
-    found: list[Path] = []
+    found: list[tuple[str, Path]] = []
+    seen_paths: set[Path] = set()
+
+    def _add(label: str, path: Path) -> None:
+        rp = path.resolve()
+        if rp in seen_paths:
+            return
+        seen_paths.add(rp)
+        found.append((label, rp))
+
     if _is_run_dir(base):
-        found.append(base)
+        _add(base.name, base)
     scan_roots = [base]
     if _is_run_dir(base) and base.parent.is_dir():
         scan_roots.append(base.parent)
@@ -89,13 +98,13 @@ def discover_run_dirs(base_dir: Path) -> list[dict[str, str]]:
         if not root.is_dir():
             continue
         for child in sorted(root.iterdir()):
-            if child.is_dir() and _is_run_dir(child) and child not in found:
-                found.append(child)
+            if child.is_dir() and _is_run_dir(child):
+                _add(child.name, child)
             elif child.is_dir() and (child / "runs").is_dir():
                 for nested in sorted((child / "runs").iterdir()):
-                    if _is_run_dir(nested) and nested not in found:
-                        found.append(nested)
-    return [{"id": p.name, "name": p.name, "path": str(p)} for p in found]
+                    if _is_run_dir(nested):
+                        _add(f"{child.name}/{nested.name}", nested)
+    return [{"id": label, "name": label, "path": str(p)} for label, p in found]
 
 
 def _extract_trial(raw: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -356,6 +365,61 @@ def build_run_snapshot(run_dir: Path) -> dict[str, Any]:
         int(s1.get("passed_stage1_count") or 0),
     ]
     repos = [str(r.get("repo") or "") for r in (s0.get("repos") or []) if isinstance(r, dict) and r.get("repo")]
+    static_by_repo = {
+        str(sr.get("repo")): sr
+        for sr in static_reports
+        if isinstance(sr, dict) and sr.get("repo")
+    }
+    docker_builds = s1.get("docker_builds") if isinstance(s1.get("docker_builds"), dict) else {}
+    exec_list = [r for r in (s1.get("exec_results") or []) if isinstance(r, dict)]
+    tasks_by_repo: dict[str, list[dict[str, Any]]] = {}
+    for tk in tasks:
+        tasks_by_repo.setdefault(tk["repo"], []).append({
+            "id": tk["id"],
+            "issue": tk["issue"],
+            "status": tk["status"],
+            "finalBucket": tk.get("finalBucket") or "",
+            "rlvrEligible": bool(tk.get("rlvrEligible", False)),
+        })
+
+    repo_details: list[dict[str, Any]] = []
+    for r0 in (s0.get("repos") or []):
+        if not isinstance(r0, dict) or not r0.get("repo"):
+            continue
+        rname = str(r0["repo"])
+        sr = static_by_repo.get(rname, {})
+        db = docker_builds.get(rname) if isinstance(docker_builds.get(rname), dict) else {}
+        cands = [
+            {
+                "candidateId": str(c.get("candidate_id") or ""),
+                "commitSha": str(c.get("commit_sha") or "")[:10],
+                "subject": str(c.get("subject") or ""),
+                "status": str(c.get("status") or ""),
+                "rejectReason": str(c.get("reject_reason") or ""),
+                "f2pCount": len(c.get("f2p_tests") or []),
+            }
+            for c in exec_list
+            if str(c.get("repo") or "") == rname
+        ]
+        repo_details.append({
+            "repo": rname,
+            "status": str(r0.get("status") or "UNKNOWN"),
+            "rejectReason": str(r0.get("reject_reason") or ""),
+            "license": str(r0.get("license") or "Unknown"),
+            "totalPy": int(r0.get("total_py") or 0),
+            "corePy": int(r0.get("core_py") or 0),
+            "headSha": str(r0.get("head_sha") or "")[:10],
+            "stage0ElapsedSec": round(float(r0.get("elapsed_sec") or 0.0), 2),
+            "docker": {
+                "image": str(db.get("image") or ""),
+                "note": str(db.get("note") or ""),
+                "depRepairAttempts": int(db.get("dep_repair_attempts") or 0),
+            },
+            "funnel": sr.get("funnel") if isinstance(sr.get("funnel"), dict) else {},
+            "candidates": cands,
+            "tasks": tasks_by_repo.get(rname, []),
+        })
+
     times = []
     for rep in [s0, s1, s2, s3, *round_reports]:
         ts = str(rep.get("generated_at") or "")
@@ -365,6 +429,7 @@ def build_run_snapshot(run_dir: Path) -> dict[str, Any]:
     return {
         "runName": run_dir.name,
         "repos": repos,
+        "repoDetails": repo_details,
         "funnel": funnel,
         "times": times,
         "tasks": tasks,

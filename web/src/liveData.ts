@@ -7,8 +7,43 @@ export type SnapshotTask = (typeof fallbackSnapshot)['tasks'][number] & {
   rlvrEligible?: boolean
 }
 
+export interface RepoCandidate {
+  candidateId: string
+  commitSha: string
+  subject: string
+  status: string
+  rejectReason?: string
+  f2pCount: number
+}
+
+export interface RepoDetail {
+  repo: string
+  status: string
+  rejectReason?: string
+  license: string
+  totalPy: number
+  corePy: number
+  headSha: string
+  stage0ElapsedSec: number
+  docker: {
+    image: string
+    note: string
+    depRepairAttempts: number
+  }
+  funnel: Record<string, number>
+  candidates: RepoCandidate[]
+  tasks: {
+    id: string
+    issue: string
+    status: string
+    finalBucket?: string
+    rlvrEligible?: boolean
+  }[]
+}
+
 export type RunSnapshot = Omit<typeof fallbackSnapshot, 'tasks'> & {
   tasks: SnapshotTask[]
+  repoDetails?: RepoDetail[]
   runName?: string
   availableRuns?: string[]
 }

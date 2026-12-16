@@ -213,7 +213,13 @@ function App() {
   })
 
   const details = (
-    <Inspector target={target} navigate={navigate} step={step} onLaunchStage={launchFromStage} />
+    <Inspector
+      target={target}
+      snapshot={snapshot}
+      navigate={navigate}
+      step={step}
+      onLaunchStage={launchFromStage}
+    />
   )
   return (
     <div className="app" data-theme={dark ? 'dark' : 'light'}>
