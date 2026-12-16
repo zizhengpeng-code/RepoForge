@@ -144,6 +144,7 @@ export function TaskView({
 }) {
   const [round, setRound] = useState(Math.max(0, (snapshot.rounds?.length || 1) - 1))
   const [filter, setFilter] = useState<TaskFilter>('all')
+  const [taskQuery, setTaskQuery] = useState('')
   const [detailTab, setDetailTab] = useState<DetailTab>('results')
   const [expandedRow, setExpandedRow] = useState<string | null>(null)
   const tasks = snapshot.tasks || []
@@ -170,15 +171,19 @@ export function TaskView({
   const rlvrCount = tasks.filter((t) => isRlvrTask(t)).length
   const bucketedCount = tasks.filter((t) => Boolean(t.tests) && !isRlvrTask(t)).length
   const rejectedCount = tasks.filter((t) => !t.tests).length
-  const visibleTasks = tasks.filter((t) =>
-    filter === 'all'
-      ? true
-      : filter === 'rlvr'
-        ? isRlvrTask(t)
-        : filter === 'bucketed'
-          ? Boolean(t.tests) && !isRlvrTask(t)
-          : !t.tests,
-  )
+  const visibleTasks = tasks.filter((t) => {
+    const okBucket =
+      filter === 'all'
+        ? true
+        : filter === 'rlvr'
+          ? isRlvrTask(t)
+          : filter === 'bucketed'
+            ? Boolean(t.tests) && !isRlvrTask(t)
+            : !t.tests
+    const q = taskQuery.trim().toLowerCase()
+    const okQ = !q || `${t.repo} #${t.issue} ${t.id} ${t.status}`.toLowerCase().includes(q)
+    return okBucket && okQ
+  })
   const nextAdvice = nextStepAdvice(task)
   const gateRules = detail?.mechanicalGate?.rules || MECHANICAL_RULES
   return (
@@ -186,81 +191,92 @@ export function TaskView({
       <div className="view-heading flex items-center flex-wrap justify-between">
         <div>
           <h1>单题解剖台</h1>
-          <p className="view-sub">按分层桶筛选任务（含 RL 训练池），并完整查看 Instruction、生成 UT、Oracle、机械门禁与下一步</p>
+          <p className="view-sub">左侧为可搜索滚动题单（适配几十至上百道题），右侧固定展示当前题的完整源码、评测与门禁</p>
         </div>
-        <div className="task-heading-controls flex flex-wrap items-center">
-          <div className="task-filter-pills flex items-center" role="group" aria-label="按分层桶筛选任务">
-            {(
-              [
-                ['all', `全部 (${tasks.length})`],
-                ['rlvr', `RL 训练池 (${rlvrCount})`],
-                ['bucketed', `待演化分桶 (${bucketedCount})`],
-                ['rejected', `已淘汰 (${rejectedCount})`],
-              ] as const
-            ).map(([key, text]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={filter === key}
-                onClick={() => setFilter(key)}
-              >
-                {text}
-              </button>
+        <label className="picker">
+          <select value={activeIssue} onChange={(e) => setIssue(e.target.value)} aria-label="选择任务">
+            {tasks.map((t) => (
+              <option key={t.id} value={t.issue}>
+                {taskLabel(t)}
+              </option>
             ))}
-          </div>
-          <label className="picker">
-            <select value={activeIssue} onChange={(e) => setIssue(e.target.value)} aria-label="选择任务">
-              {tasks.map((t) => (
-                <option key={t.id} value={t.issue}>
-                  {taskLabel(t)}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={17} />
-          </label>
-        </div>
+          </select>
+          <ChevronDown size={17} />
+        </label>
       </div>
 
-      <section className="task-selector-rail" aria-label="任务选择列表">
-        {visibleTasks.map((t) => {
-          const active = t.issue === activeIssue
-          const info = taskSummary(t)
-          const StatusIcon =
-            info.tone === 'positive'
-              ? CheckCircle2
-              : info.tone === 'verifier'
-                ? Sparkles
-                : XCircle
-          return (
-            <button
-              key={t.id}
-              type="button"
-              className="task-card"
-              data-tone={info.tone}
-              aria-pressed={active}
-              onClick={() => {
-                setIssue(t.issue)
-                setExpandedRow(null)
-              }}
-            >
-              <div className="task-card-top flex items-center justify-between">
-                <span className="task-card-status inline-flex items-center">
-                  <StatusIcon size={14} aria-hidden />
-                  {info.label}
-                </span>
-                {active && <span className="task-card-current">当前检视</span>}
-              </div>
-              <strong className="task-card-title mono">{taskLabel(t)}</strong>
-              <span className="task-card-meta">{info.meta}</span>
-              <div className="task-card-foot flex items-center justify-between mono">
-                <span>{t.id}</span>
-                <span>{t.status}</span>
-              </div>
-            </button>
-          )
-        })}
-      </section>
+      <div className="task-master-detail">
+        <aside className="task-sidebar" aria-label="任务选择列表">
+          <div className="sidebar-controls">
+            <input
+              type="search"
+              className="sidebar-search"
+              placeholder="搜索仓库 / Issue / 任务 ID..."
+              aria-label="搜索任务"
+              value={taskQuery}
+              onChange={(e) => setTaskQuery(e.target.value)}
+            />
+            <div className="sidebar-filter-row" role="group" aria-label="按分层桶筛选任务">
+              {(
+                [
+                  ['all', `全部 ${tasks.length}`],
+                  ['rlvr', `RL池 ${rlvrCount}`],
+                  ['bucketed', `待演化 ${bucketedCount}`],
+                  ['rejected', `淘汰 ${rejectedCount}`],
+                ] as const
+              ).map(([key, text]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={filter === key}
+                  onClick={() => setFilter(key)}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="task-list-scroll">
+            {visibleTasks.map((t) => {
+              const active = t.issue === activeIssue
+              const info = taskSummary(t)
+              const StatusIcon =
+                info.tone === 'positive'
+                  ? CheckCircle2
+                  : info.tone === 'verifier'
+                    ? Sparkles
+                    : XCircle
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="task-list-item"
+                  data-tone={info.tone}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setIssue(t.issue)
+                    setExpandedRow(null)
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="mono truncate">{taskLabel(t)}</strong>
+                    <span className="task-card-status inline-flex items-center shrink-0">
+                      <StatusIcon size={12} aria-hidden />
+                      {isRlvrTask(t) ? 'RL 池' : t.tests ? '待演化' : '淘汰'}
+                    </span>
+                  </div>
+                  <span className="task-list-meta">{info.meta}</span>
+                  <span className="task-list-id mono">{t.id}</span>
+                </button>
+              )
+            })}
+            {visibleTasks.length === 0 && (
+              <div className="p-4 text-[12.5px] text-[var(--muted)]">没有匹配的任务</div>
+            )}
+          </div>
+        </aside>
 
+        <div className="task-detail-pane">
       <div className="case-title flex flex-wrap items-center">
         <h2>{taskLabel(task)}</h2>
         <b className={'badge mono ' + (tests ? '' : 'waiting')}>{getBucketBadge(task).label}</b>
@@ -560,6 +576,8 @@ export function TaskView({
         </div>
       </div>
       )}
+        </div>
+      </div>
     </main>
   )
 }

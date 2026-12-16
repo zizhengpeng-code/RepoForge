@@ -83,12 +83,21 @@ export function Inspector({ target, snapshot, navigate, step, onLaunchStage }: P
             })),
         }))
   const [activeRepo, setActiveRepo] = useState<string>(repoDetails[0]?.repo || '')
+  const [repoQuery, setRepoQuery] = useState('')
+  const [repoFilter, setRepoFilter] = useState<'all' | 'pass' | 'fail'>('all')
+  const filteredRepos = repoDetails.filter((rd) => {
+    const okStatus =
+      repoFilter === 'all' ? true : repoFilter === 'pass' ? rd.status === 'PASS' : rd.status !== 'PASS'
+    const q = repoQuery.trim().toLowerCase()
+    const okQuery = !q || `${rd.repo} ${rd.license} ${rd.headSha}`.toLowerCase().includes(q)
+    return okStatus && okQuery
+  })
   useEffect(() => {
-    if (repoDetails.length > 0 && !repoDetails.some((r) => r.repo === activeRepo)) {
-      setActiveRepo(repoDetails[0].repo)
+    if (filteredRepos.length > 0 && !filteredRepos.some((r) => r.repo === activeRepo)) {
+      setActiveRepo(filteredRepos[0].repo)
     }
-  }, [repoDetails, activeRepo])
-  const selectedRepo = repoDetails.find((r) => r.repo === activeRepo) || repoDetails[0]
+  }, [filteredRepos, activeRepo])
+  const selectedRepo = filteredRepos.find((r) => r.repo === activeRepo) || filteredRepos[0] || repoDetails[0]
   return (
     <section className="inspector" aria-label="规格检视" aria-live="polite">
       <div className="inspection-inner">
@@ -186,43 +195,77 @@ export function Inspector({ target, snapshot, navigate, step, onLaunchStage }: P
           <div className="repo-browser-head flex items-center justify-between flex-wrap">
             <h3 className="flex items-center">
               <GitFork size={16} />
-              所有输入源仓库（共 {repoDetails.length} 个 · 点击任意仓库逐个检视）
+              所有输入源仓库（{filteredRepos.length} / {repoDetails.length}）
             </h3>
             <span className="text-[12.5px] text-[var(--muted)]">
-              展示各仓库 Stage 0 准入体检、Docker 镜像、Stage 1 扫描漏斗与产出任务
+              左侧支持搜索与状态筛选（几十个仓库也不撑高页面），右侧实时检视所选仓库档案
             </span>
           </div>
 
-          <div className="repo-pills" role="tablist" aria-label="输入源仓库列表">
-            {repoDetails.map((rd) => {
-              const active = rd.repo === selectedRepo?.repo
-              const scanned = rd.funnel?.commits_scanned ?? 0
-              const passed = rd.funnel?.static_passed ?? 0
-              return (
-                <button
-                  key={rd.repo}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  className="repo-pill-card"
-                  onClick={() => setActiveRepo(rd.repo)}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <strong className="mono">{rd.repo}</strong>
-                    <span className={'repo-pill-status ' + (rd.status === 'PASS' ? 'pass' : 'fail')}>
-                      {rd.status}
-                    </span>
-                  </div>
-                  <div className="repo-pill-meta mono">
-                    {rd.license} · {scanned ? `${scanned} 提交 → ${passed} 静态通过` : `${rd.tasks.length} 题`}
-                  </div>
-                </button>
-              )
-            })}
-          </div>
+          <div className="repo-master-detail">
+            <aside className="repo-sidebar">
+              <div className="sidebar-controls">
+                <input
+                  type="search"
+                  className="sidebar-search"
+                  placeholder="搜索仓库名 / 许可..."
+                  aria-label="搜索输入源仓库"
+                  value={repoQuery}
+                  onChange={(e) => setRepoQuery(e.target.value)}
+                />
+                <div className="sidebar-filter-row" role="group" aria-label="按准入状态筛选仓库">
+                  {(
+                    [
+                      ['all', `全部 ${repoDetails.length}`],
+                      ['pass', `通过 ${repoDetails.filter((r) => r.status === 'PASS').length}`],
+                      ['fail', `淘汰 ${repoDetails.filter((r) => r.status !== 'PASS').length}`],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={repoFilter === k}
+                      onClick={() => setRepoFilter(k)}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="repo-list-scroll" role="tablist" aria-label="输入源仓库列表">
+                {filteredRepos.map((rd) => {
+                  const active = rd.repo === selectedRepo?.repo
+                  const scanned = rd.funnel?.commits_scanned ?? 0
+                  const passed = rd.funnel?.static_passed ?? 0
+                  return (
+                    <button
+                      key={rd.repo}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className="repo-list-item"
+                      onClick={() => setActiveRepo(rd.repo)}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="mono truncate">{rd.repo}</strong>
+                        <span className={'repo-pill-status ' + (rd.status === 'PASS' ? 'pass' : 'fail')}>
+                          {rd.status}
+                        </span>
+                      </div>
+                      <div className="repo-pill-meta mono">
+                        {rd.license} · {scanned ? `${scanned}→${passed} 静态` : `${rd.tasks.length} 题`} · {rd.tasks.length} 任务
+                      </div>
+                    </button>
+                  )
+                })}
+                {filteredRepos.length === 0 && (
+                  <div className="p-4 text-[12.5px] text-[var(--muted)]">没有匹配的仓库</div>
+                )}
+              </div>
+            </aside>
 
-          {selectedRepo && (
-            <div className="repo-detail-card">
+            {selectedRepo && (
+              <div className="repo-detail-card">
               <div className="repo-detail-grid">
                 <div className="repo-detail-col">
                   <h4>Stage 0 准入与 Docker 镜像</h4>
@@ -360,7 +403,8 @@ export function Inspector({ target, snapshot, navigate, step, onLaunchStage }: P
                 </div>
               </div>
             </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </section>
