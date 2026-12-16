@@ -99,6 +99,21 @@ function arrows(id: Line, points: Point[], mobile: boolean) {
   ))
 }
 
+const JOB_PALETTE = [
+  '#099478', // 翠绿
+  '#385ec6', // 钴蓝
+  '#8753d2', // 靛紫
+  '#ce7914', // 琥珀
+  '#148dbb', // 湖蓝
+  '#c2410c', // 砖橙
+]
+
+function jobTone(jobId: string): string {
+  let h = 0
+  for (let i = 0; i < jobId.length; i++) h = (h * 31 + jobId.charCodeAt(i)) >>> 0
+  return JOB_PALETTE[h % JOB_PALETTE.length]
+}
+
 export function MetroMap({
   dark,
   paused,
@@ -304,6 +319,7 @@ export function MetroMap({
                 const dim = loopFocus && !ends[loopFocus].includes(id)
                 const stageJobs = runningJobs.filter((j) => j.currentStage === id)
                 const isRunningHere = stageJobs.length > 0
+                const primaryColor = isRunningHere ? jobTone(stageJobs[0].id) : ''
                 const maxRunningIdx = runningJobs.reduce(
                   (acc, j) => Math.max(acc, stationIds.indexOf(j.currentStage as (typeof stationIds)[number])),
                   -1,
@@ -335,14 +351,23 @@ export function MetroMap({
                       {
                         ...position(stops[id]),
                         '--node': isRunningHere
-                          ? 'var(--positive)'
+                          ? primaryColor
                           : colorOf(loopFocus && !dim ? loopFocus : id),
+                        '--live-color': primaryColor || 'var(--positive)',
                       } as CSSProperties
                     }
                   >
                     {isRunningHere && (
                       <span className="live-stage-tag mono">
-                        <i />
+                        {stageJobs.length > 1 ? (
+                          <span className="inline-flex items-center gap-1">
+                            {stageJobs.slice(0, 4).map((j) => (
+                              <i key={j.id} style={{ background: jobTone(j.id), border: '1px solid #fff' }} />
+                            ))}
+                          </span>
+                        ) : (
+                          <i />
+                        )}
                         {stageJobs.length > 1
                           ? `并行 ×${stageJobs.length}`
                           : `执行中 · ${Math.round(stageJobs[0].elapsedSec ?? 0)}s`}
@@ -446,25 +471,33 @@ export function MetroMap({
                 {stageName(popover.id) || specs[popover.id].name} · 正在运行 ({stageJobs.length})
               </span>
             </div>
-            {stageJobs.map((j) => (
-              <button
-                key={j.id}
-                type="button"
-                className="popover-job-row"
-                onClick={() => {
-                  setPopover(null)
-                  onSelectJob?.(j.id)
-                }}
-              >
-                <div className="flex items-center justify-between gap-2 mono w-full">
-                  <strong>
-                    {j.action} · {j.repo}
-                  </strong>
-                  <span>{Math.round(j.elapsedSec ?? 0)}s</span>
-                </div>
-                <div className="popover-job-line mono w-full">{j.latestLine}</div>
-              </button>
-            ))}
+            {stageJobs.map((j) => {
+              const tone = jobTone(j.id)
+              return (
+                <button
+                  key={j.id}
+                  type="button"
+                  className="popover-job-row"
+                  style={{ borderLeft: `3px solid ${tone}` }}
+                  onClick={() => {
+                    setPopover(null)
+                    onSelectJob?.(j.id)
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 mono w-full">
+                    <strong className="inline-flex items-center gap-1.5">
+                      <span
+                        className="inline-block w-2 h-2 rounded-full shrink-0"
+                        style={{ background: tone }}
+                      />
+                      {j.action} · {j.repo}
+                    </strong>
+                    <span>{Math.round(j.elapsedSec ?? 0)}s</span>
+                  </div>
+                  <div className="popover-job-line mono w-full">{j.latestLine}</div>
+                </button>
+              )
+            })}
           </div>
         )
       })()}
