@@ -1,0 +1,331 @@
+{
+  "repos": [
+    "pallets/click",
+    "python-poetry/poetry",
+    "pallets/flask"
+  ],
+  "funnel": [
+    599,
+    8,
+    6,
+    4
+  ],
+  "times": [
+    "03:59:50",
+    "04:05:25",
+    "05:28:29",
+    "05:48:11",
+    "05:52:08",
+    "07:29:23"
+  ],
+  "tasks": [
+    {
+      "repo": "pallets/click",
+      "issue": "2956",
+      "id": "CS-AUTO-02-click-565f36",
+      "status": "REJECT",
+      "ablation": [
+        {
+          "key": "revert_file_0",
+          "file": "src/click/core.py",
+          "passed": 0,
+          "failed": 64
+        },
+        {
+          "key": "only_file_0",
+          "file": "src/click/core.py",
+          "passed": 51,
+          "failed": 13
+        },
+        {
+          "key": "revert_file_1",
+          "file": "src/click/types.py",
+          "passed": 51,
+          "failed": 13
+        },
+        {
+          "key": "only_file_1",
+          "file": "src/click/types.py",
+          "passed": 0,
+          "failed": 64
+        },
+        {
+          "key": "hunk_revert_f1h1",
+          "file": "src/click/core.py",
+          "passed": 64,
+          "failed": 0
+        },
+        {
+          "key": "hunk_revert_f2h1",
+          "file": "src/click/types.py",
+          "passed": 51,
+          "failed": 13
+        },
+        {
+          "key": "hunk_revert_f1h2",
+          "file": "src/click/core.py",
+          "passed": 64,
+          "failed": 0
+        },
+        {
+          "key": "hunk_revert_f1h3",
+          "file": "src/click/core.py",
+          "passed": 0,
+          "failed": 64
+        },
+        {
+          "key": "hunk_revert_f1h4",
+          "file": "src/click/core.py",
+          "passed": 64,
+          "failed": 0
+        },
+        {
+          "key": "hunk_revert_f1h5",
+          "file": "src/click/core.py",
+          "passed": 64,
+          "failed": 0
+        },
+        {
+          "key": "hunk_revert_f1h6",
+          "file": "src/click/core.py",
+          "passed": 40,
+          "failed": 24
+        },
+        {
+          "key": "hunk_revert_f1h7",
+          "file": "src/click/core.py",
+          "passed": 31,
+          "failed": 33
+        },
+        {
+          "key": "hunk_revert_f1h8",
+          "file": "src/click/core.py",
+          "passed": 54,
+          "failed": 10
+        },
+        {
+          "key": "hunk_revert_f1h9",
+          "file": "src/click/core.py",
+          "passed": 64,
+          "failed": 0
+        }
+      ],
+      "tests": null,
+      "harbor": null
+    },
+    {
+      "repo": "pallets/flask",
+      "issue": "6096",
+      "id": "CS-AUTO-03-flask-05e9c6",
+      "status": "FROZEN_PASS",
+      "ablation": [
+        {
+          "key": "revert_file_0",
+          "file": "src/flask/app.py",
+          "passed": 1,
+          "failed": 1
+        },
+        {
+          "key": "only_file_0",
+          "file": "src/flask/app.py",
+          "passed": 1,
+          "failed": 1
+        },
+        {
+          "key": "revert_file_1",
+          "file": "src/flask/testing.py",
+          "passed": 1,
+          "failed": 1
+        },
+        {
+          "key": "only_file_1",
+          "file": "src/flask/testing.py",
+          "passed": 1,
+          "failed": 1
+        },
+        {
+          "key": "hunk_revert_f1h2",
+          "file": "src/flask/app.py",
+          "passed": 1,
+          "failed": 1
+        },
+        {
+          "key": "hunk_revert_f2h1",
+          "file": "src/flask/testing.py",
+          "passed": 1,
+          "failed": 1
+        },
+        {
+          "key": "hunk_revert_f1h3",
+          "file": "src/flask/app.py",
+          "passed": 2,
+          "failed": 0
+        },
+        {
+          "key": "hunk_revert_f1h4",
+          "file": "src/flask/app.py",
+          "passed": 2,
+          "failed": 0
+        }
+      ],
+      "tests": {
+        "strong": {
+          "passed": 16,
+          "total": 16,
+          "seconds": 128.37,
+          "turns": 15,
+          "timedOut": false
+        },
+        "weak": {
+          "passed": 2,
+          "total": 16,
+          "seconds": 420.02,
+          "turns": 22,
+          "timedOut": true
+        },
+        "pairs": 5,
+        "bucket": "code_sense_hard"
+      },
+      "harbor": {
+        "file": "task.toml",
+        "metadata": "difficulty = \"hard\"\ntask_id = \"CS-AUTO-03-flask-05e9c6\"\nsource_repository = \"https://github.com/pallets/flask\"\ncommit_sha = \"05e9c6bd630ecf4ec0ec884b1fc7901663737bc7\"\nbucket = \"code_sense_hard\"\nreward_mode = \"binary\"\nexported_at = \"2026-12-15T07:34:35Z\"\nproof_traps_count = 3\nproof_alternatives_count = 1\nallow_internet = false"
+      }
+    },
+    {
+      "repo": "python-poetry/poetry",
+      "issue": "11022",
+      "id": "CS-AUTO-04-poetry-d447da",
+      "status": "FROZEN_BUCKETED",
+      "ablation": [
+        {
+          "key": "revert_file_0",
+          "file": "src/poetry/puzzle/transaction.py",
+          "passed": 2,
+          "failed": 4
+        },
+        {
+          "key": "only_file_0",
+          "file": "src/poetry/puzzle/transaction.py",
+          "passed": 4,
+          "failed": 2
+        },
+        {
+          "key": "revert_file_1",
+          "file": "src/poetry/repositories/installed_repository.py",
+          "passed": 4,
+          "failed": 2
+        },
+        {
+          "key": "only_file_1",
+          "file": "src/poetry/repositories/installed_repository.py",
+          "passed": 2,
+          "failed": 4
+        },
+        {
+          "key": "hunk_revert_f1h1",
+          "file": "src/poetry/puzzle/transaction.py",
+          "passed": 2,
+          "failed": 4
+        },
+        {
+          "key": "hunk_revert_f2h1",
+          "file": "src/poetry/repositories/installed_repository.py",
+          "passed": 4,
+          "failed": 2
+        },
+        {
+          "key": "hunk_revert_f2h2",
+          "file": "src/poetry/repositories/installed_repository.py",
+          "passed": 4,
+          "failed": 2
+        },
+        {
+          "key": "hunk_revert_f2h3",
+          "file": "src/poetry/repositories/installed_repository.py",
+          "passed": 4,
+          "failed": 2
+        }
+      ],
+      "tests": {
+        "strong": {
+          "passed": 16,
+          "total": 16,
+          "seconds": 420.01,
+          "turns": 23,
+          "timedOut": true
+        },
+        "weak": {
+          "passed": 16,
+          "total": 16,
+          "seconds": 420.01,
+          "turns": 24,
+          "timedOut": true
+        },
+        "pairs": 8,
+        "bucket": "easy_or_single_trap"
+      },
+      "harbor": {
+        "file": "task.preview.toml",
+        "metadata": "difficulty = \"easy\"\ntask_id = \"CS-AUTO-04-poetry-d447da\"\nsource_repository = \"https://github.com/python-poetry/poetry\"\ncommit_sha = \"d447dacd7c4506bedf0686b849e3eb076e1156fc\"\nbucket = \"easy_or_single_trap\"\nreward_mode = \"binary\"\nexported_at = \"2026-12-15T07:32:21Z\"\nproof_traps_count = 2\nproof_alternatives_count = 0\nallow_internet = false"
+      }
+    }
+  ],
+  "rounds": [
+    {
+      "escape": 100,
+      "accuracy": 0,
+      "rejection": 0,
+      "caught": 0,
+      "total": 2
+    },
+    {
+      "escape": 50,
+      "accuracy": 50,
+      "rejection": 0,
+      "caught": 1,
+      "total": 2
+    },
+    {
+      "escape": 0,
+      "accuracy": 100,
+      "rejection": 0,
+      "caught": 2,
+      "total": 2
+    }
+  ],
+  "rules": [
+    {
+      "layer": "L2",
+      "anti_pattern": "仅在入口单个模块局部修补而遗漏跨模块对称调用链",
+      "violated_contract": "局部组合边界与类型不变式被破坏",
+      "guardrail_check": "完成入口修复后沿完整调用链逐层排查所有跨模块对称处理点并保持状态一致"
+    },
+    {
+      "layer": "L1",
+      "anti_pattern": "只修补复现脚本表面现象而未处理核心调用链根因",
+      "violated_contract": "核心功能契约在主流程输入下未满足",
+      "guardrail_check": "先追踪完整调用链与状态入口，确认根因逻辑而非特判单条输入"
+    },
+    {
+      "layer": "L3",
+      "anti_pattern": "修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为",
+      "violated_contract": "周边未改动公开接口出现回归",
+      "guardrail_check": "改动共享函数前先列出所有兄弟调用方，验证既有默认行为保持幂等与兼容"
+    },
+    {
+      "layer": "L3",
+      "anti_pattern": "修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为",
+      "violated_contract": "周边未改动公开接口出现回归",
+      "guardrail_check": "改动共享函数前先列出所有兄弟调用方，验证既有默认行为保持幂等与兼容"
+    },
+    {
+      "layer": "L3",
+      "anti_pattern": "修改共享工具或状态逻辑时无意破坏相邻兄弟接口既有行为",
+      "violated_contract": "周边未改动公开接口出现回归",
+      "guardrail_check": "改动共享函数前先列出所有兄弟调用方，验证既有默认行为保持幂等与兼容"
+    }
+  ],
+  "uniqueRules": 3,
+  "pairs": 4,
+  "uniquePairs": 2
+}

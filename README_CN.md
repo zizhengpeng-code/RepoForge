@@ -15,8 +15,9 @@
 [![Docker Isolated](https://img.shields.io/badge/docker-断网沙箱隔离-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![Host Deps: Zero](https://img.shields.io/badge/宿主机依赖-零第三方包-059669)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Live Studio UI](https://img.shields.io/badge/Studio_UI-点开即用_在线体验-385ec6)](https://zizhengpeng-code.github.io/RepoToTask/)
 
-[English](README.md) · **简体中文** · [系统架构详解](docs/architecture.md) · [外置外挂与档位指南](docs/profiles_and_plugins.md) · [大模型供应商配置](docs/providers.md) · [实用场景示例](examples/README.md)
+[English](README.md) · **简体中文** · [▶ 在线体验工作台](https://zizhengpeng-code.github.io/RepoToTask/) · [可视化工作台说明](docs/studio_ui.md) · [系统架构详解](docs/architecture.md) · [外置外挂与档位指南](docs/profiles_and_plugins.md) · [大模型供应商配置](docs/providers.md) · [实用场景示例](examples/README.md)
 
 </div>
 
@@ -98,7 +99,14 @@ repototask export --format dpo-jsonl --run-dir cs_auto_pipeline/runs/<run_id> --
 repototask snapshot /path/to/local/repo --base-ref HEAD \
   --query "空输入会导致解析器崩溃，应返回空列表且不影响非空输入。" \
   --proof-dir ./proofs --export-harbor ./harbor_tasks
+
+# 场景 G：启动零依赖本地可视化工作台（流水线四飞轮动画 + 单题解剖台 + 协同经验库 + 实时运行控制台）
+repototask ui --runs-dir ./pilot_runs/ext_stage01
+# 或直接运行仓库内一键脚本（无需安装 Node.js）
+./scripts/start_ui.sh
 ```
+
+> 详细界面说明与本地 API 文档见 [可视化工作台说明（docs/studio_ui.md）](docs/studio_ui.md)。
 
 ### 正式导出与离线预览
 

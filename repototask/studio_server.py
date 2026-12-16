@@ -1,0 +1,701 @@
+#!/usr/bin/env python3
+"""Zero-dependency local HTTP + SSE server for RepoToTask Studio (`repototask ui`)."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PIPELINE_DIR = REPO_ROOT / "cs_auto_pipeline"
+UI_DIST_INDEX = Path(__file__).resolve().parent / "ui_dist" / "index.html"
+WEB_DIST_INDEX = REPO_ROOT / "web" / "dist" / "index.html"
+
+_HARBOR_META_RE = re.compile(
+    r"^(task_id|difficulty|source_repository|commit_sha|bucket|reward_mode|"
+    r"exported_at|proof_traps_count|proof_alternatives_count|allow_internet)\s*="
+)
+_ISSUE_RE = re.compile(r"#(\d+)")
+_SAFE_PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_PLACEHOLDER_PREFIXES = ("your_", "<your", "replace_", "change_me", "placeholder", "todo_", "sk-your-", "sk-xxx", "ghp_xxx")
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    try:
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            item = json.loads(line)
+            if isinstance(item, dict):
+                rows.append(item)
+    except (OSError, json.JSONDecodeError):
+        return []
+    return rows
+
+
+def _norm_text(val: str) -> str:
+    return re.sub(r"\s+", " ", (val or "").strip()).lower()
+
+
+def _hash_fields(fields: list[Any]) -> str:
+    payload = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()[:24]
+
+
+def _is_run_dir(path: Path) -> bool:
+    return path.is_dir() and any(
+        (path / name).is_file()
+        for name in ("stage0_report.json", "stage1_report.json", "stage2_report.json", "stage3_report.json")
+    )
+
+
+def discover_run_dirs(base_dir: Path) -> list[dict[str, str]]:
+    """Discover valid run directories under base_dir (or base_dir itself)."""
+    base = base_dir.expanduser().resolve()
+    found: list[Path] = []
+    if _is_run_dir(base):
+        found.append(base)
+    if base.is_dir():
+        for child in sorted(base.iterdir()):
+            if child.is_dir() and _is_run_dir(child) and child not in found:
+                found.append(child)
+            elif child.is_dir() and (child / "runs").is_dir():
+                for nested in sorted((child / "runs").iterdir()):
+                    if _is_run_dir(nested) and nested not in found:
+                        found.append(nested)
+    return [{"id": p.name, "name": p.name, "path": str(p)} for p in found]
+
+
+def _extract_trial(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    total = int(raw.get("ut_total") or 0)
+    passed = int(raw.get("ut_passed") or 0)
+    if total <= 0:
+        return None
+    return {
+        "passed": passed,
+        "total": total,
+        "seconds": round(float(raw.get("elapsed_sec") or 0.0), 1),
+        "turns": int(raw.get("turns_used") or 0),
+        "timedOut": bool(raw.get("timed_out", False)),
+    }
+
+
+def _extract_harbor(run_dir: Path, task_id: str) -> dict[str, str] | None:
+    candidates = [
+        (run_dir / "harbor_formal" / task_id / "task.toml", "task.toml"),
+        (run_dir / "harbor_evolved_preview" / f"{task_id}.preview" / "task.preview.toml", "task.preview.toml"),
+        (run_dir / "harbor_preview" / f"{task_id}.preview" / "task.preview.toml", "task.preview.toml"),
+    ]
+    for fp, fname in candidates:
+        if fp.is_file():
+            try:
+                lines = [
+                    ln for ln in fp.read_text(encoding="utf-8").splitlines()
+                    if _HARBOR_META_RE.match(ln.strip())
+                ]
+                return {"file": fname, "metadata": "\n".join(lines)}
+            except OSError:
+                continue
+    return None
+
+
+def build_run_snapshot(run_dir: Path) -> dict[str, Any]:
+    """Build a sanitized, frontend-compatible snapshot dict from a pipeline run directory."""
+    s0 = _read_json(run_dir / "stage0_report.json") or {}
+    s1 = _read_json(run_dir / "stage1_report.json") or {}
+    s2 = _read_json(run_dir / "stage2_report.json") or {}
+    s3 = _read_json(run_dir / "stage3_report.json") or {}
+    s3_weak = _read_json(run_dir / "stage3_report_qwen.json") or {}
+
+    exec_by_cid = {
+        str(r.get("candidate_id")): r
+        for r in (s1.get("exec_results") or [])
+        if isinstance(r, dict) and r.get("candidate_id")
+    }
+    strong_by_tid = {
+        str(d.get("task_id")): d
+        for d in (s3.get("decisions") or [])
+        if isinstance(d, dict) and d.get("task_id")
+    }
+    weak_by_tid = {
+        str(d.get("task_id")): d
+        for d in (s3_weak.get("decisions") or [])
+        if isinstance(d, dict) and d.get("task_id")
+    }
+
+    tasks: list[dict[str, Any]] = []
+    for idx, t in enumerate(s2.get("tasks") or [], start=1):
+        if not isinstance(t, dict):
+            continue
+        task_id = str(t.get("task_id") or f"TASK-{idx}")
+        cid = str(t.get("candidate_id") or "")
+        cand = exec_by_cid.get(cid, {})
+        ablation = []
+        for k, row in (cand.get("ablation_summary") or {}).items():
+            if not isinstance(row, dict):
+                continue
+            ablation.append({
+                "key": str(k),
+                "file": str(row.get("target") or ""),
+                "passed": int(row.get("passed_f2p_count") or 0),
+                "failed": int(row.get("failed_f2p_count") or 0),
+            })
+        subject = str(t.get("subject") or "")
+        m = _ISSUE_RE.search(subject)
+        issue = m.group(1) if m else str(idx)
+        status = str(t.get("status") or "UNKNOWN")
+
+        strong_dec = strong_by_tid.get(task_id, {})
+        weak_dec = weak_by_tid.get(task_id, {})
+        strong_trial = _extract_trial(strong_dec.get("astra") or strong_dec.get("strong"))
+        weak_trial = _extract_trial(weak_dec.get("qwen") or strong_dec.get("qwen") or weak_dec.get("weak"))
+
+        tests_payload = None
+        if status != "REJECT" and strong_trial and weak_trial:
+            tests_payload = {
+                "strong": strong_trial,
+                "weak": weak_trial,
+                "pairs": int(t.get("n_pair_uts") or 0),
+                "bucket": str(t.get("bucket") or "default"),
+            }
+        harbor = _extract_harbor(run_dir, task_id) if status != "REJECT" else None
+        tasks.append({
+            "repo": str(t.get("repo") or ""),
+            "issue": issue,
+            "id": task_id,
+            "status": status,
+            "ablation": ablation,
+            "tests": tests_payload,
+            "harbor": harbor,
+        })
+
+    # Stage 4 coevolution rounds (pick first task that has coevolution round reports)
+    rounds: list[dict[str, Any]] = []
+    round_reports: list[dict[str, Any]] = []
+    tasks_root = run_dir / "tasks"
+    if tasks_root.is_dir():
+        for tdir in sorted(tasks_root.iterdir()):
+            coevo_dir = tdir / "coevolution"
+            if not coevo_dir.is_dir():
+                continue
+            rfiles = sorted(coevo_dir.glob("round_*/coevolution_report.json"))
+            if not rfiles:
+                continue
+            loaded = [r for fp in rfiles if (r := _read_json(fp)) is not None]
+            if loaded:
+                round_reports = loaded
+                metrics_seq = [loaded[0].get("verifier_metrics") or {}] + [
+                    r.get("after_verifier_metrics") or {} for r in loaded
+                ]
+                for m in metrics_seq:
+                    counts = m.get("counts") if isinstance(m.get("counts"), dict) else {}
+                    rounds.append({
+                        "escape": round(float(m.get("escape_rate") or 0.0) * 100, 1),
+                        "accuracy": round(float(m.get("verifier_accuracy") or 0.0) * 100, 1),
+                        "rejection": round(float(m.get("false_rejection_rate") or 0.0) * 100, 1),
+                        "caught": int(counts.get("TN_CAUGHT") or 0),
+                        "total": int(m.get("buggy_rollouts") or 0),
+                    })
+                break
+
+    # Experience bank & hard negatives (strictly redacted: no patches or paths)
+    raw_rules = _read_jsonl(run_dir / "coevolution" / "experience_bank.jsonl")
+    rules = []
+    rule_hashes = set()
+    for r in raw_rules:
+        layer = str(r.get("layer") or "L1")
+        anti = str(r.get("anti_pattern") or "").strip()
+        contract = str(r.get("violated_contract") or "").strip()
+        guard = str(r.get("guardrail_check") or "").strip()
+        if not (anti or contract or guard):
+            continue
+        rules.append({
+            "layer": layer,
+            "anti_pattern": anti,
+            "violated_contract": contract,
+            "guardrail_check": guard,
+        })
+        rule_hashes.add(_hash_fields([layer, _norm_text(anti), _norm_text(contract), _norm_text(guard)]))
+
+    raw_pairs = _read_jsonl(run_dir / "coevolution" / "hard_negatives.jsonl")
+    pair_hashes = set()
+    for p in raw_pairs:
+        pair_hashes.add(_hash_fields([
+            str(p.get("task_id") or ""),
+            _norm_text(str(p.get("instruction") or "")),
+            str(p.get("chosen_patch") or "").replace("\r\n", "\n").strip(),
+            str(p.get("rejected_patch") or "").replace("\r\n", "\n").strip(),
+        ]))
+
+    static_reports = s1.get("static_reports") or []
+    commits_scanned = sum(
+        int((x.get("funnel") or {}).get("commits_scanned") or 0)
+        for x in static_reports if isinstance(x, dict)
+    )
+    static_passed = sum(
+        int((x.get("funnel") or {}).get("static_passed") or 0)
+        for x in static_reports if isinstance(x, dict)
+    )
+    funnel = [
+        commits_scanned,
+        static_passed,
+        int(s1.get("probed_count") or 0),
+        int(s1.get("passed_stage1_count") or 0),
+    ]
+    repos = [str(r.get("repo") or "") for r in (s0.get("repos") or []) if isinstance(r, dict) and r.get("repo")]
+    times = []
+    for rep in [s0, s1, s2, s3, *round_reports]:
+        ts = str(rep.get("generated_at") or "")
+        if len(ts) >= 19:
+            times.append(ts[11:19])
+
+    return {
+        "runName": run_dir.name,
+        "repos": repos,
+        "funnel": funnel,
+        "times": times,
+        "tasks": tasks,
+        "rounds": rounds,
+        "rules": rules,
+        "uniqueRules": len(rule_hashes),
+        "pairs": len(raw_pairs),
+        "uniquePairs": len(pair_hashes),
+    }
+
+
+def list_profiles() -> list[dict[str, str]]:
+    """List available pipeline profiles from cs_auto_pipeline/profiles."""
+    prof_dir = PIPELINE_DIR / "profiles"
+    out: list[dict[str, str]] = []
+    if not prof_dir.is_dir():
+        return out
+    for fp in sorted(prof_dir.glob("*.json")):
+        data = _read_json(fp) or {}
+        out.append({
+            "name": fp.stem,
+            "description": str(data.get("description") or fp.stem),
+        })
+    return out
+
+
+def _secret_configured(env: dict[str, str], keys: tuple[str, ...]) -> bool:
+    for k in keys:
+        val = (env.get(k) or "").strip()
+        if not val:
+            continue
+        low = val.lower()
+        if any(low.startswith(p) for p in _PLACEHOLDER_PREFIXES):
+            continue
+        return True
+    return False
+
+
+def collect_doctor_status() -> dict[str, Any]:
+    """Return redacted local environment diagnostics (never exposes secret values)."""
+    docker_bin = shutil.which("docker")
+    base_image_ok = False
+    if docker_bin:
+        try:
+            proc = subprocess.run(
+                ["docker", "image", "inspect", "repototask-base:v1"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            base_image_ok = proc.returncode == 0
+            if not base_image_ok:
+                proc2 = subprocess.run(
+                    ["docker", "image", "inspect", "repoforge-base:v1"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                )
+                base_image_ok = proc2.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            base_image_ok = False
+
+    env = dict(os.environ)
+    env_file = REPO_ROOT / ".env"
+    if env_file.is_file():
+        try:
+            for raw in env_file.read_text(encoding="utf-8").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                env.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+        except OSError:
+            pass
+
+    gh_ok = _secret_configured(env, ("GITHUB_TOKEN", "GH_TOKEN"))
+    llm_ok = _secret_configured(
+        env,
+        ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "REPOTOTASK_API_KEY", "LLM_API_KEY"),
+    )
+    return {
+        "python": {
+            "ok": sys.version_info >= (3, 10),
+            "version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
+        },
+        "docker": {
+            "ok": bool(docker_bin),
+            "baseImageReady": base_image_ok,
+        },
+        "githubToken": {"configured": gh_ok},
+        "llmGateway": {
+            "configured": llm_ok,
+            "baseUrl": (env.get("REPOTOTASK_LLM_BASE_URL") or env.get("LLM_BASE_URL") or "").strip(),
+        },
+        "profiles": list_profiles(),
+    }
+
+
+class JobManager:
+    """Manage background `repototask run` subprocesses with SSE log broadcasting."""
+
+    def __init__(self, default_runs_dir: Path) -> None:
+        self.default_runs_dir = default_runs_dir
+        self._lock = threading.Lock()
+        self._jobs: dict[str, dict[str, Any]] = {}
+
+    def list_jobs(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                {
+                    "id": j["id"],
+                    "repo": j["repo"],
+                    "profile": j["profile"],
+                    "status": j["status"],
+                    "returncode": j["returncode"],
+                    "startedAt": j["startedAt"],
+                    "command": j["command"],
+                    "logCount": len(j["logs"]),
+                }
+                for j in reversed(list(self._jobs.values()))
+            ]
+
+    def start_job(self, payload: dict[str, Any]) -> dict[str, Any]:
+        repo = str(payload.get("repo") or "").strip()
+        if not repo or any(ch in repo for ch in ("\n", "\r", ";", "|", "&", "`", "$")):
+            raise ValueError("Invalid repository argument")
+
+        profile = str(payload.get("profile") or "general_tiered").strip()
+        if not _SAFE_PROFILE_RE.match(profile):
+            raise ValueError("Invalid profile name")
+
+        depth = max(1, min(1000, int(payload.get("depth") or 200)))
+        lang = str(payload.get("promptLang") or "zh").strip()
+        if lang not in ("zh", "en"):
+            lang = "zh"
+
+        skip_eval = bool(payload.get("skipEval", False))
+        coevo_rounds = max(0, min(5, int(payload.get("coevolutionRounds") or 0)))
+
+        cmd = [
+            sys.executable,
+            "-m",
+            "repototask",
+            "run",
+            repo,
+            "--profile",
+            profile,
+            "--depth",
+            str(depth),
+            "--prompt-lang",
+            lang,
+            "--runs-dir",
+            str(self.default_runs_dir),
+        ]
+        if skip_eval:
+            cmd.append("--skip-eval")
+        if coevo_rounds > 0:
+            cmd.extend(["--coevolution-rounds", str(coevo_rounds)])
+
+        job_id = uuid.uuid4().hex[:10]
+        cond = threading.Condition()
+        job: dict[str, Any] = {
+            "id": job_id,
+            "repo": repo,
+            "profile": profile,
+            "status": "running",
+            "returncode": None,
+            "startedAt": time.strftime("%H:%M:%S"),
+            "command": " ".join(["repototask", *cmd[3:]]),
+            "logs": [f"$ repototask {' '.join(cmd[3:])}"],
+            "cond": cond,
+            "proc": None,
+        }
+        with self._lock:
+            self._jobs[job_id] = job
+
+        def _runner() -> None:
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(REPO_ROOT),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                )
+                job["proc"] = proc
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    line = raw.rstrip("\r\n")
+                    with cond:
+                        job["logs"].append(line)
+                        cond.notify_all()
+                rc = proc.wait()
+                with cond:
+                    if job["status"] != "stopped":
+                        job["status"] = "completed" if rc == 0 else "failed"
+                    job["returncode"] = rc
+                    job["logs"].append(f"[exit code: {rc}]")
+                    cond.notify_all()
+            except Exception as exc:  # pragma: no cover
+                with cond:
+                    job["status"] = "failed"
+                    job["returncode"] = -1
+                    job["logs"].append(f"[error] {exc}")
+                    cond.notify_all()
+
+        threading.Thread(target=_runner, daemon=True).start()
+        return {
+            "id": job_id,
+            "status": "running",
+            "command": job["command"],
+        }
+
+    def stop_job(self, job_id: str) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if not job:
+            return False
+        proc = job.get("proc")
+        cond: threading.Condition = job["cond"]
+        with cond:
+            job["status"] = "stopped"
+            job["logs"].append("[stopped by user]")
+            cond.notify_all()
+        if proc and proc.poll() is None:
+            proc.terminate()
+        return True
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+
+def _locate_ui_html() -> Path | None:
+    if UI_DIST_INDEX.is_file():
+        return UI_DIST_INDEX
+    if WEB_DIST_INDEX.is_file():
+        return WEB_DIST_INDEX
+    return None
+
+
+def make_handler(runs_dir: Path, jobs: JobManager) -> type[BaseHTTPRequestHandler]:
+    """Create an HTTP handler bound to the given runs_dir and JobManager."""
+    resolved_runs = runs_dir.expanduser().resolve()
+
+    class StudioHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+        def _send_json(self, data: Any, status: int = HTTPStatus.OK) -> None:
+            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_html(self, html_bytes: bytes, status: int = HTTPStatus.OK) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html_bytes)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(html_bytes)
+
+        def _resolve_target_run(self, query: dict[str, list[str]]) -> Path | None:
+            run_id = (query.get("run") or [""])[0].strip()
+            available = discover_run_dirs(resolved_runs)
+            if run_id:
+                for item in available:
+                    if item["id"] == run_id:
+                        return Path(item["path"])
+            if available:
+                return Path(available[0]["path"])
+            return resolved_runs if _is_run_dir(resolved_runs) else None
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+            query = urllib.parse.parse_qs(parsed.query)
+
+            if path in ("/", "/index.html"):
+                ui_fp = _locate_ui_html()
+                if ui_fp is None:
+                    msg = (
+                        "<!doctype html><html><body style='font-family:sans-serif;padding:32px'>"
+                        "<h2>RepoToTask Studio UI 未编译</h2>"
+                        "<p>请先在 <code>web/</code> 目录执行 <code>npm install &amp;&amp; npm run build</code>。</p>"
+                        "</body></html>"
+                    ).encode("utf-8")
+                    self._send_html(msg, HTTPStatus.SERVICE_UNAVAILABLE)
+                    return
+                self._send_html(ui_fp.read_bytes())
+                return
+
+            if path == "/api/health":
+                self._send_json({"ok": True, "runsDir": str(resolved_runs)})
+                return
+
+            if path == "/api/runs":
+                self._send_json({"runs": discover_run_dirs(resolved_runs)})
+                return
+
+            if path == "/api/snapshot":
+                target = self._resolve_target_run(query)
+                if target is None:
+                    self._send_json({"error": "No valid run directory found", "runs": []}, HTTPStatus.NOT_FOUND)
+                    return
+                snap = build_run_snapshot(target)
+                snap["availableRuns"] = [r["id"] for r in discover_run_dirs(resolved_runs)]
+                self._send_json(snap)
+                return
+
+            if path == "/api/doctor":
+                self._send_json(collect_doctor_status())
+                return
+
+            if path == "/api/profiles":
+                self._send_json({"profiles": list_profiles()})
+                return
+
+            if path == "/api/jobs":
+                self._send_json({"jobs": jobs.list_jobs()})
+                return
+
+            if path.startswith("/api/jobs/") and path.endswith("/stream"):
+                job_id = path.split("/")[3]
+                job = jobs.get_job(job_id)
+                if job is None:
+                    self._send_json({"error": "Job not found"}, HTTPStatus.NOT_FOUND)
+                    return
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "keep-alive")
+                self.end_headers()
+                cond: threading.Condition = job["cond"]
+                idx = 0
+                try:
+                    while True:
+                        with cond:
+                            while idx >= len(job["logs"]) and job["status"] == "running":
+                                cond.wait(timeout=1.0)
+                            batch = job["logs"][idx:]
+                            idx = len(job["logs"])
+                            status = job["status"]
+                        for line in batch:
+                            event = json.dumps({"line": line, "status": status}, ensure_ascii=False)
+                            self.wfile.write(f"data: {event}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                        if status != "running":
+                            done = json.dumps({"done": True, "status": status, "returncode": job["returncode"]})
+                            self.wfile.write(f"event: done\ndata: {done}\n\n".encode("utf-8"))
+                            self.wfile.flush()
+                            break
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                return
+
+            self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+        def do_POST(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path
+
+            if path == "/api/jobs":
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(min(length, 65536)) if length > 0 else b"{}"
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("JSON body must be an object")
+                    res = jobs.start_job(payload)
+                    self._send_json(res, HTTPStatus.CREATED)
+                except (ValueError, json.JSONDecodeError) as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+
+            if path.startswith("/api/jobs/") and path.endswith("/stop"):
+                job_id = path.split("/")[3]
+                ok = jobs.stop_job(job_id)
+                self._send_json({"stopped": ok}, HTTPStatus.OK if ok else HTTPStatus.NOT_FOUND)
+                return
+
+            self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+    return StudioHandler
+
+
+def serve_studio(
+    runs_dir: Path,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    open_browser: bool = True,
+) -> int:
+    """Start the local RepoToTask Studio HTTP server."""
+    jobs = JobManager(default_runs_dir=runs_dir.expanduser().resolve())
+    handler = make_handler(runs_dir, jobs)
+    server = ThreadingHTTPServer((host, port), handler)
+    actual_port = server.server_address[1]
+    url = f"http://{host}:{actual_port}"
+    print(f"RepoToTask Studio running at {url}")
+    print(f"  runs-dir : {runs_dir.expanduser().resolve()}")
+    print("  press Ctrl+C to stop")
+    if open_browser:
+        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping RepoToTask Studio...")
+    finally:
+        server.server_close()
+    return 0

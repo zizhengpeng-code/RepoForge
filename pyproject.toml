@@ -46,6 +46,9 @@ repototask = "repototask.cli:main"
 include = ["repototask*", "cs_auto_pipeline*", "external_deps*"]
 
 [tool.setuptools.package-data]
+repototask = [
+    "ui_dist/*.html",
+]
 cs_auto_pipeline = [
     "profiles/*.json",
     "runtime.example.json",

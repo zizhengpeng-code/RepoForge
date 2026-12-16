@@ -28,6 +28,11 @@ cs_auto_pipeline/runs/demo_*
 cs_auto_pipeline/runs/pilot_*
 cs_auto_pipeline/runs/snapshots/
 
+# Frontend build & dependencies
+web/node_modules/
+web/dist/
+web/preview/
+
 # Editors & OS files
 .vscode/
 .idea/

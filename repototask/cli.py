@@ -311,6 +311,18 @@ def cmd_profiles(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ui(args: argparse.Namespace) -> int:
+    from repototask.studio_server import serve_studio
+
+    runs_dir = Path(_resolve_caller_path(args.runs_dir)) if args.runs_dir else (Path.cwd() / "pilot_runs")
+    return serve_studio(
+        runs_dir,
+        host=args.host,
+        port=args.port,
+        open_browser=not args.no_browser,
+    )
+
+
 def _dispatch_subprocess(
     script: str,
     args: argparse.Namespace,
@@ -595,15 +607,26 @@ def build_parser() -> argparse.ArgumentParser:
         ],
     )
     _add_sub(sub, "verify", "Run the 6-gate zero-network self-test suite", [])
+    _add_sub(
+        sub,
+        "ui",
+        "Launch the local zero-dependency RepoToTask Studio web UI",
+        [
+            ("--runs-dir", {"default": None, "help": "Pipeline runs directory (default: ./pilot_runs)"}),
+            ("--host", {"default": "127.0.0.1", "help": "Bind host address (default: 127.0.0.1)"}),
+            ("--port", {"type": int, "default": 8765, "help": "Bind port (default: 8765)"}),
+            ("--no-browser", {"action": "store_true", "help": "Do not automatically open the browser"}),
+        ],
+    )
     return p
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args, passthrough = parser.parse_known_args(list(argv) if argv is not None else None)
-    if args.command in ("doctor", "init", "profiles", "verify") and passthrough:
+    if args.command in ("doctor", "init", "profiles", "verify", "ui") and passthrough:
         parser.error(f"unrecognized arguments for '{args.command}': {' '.join(passthrough)}")
-    direct = {"doctor": cmd_doctor, "init": cmd_init, "profiles": cmd_profiles}
+    direct = {"doctor": cmd_doctor, "init": cmd_init, "profiles": cmd_profiles, "ui": cmd_ui}
     if args.command in direct:
         return direct[args.command](args)
     if args.command == "verify":

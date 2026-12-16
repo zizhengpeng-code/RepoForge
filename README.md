@@ -15,8 +15,9 @@
 [![Docker Isolated](https://img.shields.io/badge/docker-air--gapped%20sandbox-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![Host Deps: Zero](https://img.shields.io/badge/host%20deps-stdlib%20only-059669)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Live Studio UI](https://img.shields.io/badge/Studio_UI-Live_Demo-385ec6)](https://zizhengpeng-code.github.io/RepoToTask/)
 
-**English** · [简体中文](README_CN.md) · [Architecture](docs/architecture.md) · [External Plug-ins](docs/profiles_and_plugins.md) · [Providers](docs/providers.md) · [Examples](examples/README.md)
+**English** · [简体中文](README_CN.md) · [▶ Live Studio UI](https://zizhengpeng-code.github.io/RepoToTask/) · [Studio UI Guide](docs/studio_ui.md) · [Architecture](docs/architecture.md) · [External Plug-ins](docs/profiles_and_plugins.md) · [Providers](docs/providers.md) · [Examples](examples/README.md)
 
 </div>
 
@@ -98,7 +99,14 @@ repototask export --format dpo-jsonl --run-dir cs_auto_pipeline/runs/<run_id> --
 repototask snapshot /path/to/local/repo --base-ref HEAD \
   --query "Empty input crashes parser; return [] without changing non-empty behavior." \
   --proof-dir ./proofs --export-harbor ./harbor_tasks
+
+# G) Launch the Zero-Dependency Local Studio UI (Interactive Pipeline & 4 Flywheels, Task Inspector, Experience Bank, Live SSE Runner)
+repototask ui --runs-dir ./pilot_runs/ext_stage01
+# Or use the one-command launcher script (no Node.js required at runtime)
+./scripts/start_ui.sh
 ```
+
+> See [Studio UI Guide (`docs/studio_ui.md`)](docs/studio_ui.md) for architecture, screenshots/views, local REST/SSE endpoints, and frontend dev commands.
 
 ### Verified export and offline preview
 
