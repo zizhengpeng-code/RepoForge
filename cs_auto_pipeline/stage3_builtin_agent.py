@@ -304,6 +304,7 @@ def run_agent(
     experience_text: str = "",
     enable_cache: bool = True,
     timeout_sec: int = 900,
+    explore_ratio: float = 2.0 / 3.0,
 ) -> int:
     base_url, api_key = (os.environ.get("ANTHROPIC_BASE_URL") or "").strip(), (os.environ.get("ANTHROPIC_API_KEY") or "local-proxy-only").strip()
     if not base_url:
@@ -317,12 +318,14 @@ def run_agent(
         "cache_creation_input_tokens": 0,
     }, 0, ""
 
-    # Runtime anti-0-edit budget fences & lightweight StuckDetector (OpenHands / SWE-agent pattern).
+    # Runtime two-phase anti-0-edit fence (default 2/3 explore + 1/3 mandatory answer phase, e.g. 40m/20m on 60m)
+    # plus lightweight StuckDetector (OpenHands / SWE-agent pattern).
     t_start = time.monotonic()
-    soft_turn = min(10, max(4, max_turns // 4))
-    hard_turn = min(16, max(6, max_turns // 2))
-    soft_sec = max(30.0, float(timeout_sec) * 0.40) if timeout_sec > 0 else float("inf")
-    hard_sec = max(60.0, float(timeout_sec) * 0.65) if timeout_sec > 0 else float("inf")
+    eff_ratio = min(0.90, max(0.20, float(explore_ratio)))
+    soft_turn = max(4, int(round(max_turns * 0.40)))
+    hard_turn = max(6, int(round(max_turns * eff_ratio)))
+    soft_sec = max(30.0, float(timeout_sec) * 0.42) if timeout_sec > 0 else float("inf")
+    hard_sec = max(60.0, float(timeout_sec) * eff_ratio) if timeout_sec > 0 else float("inf")
     has_edited = False
     last_nudge_turn = 0
     empty_guard_used = 0
@@ -376,9 +379,10 @@ def run_agent(
             tname, tid = str(tu.get("name") or ""), tu.get("id") or ""
             tinp = tu.get("input") if isinstance(tu.get("input"), dict) else {}
             if not has_edited and tname in ("search_text", "list_files") and (turn >= hard_turn or elapsed >= hard_sec):
-                pct = int(min(100, round(100.0 * elapsed / max(1.0, float(timeout_sec))))) if timeout_sec > 0 else 0
+                rem_min = max(0.0, (float(timeout_sec) - elapsed) / 60.0) if timeout_sec > 0 else 0.0
                 out_txt = (
-                    f"[Exploration Budget Reached] Turn {turn}/{max_turns} ({pct}% time elapsed) with 0 code edits. "
+                    f"[Answer Phase Locked] Exploration phase ended (turn {turn}/{max_turns}, "
+                    f"{elapsed / 60.0:.1f}m elapsed, ~{rem_min:.0f}m left for answering) with 0 code edits. "
                     "Further search_text/list_files calls are blocked until you apply a concrete fix with "
                     "edit_file or write_file, then verify with `python reproduce_issue.py`."
                 )
@@ -447,6 +451,7 @@ def main():
         ("--protected-paths", {"default": ",".join(DEFAULT_PROTECTED_PATHS)}),
         ("--experience-file", {"default": ""}),
         ("--timeout-sec", {"type": int, "default": 900}),
+        ("--explore-ratio", {"type": float, "default": 2.0 / 3.0}),
         ("--disable-cache", {"action": "store_true"}),
     ]:
         ap.add_argument(f, **kw)
@@ -454,7 +459,7 @@ def main():
     if a.protected_paths:
         PROTECTED_PATHS = tuple(p.strip() for p in a.protected_paths.split(",") if p.strip())
     exp_text = Path(a.experience_file).read_text(encoding="utf-8", errors="ignore") if (a.experience_file and Path(a.experience_file).is_file()) else ""
-    sys.exit(run_agent(a.model, a.max_turns, a.instruction, experience_text=exp_text, enable_cache=not a.disable_cache, timeout_sec=a.timeout_sec))
+    sys.exit(run_agent(a.model, a.max_turns, a.instruction, experience_text=exp_text, enable_cache=not a.disable_cache, timeout_sec=a.timeout_sec, explore_ratio=a.explore_ratio))
 
 
 if __name__ == "__main__":

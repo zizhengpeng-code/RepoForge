@@ -361,6 +361,7 @@ def main() -> None:
     ap.add_argument("--cluster-size", choices=(2, 3), type=int, default=2)
     ap.add_argument("--anchor-sha", default=None)
     ap.add_argument("--stage3-mode", choices=("cheap_first", "astra_only"), default="cheap_first")
+    ap.add_argument("--max-turns", type=int, default=None, help="Override Stage 3 max turns (defaults to CS_DEFAULT_MAX_TURNS or profile)")
     ap.add_argument("--profile", default="general_tiered")
     ap.add_argument("--bucket-mode", choices=("strict_reject", "tiered_archive"), default=None)
     ap.add_argument("--target-frozen", type=int, default=0)
@@ -452,9 +453,11 @@ def main() -> None:
         max_workers=a.stage2_workers,
     )
     if not a.skip_stage3:
+        env_mt = (os.environ.get("CS_DEFAULT_MAX_TURNS") or "").strip()
+        eff_max_turns = int(a.max_turns) if a.max_turns else (int(env_mt) if env_mt.isdigit() else int(prof.params.get("max_turns", 55)))
         run_stage3(
             run_dir,
-            max_turns=int(prof.params.get("max_turns", 55)),
+            max_turns=eff_max_turns,
             max_astra=a.max_astra,
             mode=a.stage3_mode,
             profile=prof,
