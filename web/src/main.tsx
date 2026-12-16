@@ -148,6 +148,9 @@ function App() {
   const { snapshot, runs, activeRun, selectRun, refresh, isLive, loading } = useLiveSnapshot()
   const { jobs, activeJob, pollJobs } = useLiveJobs()
   const runningJobs = jobs.filter((j) => j.status === 'running')
+  const [dismissedJobId, setDismissedJobId] = useState<string | null>(null)
+  const bannerJob =
+    runningJobs[0] || (activeJob && activeJob.id !== dismissedJobId ? activeJob : null)
   const target = selected ?? 'S4'
   function launchFromStage(stage: Target) {
     if (stage === 'S0' || stage === 'S1' || stage === 'S2') {
@@ -251,25 +254,32 @@ function App() {
             ))}
           </nav>
           <div className="actions flex items-center ml-auto">
-            {runningJobs.length > 0 && activeJob && (
+            {bannerJob && (
               <button
                 type="button"
                 className="header-live-pill inline-flex items-center mono"
+                data-status={bannerJob.status}
                 onClick={() => {
-                  if (view !== 'network') {
-                    select(activeJob.currentStage as Target)
+                  if (bannerJob.status === 'running' && view !== 'network') {
+                    select(bannerJob.currentStage as Target)
                     navigate('network')
                   } else {
                     navigate('run')
                   }
                 }}
-                title={`${runningJobs.map((j) => `[${j.currentStage}] ${j.action} ${j.repo}`).join(' | ')}（点击切换流水线总览 / 控制台）`}
+                title={`${bannerJob.latestLine}（点击查看详情）`}
               >
-                <span className="live-dot" />
+                <span className="live-dot" data-status={bannerJob.status} />
                 <span>
                   {runningJobs.length > 1
                     ? `并行运行 ×${runningJobs.length}`
-                    : `运行中 · ${activeJob.currentStage}`}
+                    : bannerJob.status === 'running'
+                      ? `运行中 · ${bannerJob.currentStage}`
+                      : bannerJob.status === 'completed'
+                        ? `已完成 · ${bannerJob.action}`
+                        : bannerJob.status === 'stopped'
+                          ? `已停止 · ${bannerJob.action}`
+                          : `失败 (码 ${bannerJob.returncode ?? '?'}) · 看原因`}
                 </span>
               </button>
             )}
@@ -342,28 +352,47 @@ function App() {
               </div>
             </div>
           </section>
-          {activeJob && activeJob.status === 'running' && (
-            <div className="live-strip">
+          {bannerJob && (
+            <div className="live-strip" data-status={bannerJob.status}>
               <div className="bar flex items-center justify-between gap-3">
                 <button
                   type="button"
                   className="live-strip-btn flex items-center min-w-0"
                   onClick={() => navigate('run')}
                 >
-                  <span className="live-dot" />
+                  <span className="live-dot" data-status={bannerJob.status} />
                   <strong className="mono shrink-0">
-                    正在执行 [{activeJob.currentStage}] {activeJob.action} · {activeJob.repo} ·{' '}
-                    {Math.round(activeJob.elapsedSec ?? 0)}s
+                    {bannerJob.status === 'running'
+                      ? `正在执行 [${bannerJob.currentStage}]`
+                      : bannerJob.status === 'completed'
+                        ? '✓ 已完成'
+                        : bannerJob.status === 'stopped'
+                          ? '■ 已停止'
+                          : `✕ 执行失败 (退出码 ${bannerJob.returncode ?? '?'})`}{' '}
+                    {bannerJob.action} · {bannerJob.repo} · {Math.round(bannerJob.elapsedSec ?? 0)}s
                   </strong>
-                  <span className="mono truncate text-[var(--muted)]">{activeJob.latestLine}</span>
+                  <span className="mono truncate text-[var(--muted)]">{bannerJob.latestLine}</span>
                 </button>
-                <button
-                  type="button"
-                  className="run-track-btn shrink-0"
-                  onClick={() => navigate('run')}
-                >
-                  查看实时日志 ↗
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    className="run-track-btn"
+                    onClick={() => navigate('run')}
+                  >
+                    {bannerJob.status === 'failed' ? '查看报错日志 ↗' : '查看实时日志 ↗'}
+                  </button>
+                  {bannerJob.status !== 'running' && (
+                    <button
+                      type="button"
+                      className="map-refresh-btn"
+                      aria-label="关闭任务提示"
+                      title="关闭提示"
+                      onClick={() => setDismissedJobId(bannerJob.id)}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}

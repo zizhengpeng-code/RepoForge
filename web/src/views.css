@@ -591,6 +591,17 @@
   flex-shrink: 0;
   animation: livePulse 1.4s ease-in-out infinite;
 }
+.live-dot[data-status='completed'] {
+  animation: none;
+}
+.live-dot[data-status='failed'] {
+  background: var(--negative);
+  animation: none;
+}
+.live-dot[data-status='stopped'] {
+  background: var(--warning);
+  animation: none;
+}
 @keyframes livePulse {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--positive) 55%, transparent); }
   50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--positive) 0%, transparent); }
@@ -608,9 +619,27 @@
   background: color-mix(in srgb, var(--positive) 12%, var(--panel));
   border: 1px solid color-mix(in srgb, var(--positive) 40%, transparent);
 }
+.header-live-pill[data-status='failed'] {
+  color: var(--negative);
+  background: color-mix(in srgb, var(--negative) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--negative) 42%, transparent);
+}
+.header-live-pill[data-status='stopped'] {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--warning) 42%, transparent);
+}
 .live-strip {
   border-bottom: 1px solid color-mix(in srgb, var(--positive) 30%, var(--rule));
   background: color-mix(in srgb, var(--positive) 8%, var(--panel));
+}
+.live-strip[data-status='failed'] {
+  border-bottom-color: color-mix(in srgb, var(--negative) 35%, var(--rule));
+  background: color-mix(in srgb, var(--negative) 9%, var(--panel));
+}
+.live-strip[data-status='stopped'] {
+  border-bottom-color: color-mix(in srgb, var(--warning) 35%, var(--rule));
+  background: color-mix(in srgb, var(--warning) 9%, var(--panel));
 }
 .live-strip .bar {
   height: 40px;
