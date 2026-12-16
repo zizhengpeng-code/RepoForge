@@ -36,7 +36,8 @@ type Props = {
   refresh: () => void
   isLive: boolean
   loading: boolean
-  activeJob?: LiveJob | null
+  runningJobs?: LiveJob[]
+  onSelectJob?: (jobId: string) => void
 }
 
 function activeLines(target: Target | null) {
@@ -114,7 +115,8 @@ export function MetroMap({
   refresh,
   isLive,
   loading,
-  activeJob,
+  runningJobs = [],
+  onSelectJob,
 }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
@@ -275,12 +277,13 @@ export function MetroMap({
                 const Icon = symbols[id]
                 const loopFocus = focus && isLoop(focus) ? focus : null
                 const dim = loopFocus && !ends[loopFocus].includes(id)
-                const isRunningHere = activeJob?.status === 'running' && activeJob.currentStage === id
-                const runningIdx =
-                  activeJob?.status === 'running'
-                    ? stationIds.indexOf(activeJob.currentStage as (typeof stationIds)[number])
-                    : -1
-                const isPassedBefore = runningIdx > 0 && i < runningIdx
+                const stageJobs = runningJobs.filter((j) => j.currentStage === id)
+                const isRunningHere = stageJobs.length > 0
+                const maxRunningIdx = runningJobs.reduce(
+                  (acc, j) => Math.max(acc, stationIds.indexOf(j.currentStage as (typeof stationIds)[number])),
+                  -1,
+                )
+                const isPassedBefore = maxRunningIdx > 0 && i < maxRunningIdx && !isRunningHere
                 return (
                   <button
                     key={id}
@@ -307,8 +310,35 @@ export function MetroMap({
                     {isRunningHere && (
                       <span className="live-stage-tag mono">
                         <i />
-                        执行中 · {Math.round(activeJob.elapsedSec ?? 0)}s
+                        {stageJobs.length > 1
+                          ? `并行 ×${stageJobs.length}`
+                          : `执行中 · ${Math.round(stageJobs[0].elapsedSec ?? 0)}s`}
                       </span>
+                    )}
+                    {isRunningHere && (
+                      <div className="stage-hover-popover" role="tooltip">
+                        <div className="popover-head mono">
+                          <span>{stageName(id) || specs[id].name} · 并行任务 ({stageJobs.length})</span>
+                        </div>
+                        {stageJobs.map((j) => (
+                          <div
+                            key={j.id}
+                            className="popover-job-row"
+                            onClick={(ev) => {
+                              ev.stopPropagation()
+                              onSelectJob?.(j.id)
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2 mono">
+                              <strong>
+                                {j.action} · {j.repo}
+                              </strong>
+                              <span>{Math.round(j.elapsedSec ?? 0)}s</span>
+                            </div>
+                            <div className="popover-job-line mono">{j.latestLine}</div>
+                          </div>
+                        ))}
+                      </div>
                     )}
                     <span className="stage-name mono">{stageName(id)}</span>
                     <span className="stop">

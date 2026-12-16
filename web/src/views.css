@@ -682,6 +682,56 @@
 .station.live-done .stop {
   border-color: var(--positive);
 }
+.stage-hover-popover {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 280px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 14px 32px -10px rgba(0, 0, 0, 0.22);
+  text-align: left;
+  z-index: 40;
+}
+.station.live-running:hover .stage-hover-popover,
+.station.live-running:focus-within .stage-hover-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.popover-head {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--positive);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rule);
+}
+.popover-job-row {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.popover-job-row:hover {
+  border-color: var(--positive);
+}
+.popover-job-line {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .run-track-btn {
   height: 26px;
   padding: 0 10px;

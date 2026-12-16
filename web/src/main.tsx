@@ -146,7 +146,8 @@ function App() {
   const [hover, setHover] = useState<Target | null>(null)
   const [selected, setSelected] = useState<Target | null>(null)
   const { snapshot, runs, activeRun, selectRun, refresh, isLive, loading } = useLiveSnapshot()
-  const { activeJob, pollJobs } = useLiveJobs()
+  const { jobs, activeJob, pollJobs } = useLiveJobs()
+  const runningJobs = jobs.filter((j) => j.status === 'running')
   const target = selected ?? 'S4'
   function launchFromStage(stage: Target) {
     if (stage === 'S0' || stage === 'S1' || stage === 'S2') {
@@ -250,7 +251,7 @@ function App() {
             ))}
           </nav>
           <div className="actions flex items-center ml-auto">
-            {activeJob && activeJob.status === 'running' && (
+            {runningJobs.length > 0 && activeJob && (
               <button
                 type="button"
                 className="header-live-pill inline-flex items-center mono"
@@ -262,10 +263,14 @@ function App() {
                     navigate('run')
                   }
                 }}
-                title={`${activeJob.latestLine}（点击切换流水线总览 / 运行控制台）`}
+                title={`${runningJobs.map((j) => `[${j.currentStage}] ${j.action} ${j.repo}`).join(' | ')}（点击切换流水线总览 / 控制台）`}
               >
                 <span className="live-dot" />
-                <span>运行中 · {activeJob.currentStage}</span>
+                <span>
+                  {runningJobs.length > 1
+                    ? `并行运行 ×${runningJobs.length}`
+                    : `运行中 · ${activeJob.currentStage}`}
+                </span>
               </button>
             )}
             <Ticker paused={paused || guide} />
@@ -378,7 +383,8 @@ function App() {
             refresh={refresh}
             isLive={isLive}
             loading={loading}
-            activeJob={activeJob}
+            runningJobs={runningJobs}
+            onSelectJob={() => navigate('run')}
           />
           {peek ? <InspectorSheet close={() => setPeek(false)}>{details}</InspectorSheet> : details}
         </main>
