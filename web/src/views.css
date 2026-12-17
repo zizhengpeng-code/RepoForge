@@ -1602,3 +1602,185 @@
   font-size: 11.5px;
   color: var(--muted);
 }
+
+/* --- Compact Mechanical Gate List --- */
+.gate-simple-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.gate-simple-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--rule);
+  background: var(--soft);
+  font-size: 12.5px;
+}
+.gate-simple-row code {
+  margin-left: auto;
+  font-size: 11.5px;
+}
+.gate-simple-row[data-ok='pass'] {
+  border-color: color-mix(in srgb, var(--positive) 30%, var(--rule));
+}
+.gate-simple-row[data-ok='pass'] .gate-simple-mark,
+.gate-simple-row[data-ok='pass'] code {
+  color: var(--positive);
+}
+.gate-simple-row[data-ok='fail'] {
+  border-color: color-mix(in srgb, var(--negative) 40%, var(--rule));
+  background: color-mix(in srgb, var(--negative) 7%, var(--panel));
+}
+.gate-simple-row[data-ok='fail'] .gate-simple-mark,
+.gate-simple-row[data-ok='fail'] code {
+  color: var(--negative);
+  font-weight: 600;
+}
+.gate-verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--soft);
+  border: 1px solid var(--rule);
+  color: var(--copy);
+}
+.gate-verdict-pill[data-state='ready'] {
+  color: var(--positive);
+  border-color: color-mix(in srgb, var(--positive) 35%, var(--rule));
+}
+.gate-verdict-pill[data-state='needs_action'] {
+  color: var(--mining);
+  border-color: color-mix(in srgb, var(--mining) 40%, var(--rule));
+}
+
+/* --- Visual Environment Settings Modal --- */
+.env-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.env-modal {
+  width: min(640px, 100%);
+  max-height: 88vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+}
+.env-modal-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.env-modal-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.env-modal-head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.env-modal-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.env-section-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.env-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.env-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--copy);
+}
+.env-grid input[type='text'],
+.env-grid input[type='password'],
+.env-grid select {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--rule);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.env-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.env-tag.ok {
+  color: var(--positive);
+  background: color-mix(in srgb, var(--positive) 12%, transparent);
+}
+.env-tag.warn {
+  color: var(--negative);
+  background: color-mix(in srgb, var(--negative) 12%, transparent);
+}
+.env-detect-btn {
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--pipeline);
+  background: color-mix(in srgb, var(--pipeline) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pipeline) 30%, transparent);
+  cursor: pointer;
+}
+.env-inline-hint {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--copy);
+  background: color-mix(in srgb, var(--mining) 8%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--mining) 30%, var(--rule));
+}
+.env-divider {
+  height: 1px;
+  background: var(--rule);
+}
+.env-saved-banner {
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--positive);
+  background: color-mix(in srgb, var(--positive) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--positive) 35%, var(--rule));
+}
+.env-modal-foot {
+  padding: 12px 20px;
+  border-top: 1px solid var(--rule);
+  background: var(--soft);
+}

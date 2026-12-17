@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   ScanSearch,
+  Settings,
   Sun,
   Terminal,
   X,
@@ -32,6 +33,7 @@ import { Inspector } from './Inspector'
 import { MetroMap } from './MetroMap'
 import { TaskView, Bank } from './Views'
 import { RunConsole, type RunPreset } from './RunConsole'
+import { EnvModal } from './EnvModal'
 import { evaluateTaskAcceptance } from './taskStatus'
 import { useLiveJobs, useLiveSnapshot } from './liveData'
 import './style.css'
@@ -143,6 +145,8 @@ function App() {
   const [issue, setIssue] = useState('11022')
   const [runPreset, setRunPreset] = useState<RunPreset | null>(null)
   const [guide, setGuide] = useState(false)
+  const [envOpen, setEnvOpen] = useState(false)
+  const [doctorTick, setDoctorTick] = useState(0)
   const [peek, setPeek] = useState(false)
   const [hover, setHover] = useState<Target | null>(null)
   const [selected, setSelected] = useState<Target | null>(null)
@@ -311,6 +315,14 @@ function App() {
             <span className="divider" />
             <button
               className="icon-button"
+              aria-label="环境配置"
+              title="环境与模型配置 (.env)"
+              onClick={() => setEnvOpen(true)}
+            >
+              <Settings />
+            </button>
+            <button
+              className="icon-button"
               aria-label={dark ? '切换亮色' : '切换暗色'}
               title={dark ? '切换亮色' : '切换暗色'}
               onClick={() => setDark((v) => !v)}
@@ -462,11 +474,22 @@ function App() {
             if (found) setIssue(found.issue)
             navigate('task')
           }}
+          onOpenEnv={() => setEnvOpen(true)}
+          doctorRefreshKey={doctorTick}
         />
       ) : (
         <Bank snapshot={snapshot} />
       )}
       {guide && <Guide close={() => setGuide(false)} />}
+      {envOpen && (
+        <EnvModal
+          close={() => setEnvOpen(false)}
+          onSaved={() => {
+            setDoctorTick((v) => v + 1)
+            refresh()
+          }}
+        />
+      )}
     </div>
   )
 }

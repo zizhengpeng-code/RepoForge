@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ArrowRight, CheckCircle2, Play, RefreshCw, Square, Terminal, XCircle } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  KeyRound,
+  Play,
+  RefreshCw,
+  Square,
+  Terminal,
+  XCircle,
+} from 'lucide-react'
 import { parseRunReceipt } from './taskStatus'
 
 interface DoctorData {
@@ -39,12 +49,16 @@ export function RunConsole({
   onJobStarted,
   onViewPipeline,
   onInspectTask,
+  onOpenEnv,
+  doctorRefreshKey,
 }: {
   preset?: RunPreset | null
   onRefreshSnapshot?: () => void
   onJobStarted?: () => void
   onViewPipeline?: () => void
   onInspectTask?: (taskId?: string) => void
+  onOpenEnv?: () => void
+  doctorRefreshKey?: number
 }) {
   const [doctor, setDoctor] = useState<DoctorData | null>(null)
   const [online, setOnline] = useState(false)
@@ -149,7 +163,7 @@ export function RunConsole({
     return () => {
       esRef.current?.close()
     }
-  }, [])
+  }, [doctorRefreshKey])
 
   useEffect(() => {
     if (logRef.current) {
@@ -254,10 +268,18 @@ export function RunConsole({
               : '离线预览模式 · 在终端执行 repototask ui --runs-dir ../pilot_runs/ext_stage01 即可启用实时运行'}
           </p>
         </div>
-        <button type="button" className="run-refresh-btn inline-flex items-center" onClick={loadDoctor}>
-          <RefreshCw size={15} />
-          重新体检
-        </button>
+        <div className="flex items-center gap-2">
+          {onOpenEnv && (
+            <button type="button" className="run-refresh-btn inline-flex items-center" onClick={onOpenEnv}>
+              <KeyRound size={15} />
+              配置环境 / 填 Key
+            </button>
+          )}
+          <button type="button" className="run-refresh-btn inline-flex items-center" onClick={loadDoctor}>
+            <RefreshCw size={15} />
+            重新体检
+          </button>
+        </div>
       </div>
 
       {checks.length > 0 && (
@@ -539,9 +561,14 @@ export function RunConsole({
                   <span>注入经验库（experience_bank.jsonl）辅助解题</span>
                 </label>
                 {doctor && !doctor.llmGateway.configured && (
-                  <p className="text-[12px] text-[var(--muted)]" style={{ margin: '2px 0 0' }}>
-                    提示：当前本机 `.env` 尚未配置 LLM 网关 API Key，运行 Stage 3 断网评测前需先填入模型凭证。
-                  </p>
+                  <div className="env-inline-hint flex items-center justify-between gap-2">
+                    <span>还没配大模型 API Key，跑评测前先填一下</span>
+                    {onOpenEnv && (
+                      <button type="button" className="env-detect-btn" onClick={onOpenEnv}>
+                        去填 Key →
+                      </button>
+                    )}
+                  </div>
                 )}
               </>
             ) : (

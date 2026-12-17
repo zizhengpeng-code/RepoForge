@@ -62,10 +62,10 @@ export function evaluateTaskAcceptance(
     return {
       category: 'rejected',
       shortBadge: '已淘汰',
-      headline: '未通过早期筛选，已自动淘汰',
+      headline: '已淘汰 · 未通过初筛',
       explanation: task.rejectReason
-        ? `淘汰原因：${task.rejectReason}。无需人工验收，可直接换新提交或重挖该仓库。`
-        : '该候选在 Stage 1/2 消融或组合测试筛选中未达标，已自动剔除。',
+        ? `原因：${task.rejectReason}。不用管它，可以换个提交或重挖该仓。`
+        : '早期筛选没过关，已自动跳过。',
       passedCount: 0,
       totalCount: 4,
       checks: [],
@@ -132,9 +132,8 @@ export function evaluateTaskAcceptance(
     return {
       category: 'ready',
       shortBadge: '可验收 · RL 池',
-      headline: '4/4 项机械门禁已通过 · 可直接导出成品',
-      explanation:
-        '该题已通过空补丁、标准答案、陷阱拦截与等价正解全部验证，具备进入 RL 训练池资格，点击右侧按钮即可打包 Harbor 交付物。',
+      headline: '验收通过（4/4）· 可以导出成品了',
+      explanation: '4 项检查全绿，已进入 RL 池。点右边按钮直接打包成 Harbor 成品。',
       passedCount: 4,
       totalCount: 4,
       checks,
@@ -158,9 +157,9 @@ export function evaluateTaskAcceptance(
     return {
       category: 'needs_action',
       shortBadge: `缺等价正解 (${passedCount}/4)`,
-      headline: `待处理 · 机械门禁已过 ${passedCount}/4 项，还缺 1 份等价正解`,
+      headline: `待处理 · 已过 ${passedCount}/4 项，还缺 1 份其他正解`,
       explanation:
-        '空补丁、官方正解与陷阱拦截均已就绪，但目前缺少至少 1 份换种写法的正确解法（alternatives/）。运行 Stage 3 评测让模型再做一次即可自动补齐。',
+        '前面 3 项都过了，只差 1 份“换种写法的正确答案”（用来防测试写死）。点右边跑一次 Stage 3 让模型重做就行。',
       passedCount,
       totalCount: 4,
       checks,
@@ -177,9 +176,8 @@ export function evaluateTaskAcceptance(
     return {
       category: 'needs_action',
       shortBadge: `待演化加固 (${passedCount}/4)`,
-      headline: `待处理 · 缺少陷阱补丁证明 (${passedCount}/4)`,
-      explanation:
-        '当前尚未沉淀有效陷阱补丁（traps/），请先运行 Stage 4 协同演化加固测试并生成对抗样本。',
+      headline: `待处理 · 缺错解样本 (${passedCount}/4)`,
+      explanation: '还没有模型错解用来验测试够不够严，先跑 Stage 4 演化补齐。',
       passedCount,
       totalCount: 4,
       checks,
@@ -195,9 +193,8 @@ export function evaluateTaskAcceptance(
   return {
     category: 'needs_action',
     shortBadge: `待门禁验收 (${passedCount}/4)`,
-    headline: `待处理 · 需完成机械门禁最终验收 (${passedCount}/4)`,
-    explanation:
-      '测试与证明补丁已齐备，点击右侧运行机械门禁（review）完成 4 项硬核复验后即可自动晋升至 RL 池。',
+    headline: `待处理 · 还没做最终验收 (${passedCount}/4)`,
+    explanation: '材料齐了，点右边跑一次机械门禁就能正式进 RL 池。',
     passedCount,
     totalCount: 4,
     checks,

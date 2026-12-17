@@ -522,7 +522,7 @@ def collect_doctor_status() -> dict[str, Any]:
                 if not line or line.startswith("#") or "=" not in line:
                     continue
                 k, _, v = line.partition("=")
-                env.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+                env[k.strip()] = v.strip().strip('"').strip("'")
         except OSError:
             pass
 
@@ -547,6 +547,123 @@ def collect_doctor_status() -> dict[str, Any]:
         },
         "profiles": list_profiles(),
     }
+
+
+def _detect_local_proxy() -> str:
+    """Best-effort detection of macOS local HTTPS proxy port for GitHub access."""
+    if sys.platform != "darwin" or not shutil.which("scutil"):
+        return ""
+    try:
+        out = subprocess.check_output(["scutil", "--proxy"], text=True, timeout=2)
+        for line in out.splitlines():
+            if "HTTPSPort" in line:
+                parts = line.split(":")
+                if len(parts) == 2 and parts[1].strip().isdigit():
+                    return f"http://127.0.0.1:{parts[1].strip()}"
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return ""
+
+
+def _read_dotenv_map(env_file: Path) -> dict[str, str]:
+    data: dict[str, str] = {}
+    if not env_file.is_file():
+        return data
+    try:
+        for raw in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            data[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        return {}
+    return data
+
+
+def read_env_settings() -> dict[str, Any]:
+    """Return non-secret .env settings and redacted booleans for secret keys."""
+    env_file = REPO_ROOT / ".env"
+    file_map = _read_dotenv_map(env_file)
+    merged = dict(os.environ)
+    merged.update(file_map)
+    return {
+        "envPath": ".env",
+        "llmBaseUrl": (merged.get("REPOTOTASK_LLM_BASE_URL") or merged.get("LLM_BASE_URL") or "").strip(),
+        "llmApiMode": (merged.get("REPOTOTASK_LLM_API_MODE") or "chat").strip() or "chat",
+        "modelStrong": (merged.get("REPOTOTASK_MODEL_STRONG") or "").strip(),
+        "modelCheap": (merged.get("REPOTOTASK_MODEL_CHEAP") or "").strip(),
+        "modelFlash": (merged.get("REPOTOTASK_MODEL_FLASH") or "").strip(),
+        "githubProxy": (merged.get("CS_GITHUB_PROXY") or merged.get("HTTPS_PROXY") or "").strip(),
+        "bypassLlmProxy": (merged.get("REPOFORGE_LLM_BYPASS_PROXY") or "").strip() in ("1", "true", "TRUE", "yes"),
+        "llmKeyConfigured": _secret_configured(
+            merged, ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "REPOTOTASK_API_KEY", "LLM_API_KEY")
+        ),
+        "githubTokenConfigured": _secret_configured(merged, ("GITHUB_TOKEN", "GH_TOKEN")),
+        "detectedProxy": _detect_local_proxy(),
+    }
+
+
+def save_env_settings(payload: dict[str, Any]) -> dict[str, Any]:
+    """Safely update whitelisted keys in RepoForge/.env with 0600 permissions (never returns secrets)."""
+    env_file = REPO_ROOT / ".env"
+    updates: dict[str, str] = {}
+
+    def _clean(val: Any) -> str:
+        s = str(val or "").strip()
+        if any(ch in s for ch in ("\n", "\r")):
+            raise ValueError("配置值不能包含换行符")
+        return s
+
+    if "llmBaseUrl" in payload:
+        updates["REPOTOTASK_LLM_BASE_URL"] = _clean(payload.get("llmBaseUrl"))
+    if "llmApiMode" in payload:
+        mode = _clean(payload.get("llmApiMode")) or "chat"
+        if mode not in ("chat", "responses"):
+            raise ValueError("Invalid llmApiMode")
+        updates["REPOTOTASK_LLM_API_MODE"] = mode
+    if "modelStrong" in payload:
+        updates["REPOTOTASK_MODEL_STRONG"] = _clean(payload.get("modelStrong"))
+    if "modelCheap" in payload:
+        updates["REPOTOTASK_MODEL_CHEAP"] = _clean(payload.get("modelCheap"))
+    if "modelFlash" in payload:
+        updates["REPOTOTASK_MODEL_FLASH"] = _clean(payload.get("modelFlash"))
+    if "githubProxy" in payload:
+        updates["CS_GITHUB_PROXY"] = _clean(payload.get("githubProxy"))
+    if "bypassLlmProxy" in payload:
+        updates["REPOFORGE_LLM_BYPASS_PROXY"] = "1" if payload.get("bypassLlmProxy") else "0"
+
+    # Secrets: only overwrite when user explicitly typed a non-empty new value
+    new_llm_key = _clean(payload.get("llmApiKey"))
+    if new_llm_key:
+        updates["OPENAI_API_KEY"] = new_llm_key
+    new_gh_token = _clean(payload.get("githubToken"))
+    if new_gh_token:
+        updates["GITHUB_TOKEN"] = new_gh_token
+
+    existing_lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.is_file() else []
+    seen: set[str] = set()
+    out_lines: list[str] = []
+    for raw in existing_lines:
+        stripped = raw.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            k = stripped.partition("=")[0].strip()
+            if k in updates:
+                if updates[k]:
+                    out_lines.append(f"{k}={updates[k]}")
+                seen.add(k)
+                continue
+        out_lines.append(raw)
+    for k, v in updates.items():
+        if k not in seen and v:
+            out_lines.append(f"{k}={v}")
+
+    env_file.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    try:
+        os.chmod(env_file, 0o600)
+    except OSError:
+        pass
+    return read_env_settings()
 
 
 def _infer_stage_from_line(line: str, current: str) -> str:
@@ -959,6 +1076,10 @@ def make_handler(runs_dir: Path, jobs: JobManager) -> type[BaseHTTPRequestHandle
                 self._send_json(collect_doctor_status())
                 return
 
+            if path == "/api/env":
+                self._send_json(read_env_settings())
+                return
+
             if path == "/api/profiles":
                 self._send_json({"profiles": list_profiles()})
                 return
@@ -1024,6 +1145,23 @@ def make_handler(runs_dir: Path, jobs: JobManager) -> type[BaseHTTPRequestHandle
                 job_id = path.split("/")[3]
                 ok = jobs.stop_job(job_id)
                 self._send_json({"stopped": ok}, HTTPStatus.OK if ok else HTTPStatus.NOT_FOUND)
+                return
+
+            if path == "/api/env":
+                client_ip = self.client_address[0] if self.client_address else ""
+                if client_ip not in ("127.0.0.1", "::1"):
+                    self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
+                    return
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(min(length, 65536)) if length > 0 else b"{}"
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("JSON body must be an object")
+                    res = save_env_settings(payload)
+                    self._send_json({"ok": True, "env": res, "doctor": collect_doctor_status()})
+                except (ValueError, json.JSONDecodeError, OSError) as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
 
             if path == "/api/shutdown":

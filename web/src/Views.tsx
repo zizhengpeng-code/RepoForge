@@ -21,13 +21,6 @@ import { evaluateTaskAcceptance } from './taskStatus'
 type TaskFilter = 'all' | 'rlvr' | 'bucketed' | 'rejected'
 type DetailTab = 'results' | 'instruction' | 'ut' | 'oracle' | 'next'
 
-const MECHANICAL_RULES = [
-  '空提交（Baseline）必须在离线 Docker 容器中触发真实测试失败（base = 0）',
-  '人类参考解（golden.patch）必须连续 2 次全部通过（solve = 1），杜绝偶发误杀',
-  'traps/*.patch 中所有已知缺陷/逃逸补丁必须 100% 被拦截（整题判 0）',
-  'alternatives/*.patch 中所有独立等价解必须 100% 放行，防止过约束写死实现',
-]
-
 function isRlvrTask(t: SnapshotTask) {
   return Boolean(t.rlvrEligible) || t.finalBucket === 'rlvr_train' || t.status === 'FROZEN_PASS'
 }
@@ -199,7 +192,6 @@ export function TaskView({
   })
   const acceptance = evaluateTaskAcceptance(task, snapshot.runName, detail)
   const nextAdvice = nextStepAdvice(task)
-  const gateRules = detail?.mechanicalGate?.rules || MECHANICAL_RULES
   return (
     <main className="subview">
       <div className="view-heading flex items-center flex-wrap justify-between">
@@ -714,40 +706,56 @@ export function TaskView({
             </section>
           )}
           <section>
-            <h3>Stage 4 · 机械门禁详解（Agent-Free Mechanical Gate）</h3>
-            <p>
-              机械门禁不依赖大模型主观打分，而是直接在断网 Docker 容器内用 4 条确定性硬规则复核考卷：
-            </p>
-            <ul className="gate-rules">
-              {gateRules.map((rule, idx) => (
-                <li key={idx}>{rule}</li>
+            <h3>Stage 4 · 机械门禁复核</h3>
+            <p>断网 Docker 自动跑 4 项硬检查，不靠大模型打分：</p>
+            <div className="gate-simple-list">
+              {acceptance.checks.map((ck) => (
+                <div
+                  key={ck.label}
+                  className="gate-simple-row"
+                  data-ok={ck.ok === true ? 'pass' : ck.ok === false ? 'fail' : 'pending'}
+                >
+                  <span className="gate-simple-mark" aria-hidden>
+                    {ck.ok === true ? '✓' : ck.ok === false ? '✕' : '•'}
+                  </span>
+                  <span className="gate-simple-name">{ck.label}</span>
+                  <code className="mono">{ck.detail}</code>
+                </div>
               ))}
-            </ul>
+            </div>
             <div className="gate-proof-grid">
               <div>
-                <span className="text-[12px] text-[var(--muted)]">陷阱补丁（traps/，须 100% 拦截）</span>
+                <span className="text-[12px] text-[var(--muted)]">错解样本（traps/）</span>
                 <div className="mono text-[12px] mt-1">
                   {detail?.mechanicalGate?.traps?.length
                     ? detail.mechanicalGate.traps.join(' · ')
-                    : activeIssue === '6096'
-                      ? '3/3 陷阱补丁已拦截'
-                      : '本地运行可列出具体 .patch 文件'}
+                    : task.reviewSummary?.trapsTotal
+                      ? `${task.reviewSummary.trapsRejected}/${task.reviewSummary.trapsTotal} 已拦截`
+                      : activeIssue === '6096'
+                        ? '3/3 已拦截'
+                        : '暂无（0 个）'}
                 </div>
               </div>
               <div>
-                <span className="text-[12px] text-[var(--muted)]">等价正解（alternatives/，须 100% 放行）</span>
+                <span className="text-[12px] text-[var(--muted)]">其他正解（alternatives/）</span>
                 <div className="mono text-[12px] mt-1">
                   {detail?.mechanicalGate?.alternatives?.length
                     ? detail.mechanicalGate.alternatives.join(' · ')
-                    : activeIssue === '6096'
-                      ? '1/1 等价正解放行'
-                      : '本地运行可列出具体 .patch 文件'}
+                    : task.reviewSummary
+                      ? task.reviewSummary.alternativesTotal > 0
+                        ? `${task.reviewSummary.alternativesAccepted}/${task.reviewSummary.alternativesTotal} 已放行`
+                        : '缺失（0 个，跑 eval 补齐）'
+                      : activeIssue === '6096'
+                        ? '1/1 已放行'
+                        : '缺失（0 个）'}
                 </div>
               </div>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <code>{isRlvrTask(task) ? 'PROMOTE_TO_RL_POOL' : detail?.mechanicalGate?.millVerdict || task.status}</code>
-              <span className="text-[12.5px] text-[var(--muted)]">→ {nextAdvice.verdict}</span>
+              <span className="gate-verdict-pill" data-state={acceptance.category}>
+                {acceptance.shortBadge}
+              </span>
+              <span className="text-[12.5px] text-[var(--muted)]">{acceptance.explanation}</span>
             </div>
           </section>
           {harbor && (
