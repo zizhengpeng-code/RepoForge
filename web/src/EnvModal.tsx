@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, KeyRound, Save, ShieldCheck, X } from 'lucide-react'
+import { CheckCircle2, KeyRound, RefreshCw, Save, ShieldCheck, X } from 'lucide-react'
 
 interface EnvSettings {
   envPath: string
@@ -23,6 +23,7 @@ const PRESETS = [
     strong: 'gpt-4.1',
     cheap: 'gpt-4.1-mini',
     flash: 'gpt-4.1-nano',
+    models: ['gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano', 'o3', 'o4-mini', 'gpt-4o', 'gpt-4o-mini'],
   },
   {
     id: 'deepseek',
@@ -31,6 +32,7 @@ const PRESETS = [
     strong: 'deepseek-reasoner',
     cheap: 'deepseek-chat',
     flash: 'deepseek-chat',
+    models: ['deepseek-reasoner', 'deepseek-chat'],
   },
   {
     id: 'qwen',
@@ -39,6 +41,7 @@ const PRESETS = [
     strong: 'qwen3-coder-plus',
     cheap: 'qwen-plus',
     flash: 'qwen-turbo',
+    models: ['qwen3-coder-plus', 'qwen3-max', 'qwen-max', 'qwen-plus', 'qwen-turbo'],
   },
   {
     id: 'openrouter',
@@ -47,6 +50,15 @@ const PRESETS = [
     strong: 'anthropic/claude-sonnet-4',
     cheap: 'openai/gpt-4.1-mini',
     flash: 'google/gemini-2.5-flash',
+    models: [
+      'anthropic/claude-sonnet-4',
+      'anthropic/claude-3.7-sonnet',
+      'openai/gpt-4.1',
+      'openai/gpt-4.1-mini',
+      'google/gemini-2.5-pro',
+      'google/gemini-2.5-flash',
+      'deepseek/deepseek-r1',
+    ],
   },
   {
     id: 'ollama',
@@ -55,10 +67,80 @@ const PRESETS = [
     strong: 'qwen2.5-coder:32b',
     cheap: 'qwen2.5-coder:14b',
     flash: 'qwen2.5-coder:7b',
+    models: ['qwen2.5-coder:32b', 'qwen2.5-coder:14b', 'qwen2.5-coder:7b', 'deepseek-r1:32b'],
   },
 ] as const
 
+const ALL_FALLBACK_MODELS = Array.from(new Set(PRESETS.flatMap((p) => [...p.models])))
+const CUSTOM_SENTINEL = '__custom__'
+
 const isHttpMode = () => typeof window !== 'undefined' && window.location.protocol.startsWith('http')
+
+function ModelPicker({
+  label,
+  value,
+  onChange,
+  options,
+  allowEmpty,
+}: {
+  label: string
+  value: string
+  onChange: (next: string) => void
+  options: string[]
+  allowEmpty?: boolean
+}) {
+  const [customMode, setCustomMode] = useState(false)
+  const merged = value && !options.includes(value) ? [value, ...options] : options
+
+  if (customMode) {
+    return (
+      <label>
+        <span className="flex items-center justify-between gap-2">
+          <span>{label}</span>
+          <button
+            type="button"
+            className="env-detect-btn"
+            onClick={() => setCustomMode(false)}
+          >
+            ← 返回下拉选择
+          </button>
+        </span>
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="输入自定义模型 ID"
+          className="mono"
+        />
+      </label>
+    )
+  }
+
+  return (
+    <label>
+      <span>{label}</span>
+      <select
+        value={value}
+        onChange={(e) => {
+          if (e.target.value === CUSTOM_SENTINEL) {
+            setCustomMode(true)
+          } else {
+            onChange(e.target.value)
+          }
+        }}
+        className="mono"
+      >
+        {allowEmpty && <option value="">（默认跟随轻量模型）</option>}
+        {merged.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+        <option value={CUSTOM_SENTINEL}>+ 自定义输入模型名...</option>
+      </select>
+    </label>
+  )
+}
 
 export function EnvModal({
   close,
@@ -69,8 +151,11 @@ export function EnvModal({
 }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [fetchingModels, setFetchingModels] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedOk, setSavedOk] = useState(false)
+  const [fetchedModels, setFetchedModels] = useState<string[]>([])
+  const [fetchHint, setFetchHint] = useState<string | null>(null)
 
   const [llmBaseUrl, setLlmBaseUrl] = useState('')
   const [llmApiMode, setLlmApiMode] = useState<'chat' | 'responses'>('chat')
@@ -120,12 +205,56 @@ export function EnvModal({
     }
   }, [])
 
+  const matchedPreset = PRESETS.find(
+    (p) => llmBaseUrl.trim().toLowerCase().startsWith(p.baseUrl.toLowerCase()),
+  )
+  const modelOptions =
+    fetchedModels.length > 0
+      ? fetchedModels
+      : matchedPreset
+        ? [...matchedPreset.models]
+        : ALL_FALLBACK_MODELS
+
   function applyPreset(p: (typeof PRESETS)[number]) {
     setLlmBaseUrl(p.baseUrl)
     setModelStrong(p.strong)
     setModelCheap(p.cheap)
     setModelFlash(p.flash)
+    setFetchedModels([])
+    setFetchHint(null)
     setSavedOk(false)
+  }
+
+  async function handleFetchModels() {
+    setError(null)
+    setFetchHint(null)
+    if (!isHttpMode()) return
+    setFetchingModels(true)
+    try {
+      const res = await fetch('/api/env/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ llmBaseUrl, llmApiKey, bypassLlmProxy }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || '拉取模型列表失败')
+        return
+      }
+      const list = Array.isArray(data.models) ? (data.models as string[]) : []
+      if (list.length === 0) {
+        setFetchHint('接口返回 0 个模型，已保留内置下拉列表')
+      } else {
+        setFetchedModels(list)
+        setFetchHint(`已从接口拉取 ${list.length} 个可用模型，可直接下拉选择`)
+        if (!modelStrong && list[0]) setModelStrong(list[0])
+        if (!modelCheap && list[0]) setModelCheap(list[0])
+      }
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setFetchingModels(false)
+    }
   }
 
   async function handleSave() {
@@ -202,7 +331,12 @@ export function EnvModal({
               <div className="env-section-title">1. 模型服务商（点一下自动填好地址和默认模型）</div>
               <div className="repo-preset-chips">
                 {PRESETS.map((p) => (
-                  <button key={p.id} type="button" onClick={() => applyPreset(p)}>
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={matchedPreset?.id === p.id}
+                    onClick={() => applyPreset(p)}
+                  >
                     {p.name}
                   </button>
                 ))}
@@ -228,7 +362,18 @@ export function EnvModal({
               </label>
 
               <label>
-                <span>接口地址（Base URL）</span>
+                <span className="flex items-center justify-between gap-2">
+                  <span>接口地址（Base URL）</span>
+                  <button
+                    type="button"
+                    className="env-detect-btn inline-flex items-center gap-1"
+                    disabled={fetchingModels || !llmBaseUrl.trim()}
+                    onClick={handleFetchModels}
+                  >
+                    <RefreshCw size={11} />
+                    {fetchingModels ? '拉取中...' : '从接口拉取可用模型'}
+                  </button>
+                </span>
                 <input
                   type="text"
                   value={llmBaseUrl}
@@ -238,40 +383,33 @@ export function EnvModal({
                 />
               </label>
 
+              {fetchHint && (
+                <div className="text-[12px] text-[var(--positive)]">{fetchHint}</div>
+              )}
+
               <div className="run-two-col">
-                <label>
-                  <span>强模型（解题 / 审查）</span>
-                  <input
-                    type="text"
-                    value={modelStrong}
-                    onChange={(e) => setModelStrong(e.target.value)}
-                    placeholder="如 gpt-4.1 / deepseek-reasoner"
-                    className="mono"
-                  />
-                </label>
-                <label>
-                  <span>轻量模型（初筛 / 生成）</span>
-                  <input
-                    type="text"
-                    value={modelCheap}
-                    onChange={(e) => setModelCheap(e.target.value)}
-                    placeholder="如 gpt-4.1-mini / deepseek-chat"
-                    className="mono"
-                  />
-                </label>
+                <ModelPicker
+                  label="强模型（解题 / 审查）"
+                  value={modelStrong}
+                  onChange={setModelStrong}
+                  options={modelOptions}
+                />
+                <ModelPicker
+                  label="轻量模型（初筛 / 生成）"
+                  value={modelCheap}
+                  onChange={setModelCheap}
+                  options={modelOptions}
+                />
               </div>
 
               <div className="run-two-col">
-                <label>
-                  <span>极速模型（可选）</span>
-                  <input
-                    type="text"
-                    value={modelFlash}
-                    onChange={(e) => setModelFlash(e.target.value)}
-                    placeholder="留空默认跟随轻量模型"
-                    className="mono"
-                  />
-                </label>
+                <ModelPicker
+                  label="极速模型（可选）"
+                  value={modelFlash}
+                  onChange={setModelFlash}
+                  options={modelOptions}
+                  allowEmpty
+                />
                 <label>
                   <span>接口协议</span>
                   <select

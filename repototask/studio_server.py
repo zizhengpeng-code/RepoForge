@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 import webbrowser
 from http import HTTPStatus
@@ -666,6 +667,52 @@ def save_env_settings(payload: dict[str, Any]) -> dict[str, Any]:
     return read_env_settings()
 
 
+def fetch_available_models(payload: dict[str, Any]) -> dict[str, Any]:
+    """Query an OpenAI-compatible /models endpoint using stdlib urllib (never returns secrets)."""
+    base_url = str(payload.get("llmBaseUrl") or "").strip().rstrip("/")
+    if not base_url.startswith(("http://", "https://")):
+        raise ValueError("请先填写有效的接口地址（http:// 或 https://）")
+    api_key = str(payload.get("llmApiKey") or "").strip()
+    if not api_key:
+        file_map = _read_dotenv_map(REPO_ROOT / ".env")
+        for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "REPOTOTASK_API_KEY", "LLM_API_KEY"):
+            val = (file_map.get(k) or os.environ.get(k) or "").strip()
+            if val and not any(val.lower().startswith(p) for p in _PLACEHOLDER_PREFIXES):
+                api_key = val
+                break
+    bypass = bool(payload.get("bypassLlmProxy", False))
+    models_url = base_url if base_url.endswith("/models") else f"{base_url}/models"
+    req = urllib.request.Request(models_url, method="GET")
+    req.add_header("Accept", "application/json")
+    if api_key:
+        req.add_header("Authorization", f"Bearer {api_key}")
+    opener = (
+        urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        if bypass
+        else urllib.request.build_opener()
+    )
+    try:
+        with opener.open(req, timeout=8) as resp:
+            raw = resp.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
+    except Exception as exc:
+        raise ValueError(f"拉取模型列表失败：{exc}") from exc
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("接口返回的不是有效 JSON") from exc
+    items = parsed.get("data") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+    ids: list[str] = []
+    seen: set[str] = set()
+    if isinstance(items, list):
+        for item in items:
+            mid = str(item.get("id") or item.get("name") or "").strip() if isinstance(item, dict) else str(item).strip()
+            if mid and mid not in seen:
+                seen.add(mid)
+                ids.append(mid)
+    ids.sort()
+    return {"models": ids, "count": len(ids)}
+
+
 def _infer_stage_from_line(line: str, current: str) -> str:
     low = line.lower()
     if any(k in low for k in ("harbor", "export", "task.toml")):
@@ -1161,6 +1208,22 @@ def make_handler(runs_dir: Path, jobs: JobManager) -> type[BaseHTTPRequestHandle
                     res = save_env_settings(payload)
                     self._send_json({"ok": True, "env": res, "doctor": collect_doctor_status()})
                 except (ValueError, json.JSONDecodeError, OSError) as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+
+            if path == "/api/env/models":
+                client_ip = self.client_address[0] if self.client_address else ""
+                if client_ip not in ("127.0.0.1", "::1"):
+                    self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
+                    return
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(min(length, 65536)) if length > 0 else b"{}"
+                try:
+                    payload = json.loads(raw.decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("JSON body must be an object")
+                    self._send_json(fetch_available_models(payload))
+                except (ValueError, json.JSONDecodeError) as exc:
                     self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
 
