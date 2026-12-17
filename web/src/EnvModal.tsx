@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, KeyRound, RefreshCw, Save, ShieldCheck, X } from 'lucide-react'
+import { CheckCircle2, KeyRound, Plus, RefreshCw, Save, ShieldCheck, X } from 'lucide-react'
 
 interface EnvSettings {
   envPath: string
@@ -8,9 +8,12 @@ interface EnvSettings {
   modelStrong: string
   modelCheap: string
   modelFlash: string
+  cheapBaseUrl: string
+  cheapApiMode: 'chat' | 'responses'
   githubProxy: string
   bypassLlmProxy: boolean
   llmKeyConfigured: boolean
+  cheapKeyConfigured: boolean
   githubTokenConfigured: boolean
   detectedProxy: string
 }
@@ -156,6 +159,14 @@ export function EnvModal({
   const [savedOk, setSavedOk] = useState(false)
   const [fetchedModels, setFetchedModels] = useState<string[]>([])
   const [fetchHint, setFetchHint] = useState<string | null>(null)
+  const [separateCheap, setSeparateCheap] = useState(false)
+  const [cheapBaseUrl, setCheapBaseUrl] = useState('')
+  const [cheapApiMode, setCheapApiMode] = useState<'chat' | 'responses'>('chat')
+  const [cheapApiKey, setCheapApiKey] = useState('')
+  const [cheapKeyConfigured, setCheapKeyConfigured] = useState(false)
+  const [fetchingCheapModels, setFetchingCheapModels] = useState(false)
+  const [fetchedCheapModels, setFetchedCheapModels] = useState<string[]>([])
+  const [cheapFetchHint, setCheapFetchHint] = useState<string | null>(null)
 
   const [llmBaseUrl, setLlmBaseUrl] = useState('')
   const [llmApiMode, setLlmApiMode] = useState<'chat' | 'responses'>('chat')
@@ -188,6 +199,10 @@ export function EnvModal({
         setModelStrong(data.modelStrong || '')
         setModelCheap(data.modelCheap || '')
         setModelFlash(data.modelFlash || '')
+        setCheapBaseUrl(data.cheapBaseUrl || '')
+        setCheapApiMode(data.cheapApiMode === 'responses' ? 'responses' : 'chat')
+        setCheapKeyConfigured(Boolean(data.cheapKeyConfigured))
+        setSeparateCheap(Boolean(data.cheapBaseUrl || data.cheapKeyConfigured))
         setGithubProxy(data.githubProxy || '')
         setBypassLlmProxy(Boolean(data.bypassLlmProxy))
         setLlmKeyConfigured(Boolean(data.llmKeyConfigured))
@@ -208,21 +223,78 @@ export function EnvModal({
   const matchedPreset = PRESETS.find(
     (p) => llmBaseUrl.trim().toLowerCase().startsWith(p.baseUrl.toLowerCase()),
   )
+  const matchedCheapPreset = PRESETS.find(
+    (p) => cheapBaseUrl.trim().toLowerCase().startsWith(p.baseUrl.toLowerCase()),
+  )
   const modelOptions =
     fetchedModels.length > 0
       ? fetchedModels
       : matchedPreset
         ? [...matchedPreset.models]
         : ALL_FALLBACK_MODELS
+  const cheapModelOptions =
+    separateCheap
+      ? fetchedCheapModels.length > 0
+        ? fetchedCheapModels
+        : matchedCheapPreset
+          ? [...matchedCheapPreset.models]
+          : ALL_FALLBACK_MODELS
+      : modelOptions
 
   function applyPreset(p: (typeof PRESETS)[number]) {
     setLlmBaseUrl(p.baseUrl)
     setModelStrong(p.strong)
-    setModelCheap(p.cheap)
-    setModelFlash(p.flash)
+    if (!separateCheap) {
+      setModelCheap(p.cheap)
+      setModelFlash(p.flash)
+    }
     setFetchedModels([])
     setFetchHint(null)
     setSavedOk(false)
+  }
+
+  function applyCheapPreset(p: (typeof PRESETS)[number]) {
+    setCheapBaseUrl(p.baseUrl)
+    setModelCheap(p.cheap)
+    setFetchedCheapModels([])
+    setCheapFetchHint(null)
+    setSavedOk(false)
+  }
+
+  async function handleFetchCheapModels() {
+    setError(null)
+    setCheapFetchHint(null)
+    if (!isHttpMode()) return
+    setFetchingCheapModels(true)
+    try {
+      const res = await fetch('/api/env/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          llmBaseUrl: cheapBaseUrl,
+          llmApiKey: cheapApiKey,
+          bypassLlmProxy,
+          keyScope: 'cheap',
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        setError(data.error || '拉取弱模型列表失败')
+        return
+      }
+      const list = Array.isArray(data.models) ? (data.models as string[]) : []
+      if (list.length === 0) {
+        setCheapFetchHint('接口返回 0 个模型，已保留内置下拉列表')
+      } else {
+        setFetchedCheapModels(list)
+        setCheapFetchHint(`已拉取 ${list.length} 个弱模型选项`)
+        if (!modelCheap && list[0]) setModelCheap(list[0])
+      }
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setFetchingCheapModels(false)
+    }
   }
 
   async function handleFetchModels() {
@@ -276,6 +348,9 @@ export function EnvModal({
           modelCheap,
           modelFlash,
           llmApiKey,
+          cheapBaseUrl: separateCheap ? cheapBaseUrl : '',
+          cheapApiMode: separateCheap ? cheapApiMode : '',
+          cheapApiKey: separateCheap ? cheapApiKey : '',
           githubToken,
           githubProxy,
           bypassLlmProxy,
@@ -288,9 +363,11 @@ export function EnvModal({
       }
       if (data.env) {
         setLlmKeyConfigured(Boolean(data.env.llmKeyConfigured))
+        setCheapKeyConfigured(Boolean(data.env.cheapKeyConfigured))
         setGithubTokenConfigured(Boolean(data.env.githubTokenConfigured))
       }
       setLlmApiKey('')
+      setCheapApiKey('')
       setGithubToken('')
       setSavedOk(true)
       onSaved?.()
@@ -398,9 +475,106 @@ export function EnvModal({
                   label="弱模型（Stage 3 弱模型对照 / 初筛）"
                   value={modelCheap}
                   onChange={setModelCheap}
-                  options={modelOptions}
+                  options={cheapModelOptions}
                 />
               </div>
+
+              {!separateCheap ? (
+                <button
+                  type="button"
+                  className="env-add-provider-btn inline-flex items-center justify-center gap-1.5"
+                  onClick={() => setSeparateCheap(true)}
+                >
+                  <Plus size={14} />
+                  弱模型用不同服务商？添加独立 API Key 与地址（如 GPT + 通义千问 / DeepSeek）
+                </button>
+              ) : (
+                <div className="env-subcard">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="env-section-title" style={{ marginBottom: 0 }}>
+                      弱模型独立服务商 / Key（可选）
+                    </span>
+                    <button
+                      type="button"
+                      className="env-detect-btn"
+                      onClick={() => {
+                        setSeparateCheap(false)
+                        setCheapBaseUrl('')
+                        setCheapApiKey('')
+                      }}
+                    >
+                      改回共用同一 Key
+                    </button>
+                  </div>
+                  <div className="repo-preset-chips">
+                    {PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        aria-pressed={matchedCheapPreset?.id === p.id}
+                        onClick={() => applyCheapPreset(p)}
+                      >
+                        {p.name}
+                      </button>
+                    ))}
+                  </div>
+                  <label>
+                    <span>
+                      弱模型 API Key{' '}
+                      <b className={cheapKeyConfigured ? 'env-tag ok' : 'env-tag warn'}>
+                        {cheapKeyConfigured ? '已配置' : '未配置'}
+                      </b>
+                    </span>
+                    <input
+                      type="password"
+                      value={cheapApiKey}
+                      onChange={(e) => setCheapApiKey(e.target.value)}
+                      placeholder={
+                        cheapKeyConfigured
+                          ? '已保存（留空保持不变，输入可覆盖）'
+                          : '粘贴弱模型服务商 Key（如 Qwen / DeepSeek）'
+                      }
+                      className="mono"
+                      autoComplete="off"
+                    />
+                  </label>
+                  <label>
+                    <span className="flex items-center justify-between gap-2">
+                      <span>弱模型接口地址（Base URL）</span>
+                      <button
+                        type="button"
+                        className="env-detect-btn inline-flex items-center gap-1"
+                        disabled={fetchingCheapModels || !cheapBaseUrl.trim()}
+                        onClick={handleFetchCheapModels}
+                      >
+                        <RefreshCw size={11} />
+                        {fetchingCheapModels ? '拉取中...' : '拉取弱模型列表'}
+                      </button>
+                    </span>
+                    <input
+                      type="text"
+                      value={cheapBaseUrl}
+                      onChange={(e) => setCheapBaseUrl(e.target.value)}
+                      placeholder="例如 https://dashscope.aliyuncs.com/compatible-mode/v1"
+                      className="mono"
+                    />
+                  </label>
+                  {cheapFetchHint && (
+                    <div className="text-[12px] text-[var(--positive)]">{cheapFetchHint}</div>
+                  )}
+                  <label>
+                    <span>弱模型接口协议</span>
+                    <select
+                      value={cheapApiMode}
+                      onChange={(e) => setCheapApiMode(e.target.value === 'responses' ? 'responses' : 'chat')}
+                      className="mono"
+                    >
+                      <option value="chat">chat（OpenAI 兼容，通用）</option>
+                      <option value="responses">responses（新版 Responses API）</option>
+                    </select>
+                  </label>
+                </div>
+              )}
 
               <div className="run-two-col">
                 <ModelPicker

@@ -1792,3 +1792,26 @@
   gap: 7px;
   white-space: nowrap;
 }
+.env-add-provider-btn {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px dashed color-mix(in srgb, var(--pipeline) 45%, var(--rule));
+  background: color-mix(in srgb, var(--pipeline) 5%, var(--panel));
+  color: var(--pipeline);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.env-add-provider-btn:hover {
+  background: color-mix(in srgb, var(--pipeline) 10%, var(--panel));
+}
+.env-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--pipeline) 30%, var(--rule));
+  background: color-mix(in srgb, var(--pipeline) 4%, var(--panel));
+}

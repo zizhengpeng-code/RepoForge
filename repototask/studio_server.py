@@ -595,10 +595,15 @@ def read_env_settings() -> dict[str, Any]:
         "modelStrong": (merged.get("REPOTOTASK_MODEL_STRONG") or "").strip(),
         "modelCheap": (merged.get("REPOTOTASK_MODEL_CHEAP") or "").strip(),
         "modelFlash": (merged.get("REPOTOTASK_MODEL_FLASH") or "").strip(),
+        "cheapBaseUrl": (merged.get("REPOTOTASK_CHEAP_BASE_URL") or merged.get("REPOFORGE_CHEAP_BASE_URL") or "").strip(),
+        "cheapApiMode": (merged.get("REPOTOTASK_CHEAP_API_MODE") or merged.get("REPOFORGE_CHEAP_API_MODE") or "chat").strip() or "chat",
         "githubProxy": (merged.get("CS_GITHUB_PROXY") or merged.get("HTTPS_PROXY") or "").strip(),
         "bypassLlmProxy": (merged.get("REPOFORGE_LLM_BYPASS_PROXY") or "").strip() in ("1", "true", "TRUE", "yes"),
         "llmKeyConfigured": _secret_configured(
             merged, ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "REPOTOTASK_API_KEY", "LLM_API_KEY")
+        ),
+        "cheapKeyConfigured": _secret_configured(
+            merged, ("REPOTOTASK_CHEAP_API_KEY", "REPOFORGE_CHEAP_API_KEY", "CS_CHEAP_API_KEY")
         ),
         "githubTokenConfigured": _secret_configured(merged, ("GITHUB_TOKEN", "GH_TOKEN")),
         "detectedProxy": _detect_local_proxy(),
@@ -629,6 +634,13 @@ def save_env_settings(payload: dict[str, Any]) -> dict[str, Any]:
         updates["REPOTOTASK_MODEL_CHEAP"] = _clean(payload.get("modelCheap"))
     if "modelFlash" in payload:
         updates["REPOTOTASK_MODEL_FLASH"] = _clean(payload.get("modelFlash"))
+    if "cheapBaseUrl" in payload:
+        updates["REPOTOTASK_CHEAP_BASE_URL"] = _clean(payload.get("cheapBaseUrl"))
+    if "cheapApiMode" in payload:
+        cmode = _clean(payload.get("cheapApiMode"))
+        if cmode and cmode not in ("chat", "responses"):
+            raise ValueError("Invalid cheapApiMode")
+        updates["REPOTOTASK_CHEAP_API_MODE"] = cmode
     if "githubProxy" in payload:
         updates["CS_GITHUB_PROXY"] = _clean(payload.get("githubProxy"))
     if "bypassLlmProxy" in payload:
@@ -638,6 +650,9 @@ def save_env_settings(payload: dict[str, Any]) -> dict[str, Any]:
     new_llm_key = _clean(payload.get("llmApiKey"))
     if new_llm_key:
         updates["OPENAI_API_KEY"] = new_llm_key
+    new_cheap_key = _clean(payload.get("cheapApiKey"))
+    if new_cheap_key:
+        updates["REPOTOTASK_CHEAP_API_KEY"] = new_cheap_key
     new_gh_token = _clean(payload.get("githubToken"))
     if new_gh_token:
         updates["GITHUB_TOKEN"] = new_gh_token
@@ -673,9 +688,15 @@ def fetch_available_models(payload: dict[str, Any]) -> dict[str, Any]:
     if not base_url.startswith(("http://", "https://")):
         raise ValueError("请先填写有效的接口地址（http:// 或 https://）")
     api_key = str(payload.get("llmApiKey") or "").strip()
+    key_scope = str(payload.get("keyScope") or "strong").strip()
     if not api_key:
         file_map = _read_dotenv_map(REPO_ROOT / ".env")
-        for k in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "REPOTOTASK_API_KEY", "LLM_API_KEY"):
+        key_names = (
+            ("REPOTOTASK_CHEAP_API_KEY", "REPOFORGE_CHEAP_API_KEY", "CS_CHEAP_API_KEY", "OPENAI_API_KEY")
+            if key_scope == "cheap"
+            else ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "REPOTOTASK_API_KEY", "LLM_API_KEY")
+        )
+        for k in key_names:
             val = (file_map.get(k) or os.environ.get(k) or "").strip()
             if val and not any(val.lower().startswith(p) for p in _PLACEHOLDER_PREFIXES):
                 api_key = val
