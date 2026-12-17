@@ -1784,3 +1784,11 @@
   border-top: 1px solid var(--rule);
   background: var(--soft);
 }
+.env-modal-foot .run-primary-btn,
+.env-modal-foot .run-stop-btn {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 16px;
+  gap: 7px;
+  white-space: nowrap;
+}
