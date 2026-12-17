@@ -389,13 +389,13 @@ export function EnvModal({
 
               <div className="run-two-col">
                 <ModelPicker
-                  label="强模型（解题 / 审查）"
+                  label="强模型（Stage 3 强模型 / 审查）"
                   value={modelStrong}
                   onChange={setModelStrong}
                   options={modelOptions}
                 />
                 <ModelPicker
-                  label="轻量模型（初筛 / 生成）"
+                  label="弱模型（Stage 3 弱模型对照 / 初筛）"
                   value={modelCheap}
                   onChange={setModelCheap}
                   options={modelOptions}
@@ -404,7 +404,7 @@ export function EnvModal({
 
               <div className="run-two-col">
                 <ModelPicker
-                  label="极速模型（可选）"
+                  label="极速模型（可选 · 快速处理）"
                   value={modelFlash}
                   onChange={setModelFlash}
                   options={modelOptions}
