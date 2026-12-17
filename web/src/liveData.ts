@@ -1,10 +1,24 @@
 import { useCallback, useEffect, useState } from 'react'
 import fallbackSnapshot from './snapshot.json'
 
+export interface ReviewSummary {
+  millVerdict: string
+  promoteToRlPool: boolean
+  passed: boolean
+  nopFailed: boolean
+  goldenAllPassed: boolean
+  trapsTotal: number
+  trapsRejected: number
+  alternativesTotal: number
+  alternativesAccepted: number
+  missingProofs: string[]
+}
+
 export type SnapshotTask = (typeof fallbackSnapshot)['tasks'][number] & {
   rejectReason?: string
   finalBucket?: string
   rlvrEligible?: boolean
+  reviewSummary?: ReviewSummary | null
 }
 
 export interface RepoCandidate {

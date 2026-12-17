@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Play, RefreshCw, Square, Terminal, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Play, RefreshCw, Square, Terminal, XCircle } from 'lucide-react'
+import { parseRunReceipt } from './taskStatus'
 
 interface DoctorData {
   python: { ok: boolean; version: string }
@@ -37,11 +38,13 @@ export function RunConsole({
   onRefreshSnapshot,
   onJobStarted,
   onViewPipeline,
+  onInspectTask,
 }: {
   preset?: RunPreset | null
   onRefreshSnapshot?: () => void
   onJobStarted?: () => void
   onViewPipeline?: () => void
+  onInspectTask?: (taskId?: string) => void
 }) {
   const [doctor, setDoctor] = useState<DoctorData | null>(null)
   const [online, setOnline] = useState(false)
@@ -216,6 +219,8 @@ export function RunConsole({
       // ignore
     }
   }
+
+  const receipt = parseRunReceipt(action, status, logs)
 
   const checks = doctor
     ? [
@@ -631,6 +636,76 @@ export function RunConsole({
               </code>
             </div>
           </div>
+          {receipt && (
+            <div className="run-receipt-card" data-tone={receipt.tone} role="status">
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2 min-w-0">
+                  <span className="receipt-icon shrink-0" aria-hidden>
+                    {receipt.tone === 'success' ? (
+                      <CheckCircle2 size={18} />
+                    ) : receipt.tone === 'warning' ? (
+                      <AlertTriangle size={18} />
+                    ) : (
+                      <XCircle size={18} />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <strong className="receipt-title">{receipt.title}</strong>
+                    <p className="receipt-summary">{receipt.summary}</p>
+                    {receipt.artifactHint && (
+                      <span className="receipt-hint mono">{receipt.artifactHint}</span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {receipt.nextAction && (
+                    <button
+                      type="button"
+                      className="acceptance-cta inline-flex items-center"
+                      data-tone={receipt.tone === 'success' ? 'positive' : 'primary'}
+                      onClick={() => {
+                        setAction(receipt.nextAction!.action)
+                        setStatus('idle')
+                        setErrorMsg(null)
+                      }}
+                    >
+                      {receipt.nextAction.label}
+                      <ArrowRight size={13} />
+                    </button>
+                  )}
+                  {onInspectTask && (
+                    <button
+                      type="button"
+                      className="run-track-btn"
+                      onClick={() => {
+                        onRefreshSnapshot?.()
+                        onInspectTask(taskId || undefined)
+                      }}
+                    >
+                      去单题解剖台验收 ↗
+                    </button>
+                  )}
+                </div>
+              </div>
+              {receipt.checks && receipt.checks.length > 0 && (
+                <div className="acceptance-checks" style={{ marginTop: 10 }}>
+                  {receipt.checks.map((ck) => (
+                    <div
+                      key={ck.label}
+                      className="acceptance-check-chip"
+                      data-ok={ck.ok === true ? 'pass' : ck.ok === false ? 'fail' : 'pending'}
+                    >
+                      <span className="check-mark" aria-hidden>
+                        {ck.ok === true ? '✓' : ck.ok === false ? '✕' : '•'}
+                      </span>
+                      <span>{ck.label}</span>
+                      <code className="mono">{ck.detail}</code>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <pre ref={logRef} className="run-log-body mono">
             {logs.join('\n')}
           </pre>

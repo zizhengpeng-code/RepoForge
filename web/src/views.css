@@ -1405,3 +1405,200 @@
     display: none;
   }
 }
+
+/* --- Notification Badges (Linear Triage style) --- */
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 2px;
+  border-radius: 999px;
+  background: var(--negative);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.nav-dot {
+  width: 8px;
+  height: 8px;
+  margin-left: 3px;
+  border-radius: 999px;
+  background: var(--positive);
+}
+.nav-dot[data-status='failed'] {
+  background: var(--negative);
+}
+.filter-alert-dot,
+.task-urgent-dot,
+.task-ready-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+.filter-alert-dot {
+  margin-right: 4px;
+  background: var(--negative);
+}
+.task-urgent-dot {
+  background: var(--negative);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--negative) 18%, transparent);
+}
+.task-ready-dot {
+  background: var(--positive);
+}
+
+/* --- GitHub PR Merge Box style Acceptance Card --- */
+.acceptance-box {
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  border-left-width: 4px;
+  background: var(--panel);
+}
+.acceptance-box[data-state='ready'] {
+  border-color: color-mix(in srgb, var(--positive) 35%, var(--rule));
+  border-left-color: var(--positive);
+  background: color-mix(in srgb, var(--positive) 6%, var(--panel));
+}
+.acceptance-box[data-state='needs_action'] {
+  border-color: color-mix(in srgb, var(--mining) 40%, var(--rule));
+  border-left-color: var(--mining);
+  background: color-mix(in srgb, var(--mining) 6%, var(--panel));
+}
+.acceptance-box[data-state='rejected'] {
+  border-left-color: var(--muted);
+  background: var(--soft);
+}
+.acceptance-icon {
+  margin-top: 2px;
+}
+.acceptance-box[data-state='ready'] .acceptance-icon {
+  color: var(--positive);
+}
+.acceptance-box[data-state='needs_action'] .acceptance-icon {
+  color: var(--mining);
+}
+.acceptance-box[data-state='rejected'] .acceptance-icon {
+  color: var(--muted);
+}
+.acceptance-title {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.acceptance-desc {
+  margin: 4px 0 0;
+  font-size: 12.8px;
+  color: var(--copy);
+  line-height: 1.5;
+}
+.acceptance-cta {
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--pipeline);
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.acceptance-cta:hover {
+  filter: brightness(1.06);
+}
+.acceptance-cta[data-tone='positive'] {
+  background: var(--positive);
+}
+.acceptance-cta[data-tone='muted'] {
+  color: var(--ink);
+  background: var(--panel);
+  border-color: var(--rule);
+}
+.acceptance-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.acceptance-check-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  color: var(--copy);
+}
+.acceptance-check-chip code {
+  font-size: 11.5px;
+  opacity: 0.9;
+}
+.acceptance-check-chip[data-ok='pass'] {
+  border-color: color-mix(in srgb, var(--positive) 35%, var(--rule));
+  color: var(--positive);
+}
+.acceptance-check-chip[data-ok='fail'] {
+  border-color: color-mix(in srgb, var(--negative) 45%, var(--rule));
+  background: color-mix(in srgb, var(--negative) 8%, var(--panel));
+  color: var(--negative);
+  font-weight: 600;
+}
+
+/* --- Vercel / Braintrust style Run Receipt Card --- */
+.run-receipt-card {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+}
+.run-receipt-card[data-tone='success'] {
+  background: color-mix(in srgb, var(--positive) 8%, var(--panel));
+  border-bottom-color: color-mix(in srgb, var(--positive) 30%, var(--rule));
+}
+.run-receipt-card[data-tone='warning'] {
+  background: color-mix(in srgb, var(--mining) 8%, var(--panel));
+  border-bottom-color: color-mix(in srgb, var(--mining) 35%, var(--rule));
+}
+.run-receipt-card[data-tone='error'] {
+  background: color-mix(in srgb, var(--negative) 8%, var(--panel));
+  border-bottom-color: color-mix(in srgb, var(--negative) 35%, var(--rule));
+}
+.run-receipt-card[data-tone='success'] .receipt-icon {
+  color: var(--positive);
+}
+.run-receipt-card[data-tone='warning'] .receipt-icon {
+  color: var(--mining);
+}
+.run-receipt-card[data-tone='error'] .receipt-icon {
+  color: var(--negative);
+}
+.receipt-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.receipt-summary {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--copy);
+  line-height: 1.5;
+}
+.receipt-hint {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}

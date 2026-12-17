@@ -1,5 +1,7 @@
 import { Fragment, useState } from 'react'
 import {
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -9,12 +11,12 @@ import {
   Scale,
   Search,
   ShieldCheck,
-  Sparkles,
   Wrench,
   XCircle,
 } from 'lucide-react'
 import { useTaskDetail, type RunSnapshot, type SnapshotTask } from './liveData'
 import type { RunPreset } from './RunConsole'
+import { evaluateTaskAcceptance } from './taskStatus'
 
 type TaskFilter = 'all' | 'rlvr' | 'bucketed' | 'rejected'
 type DetailTab = 'results' | 'instruction' | 'ut' | 'oracle' | 'next'
@@ -172,22 +174,30 @@ export function TaskView({
   const gap = tests
     ? 100 * (tests.strong.passed / tests.strong.total - tests.weak.passed / tests.weak.total)
     : 0
-  const rlvrCount = tasks.filter((t) => isRlvrTask(t)).length
-  const bucketedCount = tasks.filter((t) => Boolean(t.tests) && !isRlvrTask(t)).length
-  const rejectedCount = tasks.filter((t) => !t.tests).length
+  const rlvrCount = tasks.filter(
+    (t) => evaluateTaskAcceptance(t, snapshot.runName).category === 'ready',
+  ).length
+  const bucketedCount = tasks.filter(
+    (t) => evaluateTaskAcceptance(t, snapshot.runName).category === 'needs_action',
+  ).length
+  const rejectedCount = tasks.filter(
+    (t) => evaluateTaskAcceptance(t, snapshot.runName).category === 'rejected',
+  ).length
   const visibleTasks = tasks.filter((t) => {
+    const cat = evaluateTaskAcceptance(t, snapshot.runName).category
     const okBucket =
       filter === 'all'
         ? true
         : filter === 'rlvr'
-          ? isRlvrTask(t)
+          ? cat === 'ready'
           : filter === 'bucketed'
-            ? Boolean(t.tests) && !isRlvrTask(t)
-            : !t.tests
+            ? cat === 'needs_action'
+            : cat === 'rejected'
     const q = taskQuery.trim().toLowerCase()
     const okQ = !q || `${t.repo} #${t.issue} ${t.id} ${t.status}`.toLowerCase().includes(q)
     return okBucket && okQ
   })
+  const acceptance = evaluateTaskAcceptance(task, snapshot.runName, detail)
   const nextAdvice = nextStepAdvice(task)
   const gateRules = detail?.mechanicalGate?.rules || MECHANICAL_RULES
   return (
@@ -220,21 +230,22 @@ export function TaskView({
               value={taskQuery}
               onChange={(e) => setTaskQuery(e.target.value)}
             />
-            <div className="sidebar-filter-row" role="group" aria-label="按分层桶筛选任务">
+            <div className="sidebar-filter-row" role="group" aria-label="按验收状态筛选任务">
               {(
                 [
-                  ['all', `全部 ${tasks.length}`],
-                  ['rlvr', `RL池 ${rlvrCount}`],
-                  ['bucketed', `待演化 ${bucketedCount}`],
-                  ['rejected', `淘汰 ${rejectedCount}`],
+                  ['all', `全部 ${tasks.length}`, false],
+                  ['bucketed', `待处理 ${bucketedCount}`, bucketedCount > 0],
+                  ['rlvr', `可验收 ${rlvrCount}`, false],
+                  ['rejected', `淘汰 ${rejectedCount}`, false],
                 ] as const
-              ).map(([key, text]) => (
+              ).map(([key, text, alertDot]) => (
                 <button
                   key={key}
                   type="button"
                   aria-pressed={filter === key}
                   onClick={() => setFilter(key)}
                 >
+                  {alertDot && <span className="filter-alert-dot" aria-hidden />}
                   {text}
                 </button>
               ))}
@@ -244,18 +255,26 @@ export function TaskView({
             {visibleTasks.map((t) => {
               const active = t.issue === activeIssue
               const info = taskSummary(t)
+              const acc = evaluateTaskAcceptance(t, snapshot.runName)
               const StatusIcon =
-                info.tone === 'positive'
+                acc.category === 'ready'
                   ? CheckCircle2
-                  : info.tone === 'verifier'
-                    ? Sparkles
+                  : acc.category === 'needs_action'
+                    ? AlertTriangle
                     : XCircle
+              const itemTone =
+                acc.category === 'ready'
+                  ? 'positive'
+                  : acc.category === 'needs_action'
+                    ? 'verifier'
+                    : 'muted'
               return (
                 <button
                   key={t.id}
                   type="button"
                   className="task-list-item"
-                  data-tone={info.tone}
+                  data-tone={itemTone}
+                  data-action-state={acc.category}
                   aria-pressed={active}
                   onClick={() => {
                     setIssue(t.issue)
@@ -263,10 +282,18 @@ export function TaskView({
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <strong className="mono truncate">{taskLabel(t)}</strong>
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      {acc.category === 'needs_action' && (
+                        <span className="task-urgent-dot shrink-0" title="待处理" />
+                      )}
+                      {acc.category === 'ready' && (
+                        <span className="task-ready-dot shrink-0" title="可验收成品" />
+                      )}
+                      <strong className="mono truncate">{taskLabel(t)}</strong>
+                    </span>
                     <span className="task-card-status inline-flex items-center shrink-0">
                       <StatusIcon size={12} aria-hidden />
-                      {isRlvrTask(t) ? 'RL 池' : t.tests ? '待演化' : '淘汰'}
+                      {acc.shortBadge}
                     </span>
                   </div>
                   <span className="task-list-meta">{info.meta}</span>
@@ -305,6 +332,59 @@ export function TaskView({
           </button>
         )}
       </div>
+
+      <section
+        className="acceptance-box"
+        data-state={acceptance.category}
+        aria-label="成品验收与下一步"
+      >
+        <div className="acceptance-head flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="acceptance-icon shrink-0" aria-hidden>
+              {acceptance.category === 'ready' ? (
+                <CheckCircle2 size={20} />
+              ) : acceptance.category === 'needs_action' ? (
+                <AlertTriangle size={20} />
+              ) : (
+                <XCircle size={20} />
+              )}
+            </span>
+            <div className="min-w-0">
+              <strong className="acceptance-title">{acceptance.headline}</strong>
+              <p className="acceptance-desc">{acceptance.explanation}</p>
+            </div>
+          </div>
+          {onOpenConsole && (
+            <button
+              type="button"
+              className="acceptance-cta inline-flex items-center shrink-0"
+              data-tone={acceptance.primaryCta.tone}
+              onClick={() => onOpenConsole(acceptance.primaryCta.preset)}
+            >
+              {acceptance.primaryCta.label}
+              <ArrowRight size={14} />
+            </button>
+          )}
+        </div>
+        {acceptance.checks.length > 0 && (
+          <div className="acceptance-checks" role="list" aria-label="4 项机械门禁验收清单">
+            {acceptance.checks.map((ck) => (
+              <div
+                key={ck.label}
+                role="listitem"
+                className="acceptance-check-chip"
+                data-ok={ck.ok === true ? 'pass' : ck.ok === false ? 'fail' : 'pending'}
+              >
+                <span className="check-mark" aria-hidden>
+                  {ck.ok === true ? '✓' : ck.ok === false ? '✕' : '•'}
+                </span>
+                <span>{ck.label}</span>
+                <code className="mono">{ck.detail}</code>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="detail-subtabs flex flex-wrap items-center" role="tablist" aria-label="单题解剖内容切换">
         {(

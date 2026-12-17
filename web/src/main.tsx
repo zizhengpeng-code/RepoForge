@@ -32,6 +32,7 @@ import { Inspector } from './Inspector'
 import { MetroMap } from './MetroMap'
 import { TaskView, Bank } from './Views'
 import { RunConsole, type RunPreset } from './RunConsole'
+import { evaluateTaskAcceptance } from './taskStatus'
 import { useLiveJobs, useLiveSnapshot } from './liveData'
 import './style.css'
 
@@ -151,6 +152,12 @@ function App() {
   const [dismissedJobId, setDismissedJobId] = useState<string | null>(null)
   const bannerJob =
     runningJobs[0] || (activeJob && activeJob.id !== dismissedJobId ? activeJob : null)
+  const needsActionCount = (snapshot.tasks || []).filter(
+    (t) => evaluateTaskAcceptance(t, snapshot.runName).category === 'needs_action',
+  ).length
+  const hasUnseenFinishedJob = Boolean(
+    bannerJob && bannerJob.status !== 'running' && view !== 'run',
+  )
   const target = selected ?? 'S4'
   function launchFromStage(stage: Target) {
     if (stage === 'S0' || stage === 'S1' || stage === 'S2') {
@@ -252,6 +259,21 @@ function App() {
               >
                 <Icon size={17} />
                 {title}
+                {id === 'task' && needsActionCount > 0 && (
+                  <span
+                    className="nav-badge mono"
+                    title={`有 ${needsActionCount} 道题待处理验收`}
+                  >
+                    {needsActionCount}
+                  </span>
+                )}
+                {id === 'run' && hasUnseenFinishedJob && (
+                  <span
+                    className="nav-dot"
+                    data-status={bannerJob?.status}
+                    title="有已完成的运行结果待验收"
+                  />
+                )}
               </button>
             ))}
           </nav>
@@ -435,6 +457,11 @@ function App() {
           onRefreshSnapshot={refresh}
           onJobStarted={pollJobs}
           onViewPipeline={() => navigate('network')}
+          onInspectTask={(tid) => {
+            const found = (snapshot.tasks || []).find((t) => t.id === tid)
+            if (found) setIssue(found.issue)
+            navigate('task')
+          }}
         />
       ) : (
         <Bank snapshot={snapshot} />

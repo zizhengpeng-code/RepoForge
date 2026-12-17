@@ -278,14 +278,35 @@ def build_run_snapshot(run_dir: Path) -> dict[str, Any]:
             }
         harbor = _extract_harbor(run_dir, task_id) if status != "REJECT" else None
         fb = final_bucket_by_tid.get(task_id, {})
+        review_summary = None
+        rep_path = run_dir / "tasks" / task_id / "review_report.json"
+        if rep_path.is_file():
+            rr = _read_json(rep_path) or {}
+            mg = rr.get("mechanical_gate") or {}
+            review_summary = {
+                "millVerdict": str(rr.get("mill_verdict") or ""),
+                "promoteToRlPool": bool(rr.get("promote_to_rl_pool", False)),
+                "passed": bool(mg.get("passed", False)),
+                "nopFailed": bool(mg.get("nop_failed", False)),
+                "goldenAllPassed": bool(mg.get("golden_all_passed", False)),
+                "trapsTotal": int(mg.get("traps_total") or 0),
+                "trapsRejected": int(mg.get("traps_rejected") or 0),
+                "alternativesTotal": int(mg.get("alternatives_total") or 0),
+                "alternativesAccepted": int(mg.get("alternatives_accepted") or 0),
+                "missingProofs": [str(x) for x in (mg.get("missing_proofs") or [])],
+            }
+        rlvr_eligible = bool(fb.get("rlvrEligible", False)) or bool(
+            review_summary and review_summary.get("promoteToRlPool")
+        )
         tasks.append({
             "repo": str(t.get("repo") or ""),
             "issue": issue,
             "id": task_id,
             "status": status,
             "rejectReason": str(t.get("reject_reason") or ""),
-            "finalBucket": fb.get("finalBucket") or (str(t.get("bucket") or "") if status != "REJECT" else "rejected"),
-            "rlvrEligible": bool(fb.get("rlvrEligible", False)),
+            "finalBucket": "rlvr_train" if rlvr_eligible else (fb.get("finalBucket") or (str(t.get("bucket") or "") if status != "REJECT" else "rejected")),
+            "rlvrEligible": rlvr_eligible,
+            "reviewSummary": review_summary,
             "ablation": ablation,
             "tests": tests_payload,
             "harbor": harbor,
