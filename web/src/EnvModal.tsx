@@ -159,6 +159,7 @@ export function EnvModal({
   const [savedOk, setSavedOk] = useState(false)
   const [fetchedModels, setFetchedModels] = useState<string[]>([])
   const [fetchHint, setFetchHint] = useState<string | null>(null)
+  const [fetchError, setFetchError] = useState<string | null>(null)
   const [separateCheap, setSeparateCheap] = useState(false)
   const [cheapBaseUrl, setCheapBaseUrl] = useState('')
   const [cheapApiMode, setCheapApiMode] = useState<'chat' | 'responses'>('chat')
@@ -167,6 +168,7 @@ export function EnvModal({
   const [fetchingCheapModels, setFetchingCheapModels] = useState(false)
   const [fetchedCheapModels, setFetchedCheapModels] = useState<string[]>([])
   const [cheapFetchHint, setCheapFetchHint] = useState<string | null>(null)
+  const [cheapFetchError, setCheapFetchError] = useState<string | null>(null)
 
   const [llmBaseUrl, setLlmBaseUrl] = useState('')
   const [llmApiMode, setLlmApiMode] = useState<'chat' | 'responses'>('chat')
@@ -250,6 +252,7 @@ export function EnvModal({
     }
     setFetchedModels([])
     setFetchHint(null)
+    setFetchError(null)
     setSavedOk(false)
   }
 
@@ -258,12 +261,14 @@ export function EnvModal({
     setModelCheap(p.cheap)
     setFetchedCheapModels([])
     setCheapFetchHint(null)
+    setCheapFetchError(null)
     setSavedOk(false)
   }
 
   async function handleFetchCheapModels() {
     setError(null)
     setCheapFetchHint(null)
+    setCheapFetchError(null)
     if (!isHttpMode()) return
     setFetchingCheapModels(true)
     try {
@@ -279,19 +284,21 @@ export function EnvModal({
       })
       const data = await res.json()
       if (!res.ok) {
-        setError(data.error || '拉取弱模型列表失败')
+        setCheapFetchError(data.error || '拉取弱模型列表失败')
         return
       }
       const list = Array.isArray(data.models) ? (data.models as string[]) : []
       if (list.length === 0) {
-        setCheapFetchHint('接口返回 0 个模型，已保留内置下拉列表')
+        setCheapFetchError('接口返回了 0 个模型（该服务商可能未开放 /models 列表，可用下方「自定义输入」手动填模型名）')
       } else {
         setFetchedCheapModels(list)
-        setCheapFetchHint(`已拉取 ${list.length} 个弱模型选项`)
-        if (!modelCheap && list[0]) setModelCheap(list[0])
+        setCheapFetchHint(`✓ 已从接口拉取 ${list.length} 个弱模型，可在下方下拉选择`)
+        if (!modelCheap || !list.includes(modelCheap)) {
+          setModelCheap(list[0])
+        }
       }
     } catch (e) {
-      setError(String(e))
+      setCheapFetchError(String(e))
     } finally {
       setFetchingCheapModels(false)
     }
@@ -300,6 +307,7 @@ export function EnvModal({
   async function handleFetchModels() {
     setError(null)
     setFetchHint(null)
+    setFetchError(null)
     if (!isHttpMode()) return
     setFetchingModels(true)
     try {
@@ -310,20 +318,20 @@ export function EnvModal({
       })
       const data = await res.json()
       if (!res.ok) {
-        setError(data.error || '拉取模型列表失败')
+        setFetchError(data.error || '拉取模型列表失败')
         return
       }
       const list = Array.isArray(data.models) ? (data.models as string[]) : []
       if (list.length === 0) {
-        setFetchHint('接口返回 0 个模型，已保留内置下拉列表')
+        setFetchError('接口返回 0 个模型，已保留内置下拉列表')
       } else {
         setFetchedModels(list)
-        setFetchHint(`已从接口拉取 ${list.length} 个可用模型，可直接下拉选择`)
-        if (!modelStrong && list[0]) setModelStrong(list[0])
-        if (!modelCheap && list[0]) setModelCheap(list[0])
+        setFetchHint(`✓ 已从接口拉取 ${list.length} 个可用模型，可直接下拉选择`)
+        if (!modelStrong || !list.includes(modelStrong)) setModelStrong(list[0])
+        if (!separateCheap && (!modelCheap || !list.includes(modelCheap))) setModelCheap(list[0])
       }
     } catch (e) {
-      setError(String(e))
+      setFetchError(String(e))
     } finally {
       setFetchingModels(false)
     }
@@ -463,6 +471,9 @@ export function EnvModal({
               {fetchHint && (
                 <div className="text-[12px] text-[var(--positive)]">{fetchHint}</div>
               )}
+              {fetchError && (
+                <div className="run-error" style={{ margin: 0 }}>{fetchError}</div>
+              )}
 
               <div className="run-two-col">
                 <ModelPicker
@@ -471,12 +482,22 @@ export function EnvModal({
                   onChange={setModelStrong}
                   options={modelOptions}
                 />
-                <ModelPicker
-                  label="弱模型（Stage 3 弱模型对照 / 初筛）"
-                  value={modelCheap}
-                  onChange={setModelCheap}
-                  options={cheapModelOptions}
-                />
+                {!separateCheap ? (
+                  <ModelPicker
+                    label="弱模型（Stage 3 弱模型对照 / 初筛）"
+                    value={modelCheap}
+                    onChange={setModelCheap}
+                    options={cheapModelOptions}
+                  />
+                ) : (
+                  <ModelPicker
+                    label="极速模型（可选 · 快速处理）"
+                    value={modelFlash}
+                    onChange={setModelFlash}
+                    options={modelOptions}
+                    allowEmpty
+                  />
+                )}
               </div>
 
               {!separateCheap ? (
@@ -492,7 +513,7 @@ export function EnvModal({
                 <div className="env-subcard">
                   <div className="flex items-center justify-between gap-2">
                     <span className="env-section-title" style={{ marginBottom: 0 }}>
-                      弱模型独立服务商 / Key（可选）
+                      弱模型独立服务商 / Key
                     </span>
                     <button
                       type="button"
@@ -501,6 +522,8 @@ export function EnvModal({
                         setSeparateCheap(false)
                         setCheapBaseUrl('')
                         setCheapApiKey('')
+                        setCheapFetchError(null)
+                        setCheapFetchHint(null)
                       }}
                     >
                       改回共用同一 Key
@@ -562,11 +585,45 @@ export function EnvModal({
                   {cheapFetchHint && (
                     <div className="text-[12px] text-[var(--positive)]">{cheapFetchHint}</div>
                   )}
+                  {cheapFetchError && (
+                    <div className="run-error" style={{ margin: 0 }}>{cheapFetchError}</div>
+                  )}
+                  <div className="run-two-col">
+                    <ModelPicker
+                      label="弱模型（Stage 3 弱模型对照 / 初筛）"
+                      value={modelCheap}
+                      onChange={setModelCheap}
+                      options={cheapModelOptions}
+                    />
+                    <label>
+                      <span>弱模型接口协议</span>
+                      <select
+                        value={cheapApiMode}
+                        onChange={(e) => setCheapApiMode(e.target.value === 'responses' ? 'responses' : 'chat')}
+                        className="mono"
+                      >
+                        <option value="chat">chat（OpenAI 兼容，通用）</option>
+                        <option value="responses">responses（新版 Responses API）</option>
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {!separateCheap && (
+                <div className="run-two-col">
+                  <ModelPicker
+                    label="极速模型（可选 · 快速处理）"
+                    value={modelFlash}
+                    onChange={setModelFlash}
+                    options={modelOptions}
+                    allowEmpty
+                  />
                   <label>
-                    <span>弱模型接口协议</span>
+                    <span>接口协议</span>
                     <select
-                      value={cheapApiMode}
-                      onChange={(e) => setCheapApiMode(e.target.value === 'responses' ? 'responses' : 'chat')}
+                      value={llmApiMode}
+                      onChange={(e) => setLlmApiMode(e.target.value === 'responses' ? 'responses' : 'chat')}
                       className="mono"
                     >
                       <option value="chat">chat（OpenAI 兼容，通用）</option>
@@ -575,17 +632,9 @@ export function EnvModal({
                   </label>
                 </div>
               )}
-
-              <div className="run-two-col">
-                <ModelPicker
-                  label="极速模型（可选 · 快速处理）"
-                  value={modelFlash}
-                  onChange={setModelFlash}
-                  options={modelOptions}
-                  allowEmpty
-                />
+              {separateCheap && (
                 <label>
-                  <span>接口协议</span>
+                  <span>主网关接口协议（强模型）</span>
                   <select
                     value={llmApiMode}
                     onChange={(e) => setLlmApiMode(e.target.value === 'responses' ? 'responses' : 'chat')}
@@ -595,7 +644,7 @@ export function EnvModal({
                     <option value="responses">responses（新版 Responses API）</option>
                   </select>
                 </label>
-              </div>
+              )}
             </div>
 
             <div className="env-divider" />
